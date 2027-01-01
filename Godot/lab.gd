@@ -26,12 +26,17 @@ var camera_heading := Vector3.RIGHT
 var gait := 0.0
 var stride := 0.0
 var attack_damage := 0
-enum Mode { COMBO, DEFENSE, DUEL, STORM, SURVIVAL }
+enum Mode { COMBO, DEFENSE, DUEL, STORM, SURVIVAL, MELEE }
 const ROUND_HP := [450, 650, 850, 1000]
 var spectating := false
 var replay_delay := 0
 var selector := OptionButton.new()
 var watch := Button.new()
+var mora: Node3D
+var ren: Node3D
+var rival: Node3D
+var reserve: Dictionary
+const BOT_FIELDS := ["hp", "enemy_tick", "enemy_stagger", "enemy_attack_count", "enemy_heavy", "enemy_facing", "air_ticks", "wall_splat_ticks"]
 var round_index := 0
 var intermission := 0
 var mode := Mode.COMBO
@@ -87,6 +92,8 @@ func _ready() -> void:
 	build_courtyard()
 	fighter = robot(Color("#49f0e2"), false)
 	dummy = robot(Color("#ff547e"), true)
+	mora = dummy
+	ren = robot(Color("#ffbc53"), false)
 	glove = fighter.get_node("RightGlove")
 	flash = Node3D.new()
 	add_child(flash)
@@ -138,7 +145,7 @@ func _ready() -> void:
 	controls.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	controls.position = Vector2(28, 622)
 	controls.add_child(selector)
-	for title in ["Kombo", "Abwehr", "Duell", "Sturmduell", "Survival"]:
+	for title in ["Kombo", "Abwehr", "Duell", "Sturmduell", "Survival", "Free-for-All"]:
 		selector.add_item(title)
 	selector.item_selected.connect(select_mode)
 	controls.add_child(watch)
@@ -162,7 +169,7 @@ func toggle_watch() -> void:
 	draw_state()
 
 func demo_step(delta: float) -> void:
-	if player_hp == 0 or (hp == 0 and (mode != Mode.SURVIVAL or round_index == ROUND_HP.size() - 1)):
+	if (player_hp == 0 and (mode != Mode.MELEE or mini(hp, reserve.hp) == 0)) or (hp == 0 and (mode != Mode.MELEE or reserve.hp == 0) and (mode != Mode.SURVIVAL or round_index == ROUND_HP.size() - 1)):
 		replay_delay += 1
 		if replay_delay >= 120:
 			reset_lab()
@@ -272,7 +279,20 @@ func robot(color: Color, armored: bool) -> Node3D:
 		fist.name = "LeftGlove" if side < 0 else "RightGlove"
 	return model
 
+func exchange_target() -> void:
+	var previous := dummy
+	dummy = rival
+	rival = previous
+	for field in BOT_FIELDS:
+		var old = get(field)
+		set(field, reserve[field])
+		reserve[field] = old
+
 func reset_lab() -> void:
+	dummy = mora
+	rival = ren
+	ren.visible = mode == Mode.MELEE
+	ren.position = Vector3(3.8, 0, 3.2)
 	replay_delay = 0
 	selector.select(mode)
 	round_index = 0
@@ -318,6 +338,9 @@ func reset_lab() -> void:
 	air_ticks = 0
 	buffer_ticks = 0
 	facing = Vector3.RIGHT
+	reserve = {}
+	for field in BOT_FIELDS:
+		reserve[field] = get(field)
 	draw_state()
 	update_camera(1.0)
 
@@ -334,6 +357,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_P: queue("Overdrive")
 		KEY_SHIFT: queue("Dash")
 		KEY_F2: toggle_watch()
+		KEY_Q:
+			if mode == Mode.MELEE and reserve.hp > 0 and move.is_empty() and freeze == 0:
+				exchange_target()
+				counter_window = 0
 		KEY_R: reset_lab()
 		KEY_TAB: locked = not locked
 		KEY_T:
@@ -434,6 +461,23 @@ func consume(direction: Vector3) -> bool:
 	return false
 
 func simulate(direction: Vector3, delta: float, block := false) -> void:
+	if mode == Mode.MELEE:
+		if hp <= 0 and reserve.hp > 0:
+			dummy.hide()
+			exchange_target()
+			combo = 0
+			counter_window = 0
+		if reserve.hp <= 0:
+			rival.hide()
+		if hp <= 0:
+			return
+		if player_hp <= 0:
+			if reserve.hp > 0:
+				run_opponent(delta)
+				exchange_target()
+				run_opponent(delta)
+				exchange_target()
+			return
 	if mode == Mode.SURVIVAL:
 		if player_hp == 0:
 			return
@@ -501,6 +545,15 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 		fighter.position.x = dummy.position.x + outward.x * 0.72
 		fighter.position.z = dummy.position.z + outward.z * 0.72
 	run_opponent(delta)
+	if mode == Mode.MELEE and reserve.hp > 0 and player_hp > 0:
+		exchange_target()
+		if air_ticks > 0:
+			air_ticks -= 1
+		dummy.position.y = ground_height(dummy.position) + sin(PI * float(air_ticks) / 42.0) * 1.4
+		run_opponent(delta)
+		dummy.rotation.y = atan2(enemy_facing.x, enemy_facing.z)
+		dummy.get_node("RightGlove").position.z = 0.9 if enemy_tick in range(39, 44) else 0.31
+		exchange_target()
 	if move.is_empty():
 		return
 	var data: Array = MOVES[move]
@@ -584,7 +637,7 @@ func knock_back_dummy() -> void:
 		flash_at = dummy.position + Vector3.UP * 1.24
 
 func is_duel() -> bool:
-	return mode in [Mode.DUEL, Mode.STORM, Mode.SURVIVAL]
+	return mode in [Mode.DUEL, Mode.STORM, Mode.SURVIVAL, Mode.MELEE]
 
 func reach_for(attack: String) -> float:
 	if attack in ["Weapon Break", "Redline Finish"]:
@@ -608,13 +661,16 @@ func update_storm() -> void:
 		hp = maxi(0, hp - 25)
 
 func run_opponent(delta: float) -> void:
-	if mode == Mode.COMBO or hp == 0 or player_hp == 0 or air_ticks > 0:
+	if mode == Mode.COMBO or hp == 0 or (player_hp == 0 and mode != Mode.MELEE) or air_ticks > 0:
 		enemy_tick = 0
 		return
 	if enemy_stagger > 0:
 		enemy_stagger -= 1
 		return
-	var toward := dummy.position - fighter.position
+	var prey := fighter
+	if mode == Mode.MELEE and reserve.hp > 0 and (player_hp == 0 or dummy.position.distance_squared_to(rival.position) < dummy.position.distance_squared_to(fighter.position)):
+		prey = rival
+	var toward := dummy.position - prey.position
 	var flat := Vector3(toward.x, 0, toward.z)
 	var windup_start := 75
 	var impact_tick := 105
@@ -636,7 +692,11 @@ func run_opponent(delta: float) -> void:
 	if enemy_tick == impact_tick:
 		var in_arc := mode == Mode.DEFENSE or enemy_facing.dot(-flat.normalized()) > (0.5 if enemy_heavy else 0.72)
 		if in_arc and flat.length() <= 2.45 and absf(toward.y) < 0.85:
-			resolve_opponent_hit(toward)
+			if prey == rival:
+				reserve.hp = maxi(0, int(reserve.hp) - (155 if enemy_heavy else 95))
+				reserve.enemy_stagger = 12
+			else:
+				resolve_opponent_hit(toward)
 	if enemy_tick >= recovery_end:
 		enemy_tick = 0
 		enemy_attack_count += 1
@@ -758,7 +818,7 @@ func draw_state() -> void:
 	elif impact > 0.05:
 		feedback = "  ·  Treffer −%d" % attack_damage
 	hud.text = """NEON BREAKERS   /   TRAINING
-KAI %04d HP    FLOW %03d    GUARD %03d    MORA %04d HP
+KAI %04d HP    FLOW %03d    GUARD %03d    ZIEL %04d HP
 %s  ·  F%02d  ·  Kombo %d%s
 
 WASD  ·  J Light  ·  I Launcher  ·  K Heavy  ·  Shift Dash
@@ -767,9 +827,14 @@ U Volt Upper  ·  %s
 E Aufheben  ·  Schläger %s  ·  O Waffenbruch%s
 P Overdrive  ·  %s""" % [
 		player_hp, flow, guard_meter, hp, action, frame, combo, feedback,
-		"Fixiert" if locked else "Kamera ← →", ["Kombo", "Abwehr", "Duell", "Sturmduell", "Survival %d/4" % (round_index + 1)][int(mode)],
+		"Fixiert" if locked else "Kamera ← →", ["Kombo", "Abwehr", "Duell", "Sturmduell", "Survival %d/4" % (round_index + 1), "Free-for-All"][int(mode)],
 		"bereit (25 Flow)" if volt_cooldown == 0 else "%.1f s" % (float(volt_cooldown) / 60.0),
 		"%d/10" % weapon_uses if weapon_uses > 0 else "—",
 		"  ·  Adrenalin %.0f s" % ceilf(float(shrine_ticks) / 60.0) if shrine_ticks > 0 else "",
 		"aktiv %.1f s" % (float(overdrive_ticks) / 60.0) if overdrive_ticks > 0 else "%d%%" % overdrive_charge
 	]
+
+	if mode == Mode.MELEE:
+		hud.text += "\nQ Zielwechsel  ·  %s  ·  Zweiter Gegner %d HP" % ["Mora" if dummy == mora else "Ren", reserve.hp]
+		if player_hp <= 0 and mini(hp, reserve.hp) == 0:
+			hud.text += "\nSieg: %s" % ("Mora" if (dummy == mora) == (hp > 0) else "Ren")

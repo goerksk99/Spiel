@@ -149,7 +149,21 @@ func run() -> void:
 	lab.flow = 50
 	lab.resolve_opponent_hit(Vector3.RIGHT)
 	var dodge_ok: bool = lab.flow == 62 and lab.counter_window > 0 and lab.player_hp == 1000
-	var results := [jab_ok, route_ok, dash_ok, whiff_ok, recovery_ok, attack_ok, parry_ok, block_ok, ramp_ok, counter_ok, duel_ok, special_ok, pickup_ok, weapon_hit_ok, break_hit_ok, break_whiff_ok, shrine_ok, od_ok, storm_ok, wall_ok, rounds_ok, demo_ok, guard_ok, dodge_ok]
+	lab.select_mode(lab.Mode.MELEE)
+	lab.fighter.position.x = -8
+	advance(lab, 180)
+	var melee_ok: bool = lab.hp + lab.reserve.hp < 2000 and lab.player_hp == 1000
+	var old_hp: int = lab.hp
+	lab.exchange_target()
+	melee_ok = melee_ok and lab.dummy == lab.ren and lab.reserve.hp == old_hp
+	lab.hp = 0
+	advance(lab, 1)
+	melee_ok = melee_ok and lab.dummy == lab.mora and not lab.ren.visible and lab.hp > 0
+	lab.select_mode(lab.Mode.MELEE)
+	lab.player_hp = 0
+	advance(lab, 2400)
+	melee_ok = melee_ok and mini(lab.hp, lab.reserve.hp) == 0 and maxi(lab.hp, lab.reserve.hp) > 0
+	var results := [jab_ok, route_ok, dash_ok, whiff_ok, recovery_ok, attack_ok, parry_ok, block_ok, ramp_ok, counter_ok, duel_ok, special_ok, pickup_ok, weapon_hit_ok, break_hit_ok, break_whiff_ok, shrine_ok, od_ok, storm_ok, wall_ok, rounds_ok, demo_ok, guard_ok, dodge_ok, melee_ok]
 	if not results.has(false):
 		print("Combat lab smoke passed")
 		quit(0)

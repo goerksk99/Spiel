@@ -43,3 +43,4 @@ Mit T erreichst du außerdem Survival. Vier aufeinanderfolgende Duelle teilen si
 Die Modusauswahl am unteren Bildschirmrand startet die gewählte Variante direkt. **Duell ansehen** oder F2 schaltet den Autopiloten ein und aus. Ein unbeaufsichtigter Start ist mit `godot --path Godot -- --demo` möglich. Der Autopilot spielt über die regulären Bewegungs- und Kampfregeln und startet abgeschlossene Kämpfe nach zwei Sekunden erneut.
 
 Block kostet bei einem leichten Treffer 12 Guard und bei einem schweren 30. Bei leerer Deckung ist Kai 36 Frames verwundbar. Nach 90 Frames ohne Block beginnt die Regeneration. Ein Ausweichmanöver in den Dash-Frames 4 bis 7 gibt 12 Flow und öffnet das Konterfenster.
+Im lokalen Free-for-All kämpfen Kai, Mora (pink) und Ren (gold) gleichzeitig. Q wechselt im neutralen Zustand das Angriffsziel. Beide KI-Gegner können einander ausschalten. Nach Kais Ausscheiden läuft das Duell bis zum letzten Kämpfer weiter.
