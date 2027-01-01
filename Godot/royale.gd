@@ -1986,6 +1986,27 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 	if attacker.is_player or target.is_player or _flat_dist(target.pos, player.pos) < 8.0:
 		_sfx("heavy" if heavy else "punch")
 		_burst(target.pos + Vector3.UP * 1.2, Color("#ff668a") if heavy else Color("#ffd577"), 20 if heavy else 11, 8.5 if heavy else 5.5, 0.48 if heavy else 0.36)
+	# Anime-Slash-Bogen bei Schlägen, Spezialangriffen und Finishern
+	var move_name := String(attacker.move)
+	var is_finisher: bool = move_name == String(Roster.CHARACTERS[String(attacker.char)].overdrive.finisher)
+	if heavy or is_finisher or kind not in ["", "counter"] or move_name in ["Jab", "Cross", "Weapon Light"]:
+		var arc_color: Color = Color(attacker.color)
+		var arc_radius := 1.2
+		var arc_span := 130.0
+		var arc_tilt := 16.0
+		if is_finisher:
+			arc_radius = 2.1
+			arc_span = 220.0
+			arc_tilt = 30.0
+		elif heavy:
+			arc_radius = 1.65
+			arc_span = 185.0
+			arc_tilt = 28.0
+		elif kind == "aoe":
+			arc_radius = 1.9
+			arc_span = 310.0
+			arc_tilt = 0.0
+		Fx.slash_arc(self, Vector3(float(attacker.pos.x), 1.15, float(attacker.pos.z)) + attacker.facing * 0.55, attacker.facing, arc_color, arc_radius, arc_span, arc_tilt, 0.26 if (heavy or is_finisher) else 0.18)
 	if int(target.hp) > 0 and (heavy or actual >= 80):
 		var words := ["BAM!", "POW!", "CRACK!", "SLAM!", "ZAP!", "WHAM!"]
 		_spawn_popup(target.pos, String(words[rng.randi() % words.size()]), Color("#ffd577") if not heavy else Color("#ff668a"))
@@ -2411,6 +2432,8 @@ func _update_visuals(delta: float) -> void:
 		if impact > 0.01:
 			desired += Vector3(sin(elapsed * 83.0), cos(elapsed * 71.0), sin(elapsed * 59.0)) * impact * 0.22
 		camera.position = camera.position.lerp(desired, clampf(delta * 6.0, 0.0, 1.0)) if delta > 0.0 else desired
+		var target_fov := 62.0 - impact * 2.5 - (2.0 if cutin_timer > 0.0 else 0.0)
+		camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 9.0, 0.0, 1.0)) if delta > 0.0 else target_fov
 		camera.look_at(focus_pos + Vector3.UP * 1.5, Vector3.UP)
 		if delta == 0.0:
 			camera.position = desired

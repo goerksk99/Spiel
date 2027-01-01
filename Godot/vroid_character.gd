@@ -2,8 +2,8 @@ extends RefCounted
 
 # NEON BREAKERS – VRoid-Studio-Charaktere (VRM 1.0 → Godot-Import als GLB).
 # Kapselt Modell, Materialien mit Anime-Outline, Hand-Bone-Anker für Waffen
-# und eine prozedurale Skelett-Animation (VRM-Modelle bringen keine Clips mit).
-# Siehe Godot/models/vroid/README.md.
+# und eine prozedurale Keyframe-Skelett-Animation (VRM-Modelle bringen keine
+# Clips mit). Siehe Godot/models/vroid/README.md.
 
 const Fx = preload("res://fx.gd")
 const OUTLINE = preload("res://outline.gdshader")
@@ -21,6 +21,16 @@ const BONE_NAMES := [
 	"J_Bip_R_UpperLeg", "J_Bip_R_LowerLeg", "J_Bip_R_Foot",
 ]
 
+# Ruhepose: Arme entspannt unten, leichte Beinstellung (Grad, Modellraum).
+const STAND := {
+	"J_Bip_L_UpperArm": Vector3(0, 0, -64),
+	"J_Bip_R_UpperArm": Vector3(0, 0, 64),
+	"J_Bip_L_LowerArm": Vector3(-18, 0, 0),
+	"J_Bip_R_LowerArm": Vector3(-18, 0, 0),
+	"J_Bip_L_UpperLeg": Vector3(0, 0, 2.5),
+	"J_Bip_R_UpperLeg": Vector3(0, 0, -2.5),
+}
+
 static func has_model(char_key: String) -> bool:
 	return MODELS.has(char_key)
 
@@ -34,6 +44,7 @@ static func build(char_key: String, color: Color) -> Node3D:
 	if packed == null:
 		return wrapper
 	var scene: Node3D = packed.instantiate()
+	scene.name = "Model"
 	wrapper.add_child(scene)
 	scene.scale = Vector3.ONE * 1.02
 	# Anime-Outline über next_pass, Materialien bleiben texturiert/unshaded wie aus VRoid
@@ -67,7 +78,7 @@ static func build(char_key: String, color: Color) -> Node3D:
 			grip.rotation = Vector3(0.0, 0.0, PI / 2.0)
 			attach.add_child(grip)
 		# Cache für Animations-Bones
-		var cache := {"sk": sk, "idx": {}, "parent_inv": {}, "rest": {}}
+		var cache := {"sk": sk, "idx": {}, "parent_inv": {}, "parent_basis": {}, "rest": {}}
 		for bone_name2 in BONE_NAMES:
 			var idx := sk.find_bone(bone_name2)
 			if idx < 0:
@@ -79,7 +90,7 @@ static func build(char_key: String, color: Color) -> Node3D:
 			if parent >= 0:
 				parent_basis = sk.get_bone_global_rest(parent).basis
 			cache.parent_inv[bone_name2] = parent_basis.inverse()
-			cache["parent_basis_" + bone_name2] = parent_basis
+			cache.parent_basis[bone_name2] = parent_basis
 		wrapper.set_meta("vroid_cache", cache)
 	# Leuchtender Team-Fußring
 	var foot := TorusMesh.new()
@@ -97,8 +108,13 @@ static func build(char_key: String, color: Color) -> Node3D:
 
 # ---------------------------------------------------------------- Animation
 
-static func _q(axis: Vector3, angle: float) -> Quaternion:
-	return Quaternion(axis, angle)
+static func _q(axis: Vector3, angle_rad: float) -> Quaternion:
+	return Quaternion(axis, angle_rad)
+
+static func _euler_q(deg: Vector3) -> Quaternion:
+	# Reihenfolge: Z (heben/senken) → X (vor/zurück) → Y (drehen)
+	var r := deg * (PI / 180.0)
+	return Quaternion(Vector3.UP, r.y) * Quaternion(Vector3.RIGHT, r.x) * Quaternion(Vector3.BACK, r.z)
 
 # Setzt eine Modellraum-Rotation D auf den Bone (relativ zur Ruhepose).
 static func _pose(cache: Dictionary, bone: String, delta: Quaternion) -> void:
@@ -106,166 +122,294 @@ static func _pose(cache: Dictionary, bone: String, delta: Quaternion) -> void:
 		return
 	var idx: int = int(cache.idx[bone])
 	var p_inv: Basis = cache.parent_inv[bone]
-	var p_basis: Basis = cache["parent_basis_" + bone]
+	var p_basis: Basis = cache.parent_basis[bone]
 	var rest: Quaternion = cache.rest[bone]
 	var local_basis: Basis = p_inv * Basis(delta) * p_basis
-	var q: Quaternion = local_basis.get_rotation_quaternion() * rest
-	cache.sk.set_bone_pose_rotation(idx, q)
+	cache.sk.set_bone_pose_rotation(idx, local_basis.get_rotation_quaternion() * rest)
 
 static func _reset(cache: Dictionary) -> void:
 	var sk: Skeleton3D = cache.sk
 	for bone in cache.idx.keys():
 		sk.set_bone_pose_rotation(int(cache.idx[bone]), cache.rest[bone])
 
-static func _arms_down(cache: Dictionary, l_swing := 0.0, r_swing := 0.0, bend := 0.15, sway := 0.0) -> void:
-	var x: Vector3 = Vector3.RIGHT
-	var y: Vector3 = Vector3.UP
-	var z: Vector3 = Vector3.BACK
-	_pose(cache, "J_Bip_L_UpperArm", _q(x, l_swing) * _q(z, -1.12 + sway))
-	_pose(cache, "J_Bip_R_UpperArm", _q(x, r_swing) * _q(z, 1.12 - sway))
-	_pose(cache, "J_Bip_L_LowerArm", _q(x, -bend))
-	_pose(cache, "J_Bip_R_LowerArm", _q(x, -bend))
+static func _merge(base: Dictionary, over: Dictionary) -> Dictionary:
+	var out := base.duplicate()
+	for k in over.keys():
+		out[k] = over[k]
+	return out
+
+static func _lerp_pose(a: Dictionary, b: Dictionary, u: float) -> Dictionary:
+	var out := {}
+	for k in a.keys():
+		if not String(k).begins_with("_"):
+			out[k] = a[k]
+	for k in b.keys():
+		if not String(k).begins_with("_") and not out.has(k):
+			out[k] = b[k]
+	for k in out.keys():
+		var va: Vector3 = a.get(k, Vector3.ZERO)
+		var vb: Vector3 = b.get(k, Vector3.ZERO)
+		out[k] = va.lerp(vb, u)
+	out["_lunge"] = lerpf(float(a.get("_lunge", 0.0)), float(b.get("_lunge", 0.0)), u)
+	return out
+
+static func _sample(keys: Array, frame: int) -> Dictionary:
+	var f := float(frame)
+	if f <= float(keys[0][0]):
+		return keys[0][1]
+	var last: Array = keys[keys.size() - 1]
+	if f >= float(last[0]):
+		return last[1]
+	for i in range(keys.size() - 1):
+		var k0: Array = keys[i]
+		var k1: Array = keys[i + 1]
+		if f >= float(k0[0]) and f <= float(k1[0]):
+			var u := clampf((f - float(k0[0])) / maxf(float(k1[0]) - float(k0[0]), 0.001), 0.0, 1.0)
+			u = u * u * (3.0 - 2.0 * u)
+			return _lerp_pose(k0[1], k1[1], u)
+	return last[1]
+
+static func _apply_pose(cache: Dictionary, pose: Dictionary) -> void:
+	_reset(cache)
+	for k in pose.keys():
+		if String(k).begins_with("_"):
+			continue
+		var euler: Vector3 = pose[k]
+		_pose(cache, String(k), _euler_q(euler))
+
+static func _set_lunge(wrapper: Node3D, lunge: float, bob := 0.0) -> void:
+	var model: Node3D = wrapper.get_node_or_null("Model")
+	if model != null:
+		model.position = Vector3(0.0, bob, lunge)
 
 static func animate(wrapper: Node3D, state: String, t: float, frame: int) -> void:
 	var cache = wrapper.get_meta("vroid_cache", null)
 	if cache == null:
 		return
-	_reset(cache)
-	var sk: Skeleton3D = cache.sk
-	var x: Vector3 = Vector3.RIGHT
-	var y: Vector3 = Vector3.UP
-	var z: Vector3 = Vector3.BACK
-	var breath := sin(t * 2.1)
+	var pose := {}
+	var lunge := 0.0
+	var bob := 0.0
 	if state == "idle":
-		_pose(cache, "J_Bip_C_Spine", _q(x, 0.03 * breath))
-		_pose(cache, "J_Bip_C_Chest", _q(x, 0.025 * sin(t * 2.1 + 0.4)))
-		_pose(cache, "J_Bip_C_Head", _q(x, -0.03 * breath))
-		_arms_down(cache, 0.04 * breath, 0.04 * breath, 0.3)
-		_pose(cache, "J_Bip_L_UpperLeg", _q(z, 0.04))
-		_pose(cache, "J_Bip_R_UpperLeg", _q(z, -0.04))
+		var breath := sin(t * 2.1)
+		pose = _merge(STAND, {
+			"J_Bip_C_Spine": Vector3(1.6 * breath, 0, 0),
+			"J_Bip_C_Chest": Vector3(1.4 * sin(t * 2.1 + 0.4), 0, 0),
+			"J_Bip_C_Head": Vector3(-1.6 * breath, 0, 0),
+			"J_Bip_L_UpperArm": Vector3(2.0 * breath, 0, -64),
+			"J_Bip_R_UpperArm": Vector3(2.0 * breath, 0, 64),
+		})
 	elif state == "run":
 		var p := t * 11.5
-		_pose(cache, "J_Bip_C_Hips", _q(x, 0.12))
-		_pose(cache, "J_Bip_C_Spine", _q(x, 0.14) * _q(y, 0.09 * sin(p)))
-		_pose(cache, "J_Bip_C_Head", _q(x, -0.12))
-		_pose(cache, "J_Bip_L_UpperLeg", _q(x, -0.62 * sin(p) + 0.06))
-		_pose(cache, "J_Bip_R_UpperLeg", _q(x, 0.62 * sin(p) + 0.06))
-		_pose(cache, "J_Bip_L_LowerLeg", _q(x, 0.25 + 0.75 * maxf(0.0, sin(p + 0.5))))
-		_pose(cache, "J_Bip_R_LowerLeg", _q(x, 0.25 + 0.75 * maxf(0.0, -sin(p + 0.5))))
-		_pose(cache, "J_Bip_L_UpperArm", _q(x, -0.55 * sin(p)) * _q(z, -1.12))
-		_pose(cache, "J_Bip_R_UpperArm", _q(x, 0.55 * sin(p)) * _q(z, 1.12))
-		_pose(cache, "J_Bip_L_LowerArm", _q(x, -0.55))
-		_pose(cache, "J_Bip_R_LowerArm", _q(x, -0.55))
+		pose = _merge(STAND, {
+			"J_Bip_C_Hips": Vector3(7, 0, 0),
+			"J_Bip_C_Spine": Vector3(8, 5 * sin(p), 0),
+			"J_Bip_C_Head": Vector3(-7, 0, 0),
+			"J_Bip_L_UpperLeg": Vector3(-36 * sin(p) + 3, 0, 2),
+			"J_Bip_R_UpperLeg": Vector3(36 * sin(p) + 3, 0, -2),
+			"J_Bip_L_LowerLeg": Vector3(14 + 43 * maxf(0.0, sin(p + 0.5)), 0, 0),
+			"J_Bip_R_LowerLeg": Vector3(14 + 43 * maxf(0.0, -sin(p + 0.5)), 0, 0),
+			"J_Bip_L_UpperArm": Vector3(-32 * sin(p), 0, -64),
+			"J_Bip_R_UpperArm": Vector3(32 * sin(p), 0, 64),
+			"J_Bip_L_LowerArm": Vector3(-32, 0, 0),
+			"J_Bip_R_LowerArm": Vector3(-32, 0, 0),
+		})
+		bob = absf(sin(p)) * 0.035
 	elif state == "block":
-		_pose(cache, "J_Bip_C_Hips", _q(x, 0.1))
-		_pose(cache, "J_Bip_C_Spine", _q(x, 0.12))
-		_pose(cache, "J_Bip_L_UpperArm", _q(y, -0.85) * _q(z, -0.35))
-		_pose(cache, "J_Bip_R_UpperArm", _q(y, 0.85) * _q(z, 0.35))
-		_pose(cache, "J_Bip_L_LowerArm", _q(y, -1.25))
-		_pose(cache, "J_Bip_R_LowerArm", _q(y, 1.25))
-		_pose(cache, "J_Bip_L_UpperLeg", _q(x, -0.25) * _q(z, 0.08))
-		_pose(cache, "J_Bip_R_UpperLeg", _q(x, -0.25) * _q(z, -0.08))
-		_pose(cache, "J_Bip_L_LowerLeg", _q(x, 0.5))
-		_pose(cache, "J_Bip_R_LowerLeg", _q(x, 0.5))
+		var k := 1.5 * sin(t * 8.0)
+		pose = _merge(STAND, {
+			"J_Bip_C_Hips": Vector3(6, 0, 0),
+			"J_Bip_C_Spine": Vector3(7 + k * 0.4, 0, 0),
+			"J_Bip_L_UpperArm": Vector3(0, -49, -20),
+			"J_Bip_R_UpperArm": Vector3(0, 49, 20),
+			"J_Bip_L_LowerArm": Vector3(0, -72, 0),
+			"J_Bip_R_LowerArm": Vector3(0, 72, 0),
+			"J_Bip_L_UpperLeg": Vector3(-14, 0, 4.5),
+			"J_Bip_R_UpperLeg": Vector3(-14, 0, -4.5),
+			"J_Bip_L_LowerLeg": Vector3(28, 0, 0),
+			"J_Bip_R_LowerLeg": Vector3(28, 0, 0),
+		})
 	elif state == "hit":
-		_pose(cache, "J_Bip_C_Hips", _q(x, -0.18))
-		_pose(cache, "J_Bip_C_Spine", _q(x, -0.25))
-		_pose(cache, "J_Bip_C_Head", _q(x, -0.3))
-		_pose(cache, "J_Bip_L_UpperArm", _q(x, 0.35) * _q(z, -0.75))
-		_pose(cache, "J_Bip_R_UpperArm", _q(x, 0.35) * _q(z, 0.75))
-		_pose(cache, "J_Bip_L_LowerArm", _q(x, -0.45))
-		_pose(cache, "J_Bip_R_LowerArm", _q(x, -0.45))
+		var sh := 3.0 * sin(t * 38.0)
+		pose = _merge(STAND, {
+			"J_Bip_C_Hips": Vector3(-10, 0, sh * 0.4),
+			"J_Bip_C_Spine": Vector3(-15, 0, sh * 0.6),
+			"J_Bip_C_Head": Vector3(-18, 0, sh),
+			"J_Bip_L_UpperArm": Vector3(20, 0, -42),
+			"J_Bip_R_UpperArm": Vector3(20, 0, 42),
+			"J_Bip_L_LowerArm": Vector3(-26, 0, 0),
+			"J_Bip_R_LowerArm": Vector3(-26, 0, 0),
+			"J_Bip_L_UpperLeg": Vector3(6, 0, 4),
+			"J_Bip_R_UpperLeg": Vector3(6, 0, -4),
+		})
+		lunge = -0.06
 	elif state == "down":
-		_pose(cache, "J_Bip_L_UpperArm", _q(z, -0.5))
-		_pose(cache, "J_Bip_R_UpperArm", _q(z, 0.5))
-		_pose(cache, "J_Bip_L_UpperLeg", _q(z, 0.18))
-		_pose(cache, "J_Bip_R_UpperLeg", _q(z, -0.18))
+		pose = _merge(STAND, {
+			"J_Bip_L_UpperArm": Vector3(0, 0, -28),
+			"J_Bip_R_UpperArm": Vector3(0, 0, 28),
+			"J_Bip_L_LowerArm": Vector3(-10, 0, 0),
+			"J_Bip_R_LowerArm": Vector3(-10, 0, 0),
+			"J_Bip_L_UpperLeg": Vector3(0, 0, 10),
+			"J_Bip_R_UpperLeg": Vector3(0, 0, -10),
+			"J_Bip_L_LowerLeg": Vector3(12, 0, 0),
+			"J_Bip_R_LowerLeg": Vector3(12, 0, 0),
+		})
+	elif state == "dash":
+		pose = _merge(STAND, {
+			"J_Bip_C_Hips": Vector3(32, 0, 0),
+			"J_Bip_C_Spine": Vector3(20, 0, 0),
+			"J_Bip_C_Head": Vector3(-28, 0, 0),
+			"J_Bip_L_UpperArm": Vector3(55, 0, -55),
+			"J_Bip_R_UpperArm": Vector3(55, 0, 55),
+			"J_Bip_L_LowerArm": Vector3(-35, 0, 0),
+			"J_Bip_R_LowerArm": Vector3(-35, 0, 0),
+			"J_Bip_L_UpperLeg": Vector3(-68, 0, 2),
+			"J_Bip_R_UpperLeg": Vector3(52, 0, -2),
+			"J_Bip_L_LowerLeg": Vector3(18, 0, 0),
+			"J_Bip_R_LowerLeg": Vector3(48, 0, 0),
+		})
+		lunge = 0.12
 	elif state.begins_with("move:"):
-		_animate_move(cache, state.substr(5), frame, t)
-	# Nach dem Setzen einmal aktualisieren, damit BoneAttachments (Waffen) folgen
-	sk.force_update_all_bone_transforms()
+		var clip := _clip(state.substr(5))
+		pose = _sample(clip, frame)
+		lunge = float(pose.get("_lunge", 0.0))
+	else:
+		pose = STAND
+	_apply_pose(cache, pose)
+	_set_lunge(wrapper, lunge, bob)
+	cache.sk.force_update_all_bone_transforms()
 
-static func _ext(frame: int, startup: float, active: float, recovery: float) -> float:
-	var total := startup + active + recovery
-	var f := float(frame)
-	if f < startup:
-		return clampf(f / maxf(startup, 0.01), 0.0, 1.0)
-	if f <= startup + active:
-		return 1.0
-	return clampf(1.0 - (f - startup - active) / maxf(recovery, 0.01), 0.0, 1.0)
-
-static func _animate_move(cache: Dictionary, move_name: String, frame: int, t: float) -> void:
-	var x: Vector3 = Vector3.RIGHT
-	var y: Vector3 = Vector3.UP
-	var z: Vector3 = Vector3.BACK
+# Keyframe-Clips (Frames bei 60 Hz). Jede Pose startet von STAND und überschreibt.
+static func _clip(move_name: String) -> Array:
+	var s := STAND
 	match move_name:
-		"Jab", "Volt Upper", "Rubberneck", "Palm Reversal", "Bodyguard", "Broken Panel", "Silent Frame":
-			var ext := _ext(frame, 6.0, 4.0, 8.0)
-			_pose(cache, "J_Bip_C_Spine", _q(y, 0.12 * ext) * _q(x, 0.06 * ext))
-			_pose(cache, "J_Bip_C_Chest", _q(y, 0.2 * ext))
-			_pose(cache, "J_Bip_R_UpperArm", _q(y, 1.5 * ext) * _q(z, 1.12 * (1.0 - ext)) * _q(x, -0.1))
-			_pose(cache, "J_Bip_R_LowerArm", _q(x, -0.3 * (1.0 - ext)) * _q(y, 0.15 * ext))
-			_pose(cache, "J_Bip_L_UpperArm", _q(x, -0.5) * _q(z, -1.05))
-			_pose(cache, "J_Bip_L_LowerArm", _q(x, -1.15))
-			_pose(cache, "J_Bip_L_UpperLeg", _q(x, -0.18 * ext) * _q(z, 0.05))
-			_pose(cache, "J_Bip_R_UpperLeg", _q(x, 0.12 * ext) * _q(z, -0.05))
-		"Cross", "Slipstream", "Relay Strike", "False Start":
-			var ext2 := _ext(frame, 4.0, 4.0, 10.0)
-			_pose(cache, "J_Bip_C_Spine", _q(y, -0.12 * ext2) * _q(x, 0.06 * ext2))
-			_pose(cache, "J_Bip_C_Chest", _q(y, -0.22 * ext2))
-			_pose(cache, "J_Bip_L_UpperArm", _q(y, -1.5 * ext2) * _q(z, -1.12 * (1.0 - ext2)) * _q(x, -0.1))
-			_pose(cache, "J_Bip_L_LowerArm", _q(x, -0.3 * (1.0 - ext2)) * _q(y, -0.15 * ext2))
-			_pose(cache, "J_Bip_R_UpperArm", _q(x, -0.5) * _q(z, 1.05))
-			_pose(cache, "J_Bip_R_LowerArm", _q(x, -1.15))
-			_pose(cache, "J_Bip_R_UpperLeg", _q(x, -0.18 * ext2) * _q(z, -0.05))
-			_pose(cache, "J_Bip_L_UpperLeg", _q(x, 0.12 * ext2) * _q(z, 0.05))
-		"Heavy", "Weapon Heavy", "Weapon Break", "Redline Finish", "Iron Cathedral", "Falling Constellation", "Anchor Drop", "Corner Rush", "Orbit Break":
-			var raise := smoothstep(0.0, 10.0, float(frame)) * (1.0 - smoothstep(10.0, 17.0, float(frame)))
-			var slam := smoothstep(9.0, 16.0, float(frame)) * (1.0 - smoothstep(22.0, 34.0, float(frame)))
-			var up := 2.55 * raise
-			_pose(cache, "J_Bip_C_Hips", _q(x, 0.08 + 0.14 * slam - 0.08 * raise))
-			_pose(cache, "J_Bip_C_Spine", _q(x, -0.25 * raise + 0.42 * slam))
-			_pose(cache, "J_Bip_C_Head", _q(x, 0.1 * raise - 0.15 * slam))
-			_pose(cache, "J_Bip_L_UpperArm", _q(x, -up - 0.6 * slam) * _q(z, -1.12))
-			_pose(cache, "J_Bip_R_UpperArm", _q(x, -up - 0.6 * slam) * _q(z, 1.12))
-			_pose(cache, "J_Bip_L_LowerArm", _q(x, -0.35 * (1.0 - slam)))
-			_pose(cache, "J_Bip_R_LowerArm", _q(x, -0.35 * (1.0 - slam)))
-			_pose(cache, "J_Bip_L_UpperLeg", _q(x, -0.35 * slam) * _q(z, 0.06))
-			_pose(cache, "J_Bip_R_UpperLeg", _q(x, 0.22 * slam) * _q(z, -0.06))
-			_pose(cache, "J_Bip_R_LowerLeg", _q(x, 0.35 * slam))
-		"Comet Step", "Rising Heel", "Wrong Way", "Fault Line", "Weapon Light":
-			var ext3 := _ext(frame, 6.0, 4.0, 10.0)
-			_pose(cache, "J_Bip_C_Hips", _q(x, -0.22 * ext3))
-			_pose(cache, "J_Bip_C_Spine", _q(x, -0.18 * ext3))
-			_pose(cache, "J_Bip_R_UpperLeg", _q(x, -1.55 * ext3) * _q(z, -0.04))
-			_pose(cache, "J_Bip_R_LowerLeg", _q(x, 0.15 * ext3))
-			_pose(cache, "J_Bip_L_UpperLeg", _q(x, 0.18 * ext3) * _q(z, 0.08))
-			_pose(cache, "J_Bip_L_LowerLeg", _q(x, 0.3 * ext3))
-			_pose(cache, "J_Bip_L_UpperArm", _q(x, 0.3 * ext3) * _q(z, -0.95))
-			_pose(cache, "J_Bip_R_UpperArm", _q(x, -0.3 * ext3) * _q(z, 0.95))
-			_pose(cache, "J_Bip_L_LowerArm", _q(x, -0.6))
-			_pose(cache, "J_Bip_R_LowerArm", _q(x, -0.6))
-		"Sign Throw", "Chain Snare", "Concrete Embrace":
-			var ext4 := _ext(frame, 8.0, 4.0, 10.0)
-			_pose(cache, "J_Bip_C_Spine", _q(y, 0.16 * ext4) * _q(x, 0.05))
-			_pose(cache, "J_Bip_C_Chest", _q(y, 0.22 * ext4))
-			_pose(cache, "J_Bip_R_UpperArm", _q(x, -2.0 * (1.0 - ext4)) * _q(z, 1.1 * (1.0 - 0.65 * ext4)))
-			_pose(cache, "J_Bip_R_LowerArm", _q(x, -0.35))
-			_pose(cache, "J_Bip_L_UpperArm", _q(y, -0.8 * ext4) * _q(z, -1.05 * (1.0 - 0.6 * ext4)))
-			_pose(cache, "J_Bip_L_LowerArm", _q(x, -0.35))
-			_pose(cache, "J_Bip_L_UpperLeg", _q(x, -0.22 * ext4) * _q(z, 0.06))
-			_pose(cache, "J_Bip_R_UpperLeg", _q(x, 0.16 * ext4) * _q(z, -0.06))
 		"Dash":
-			_pose(cache, "J_Bip_C_Hips", _q(x, 0.34))
-			_pose(cache, "J_Bip_C_Spine", _q(x, 0.2))
-			_pose(cache, "J_Bip_C_Head", _q(x, -0.28))
-			_pose(cache, "J_Bip_L_UpperArm", _q(x, 0.55) * _q(z, -1.05))
-			_pose(cache, "J_Bip_R_UpperArm", _q(x, 0.55) * _q(z, 1.05))
-			_pose(cache, "J_Bip_L_LowerArm", _q(x, -0.6))
-			_pose(cache, "J_Bip_R_LowerArm", _q(x, -0.6))
-			_pose(cache, "J_Bip_L_UpperLeg", _q(x, -0.6))
-			_pose(cache, "J_Bip_R_UpperLeg", _q(x, 0.45))
-			_pose(cache, "J_Bip_L_LowerLeg", _q(x, 0.6))
-			_pose(cache, "J_Bip_R_LowerLeg", _q(x, 0.25))
-		_:
-			_arms_down(cache, 0.0, 0.0, 0.3)
+			return [[0, _merge(s, {
+				"J_Bip_C_Hips": Vector3(32, 0, 0), "J_Bip_C_Spine": Vector3(20, 0, 0), "J_Bip_C_Head": Vector3(-28, 0, 0),
+				"J_Bip_L_UpperArm": Vector3(55, 0, -55), "J_Bip_R_UpperArm": Vector3(55, 0, 55),
+				"J_Bip_L_LowerArm": Vector3(-35, 0, 0), "J_Bip_R_LowerArm": Vector3(-35, 0, 0),
+				"J_Bip_L_UpperLeg": Vector3(-68, 0, 2), "J_Bip_R_UpperLeg": Vector3(52, 0, -2),
+				"J_Bip_L_LowerLeg": Vector3(18, 0, 0), "J_Bip_R_LowerLeg": Vector3(48, 0, 0), "_lunge": 0.12})]]
+		"Jab", "Volt Upper", "Rubberneck", "Palm Reversal", "Bodyguard", "Broken Panel", "Silent Frame":
+			return [
+				[0, s],
+				[4, _merge(s, {
+					"J_Bip_R_UpperArm": Vector3(-12, -14, 54), "J_Bip_R_LowerArm": Vector3(-98, 0, 0),
+					"J_Bip_L_UpperArm": Vector3(-25, 0, -50), "J_Bip_L_LowerArm": Vector3(-95, 0, 0),
+					"J_Bip_C_Spine": Vector3(0, -8, 0), "J_Bip_C_Chest": Vector3(0, -8, 0), "J_Bip_C_Hips": Vector3(2, -5, 0),
+					"_lunge": -0.06})],
+				[7, _merge(s, {
+					"J_Bip_R_UpperArm": Vector3(-6, 88, 0), "J_Bip_R_LowerArm": Vector3(-4, 0, 0),
+					"J_Bip_L_UpperArm": Vector3(-30, 0, -50), "J_Bip_L_LowerArm": Vector3(-105, 0, 0),
+					"J_Bip_C_Chest": Vector3(2, 22, 0), "J_Bip_C_Spine": Vector3(4, 10, 0), "J_Bip_C_Hips": Vector3(4, 8, 0),
+					"J_Bip_C_Head": Vector3(0, -14, 0),
+					"J_Bip_L_UpperLeg": Vector3(-12, 0, 2.5), "J_Bip_R_UpperLeg": Vector3(10, 0, -2.5), "_lunge": 0.34})],
+				[10, _merge(s, {
+					"J_Bip_R_UpperArm": Vector3(-8, 92, 0), "J_Bip_R_LowerArm": Vector3(-4, 0, 0),
+					"J_Bip_L_UpperArm": Vector3(-30, 0, -50), "J_Bip_L_LowerArm": Vector3(-105, 0, 0),
+					"J_Bip_C_Chest": Vector3(3, 24, 0), "J_Bip_C_Spine": Vector3(5, 11, 0), "J_Bip_C_Hips": Vector3(5, 9, 0),
+					"J_Bip_C_Head": Vector3(0, -16, 0),
+					"J_Bip_L_UpperLeg": Vector3(-14, 0, 2.5), "J_Bip_R_UpperLeg": Vector3(12, 0, -2.5), "_lunge": 0.36})],
+				[18, s],
+			]
+		"Cross", "Slipstream", "Relay Strike", "False Start":
+			return [
+				[0, s],
+				[5, _merge(s, {
+					"J_Bip_L_UpperArm": Vector3(-12, 14, -54), "J_Bip_L_LowerArm": Vector3(-98, 0, 0),
+					"J_Bip_R_UpperArm": Vector3(-20, 0, 50), "J_Bip_R_LowerArm": Vector3(-95, 0, 0),
+					"J_Bip_C_Spine": Vector3(0, 10, 0), "J_Bip_C_Chest": Vector3(0, 10, 0), "J_Bip_C_Hips": Vector3(2, 6, 0),
+					"_lunge": -0.08})],
+				[9, _merge(s, {
+					"J_Bip_L_UpperArm": Vector3(-6, -88, 0), "J_Bip_L_LowerArm": Vector3(-4, 0, 0),
+					"J_Bip_R_UpperArm": Vector3(-30, 0, 50), "J_Bip_R_LowerArm": Vector3(-105, 0, 0),
+					"J_Bip_C_Chest": Vector3(3, -24, 0), "J_Bip_C_Spine": Vector3(5, -12, 0), "J_Bip_C_Hips": Vector3(5, -10, 0),
+					"J_Bip_C_Head": Vector3(0, 14, 0),
+					"J_Bip_R_UpperLeg": Vector3(-12, 0, -2.5), "J_Bip_L_UpperLeg": Vector3(10, 0, 2.5), "_lunge": 0.38})],
+				[12, _merge(s, {
+					"J_Bip_L_UpperArm": Vector3(-8, -92, 0), "J_Bip_L_LowerArm": Vector3(-4, 0, 0),
+					"J_Bip_R_UpperArm": Vector3(-30, 0, 50), "J_Bip_R_LowerArm": Vector3(-105, 0, 0),
+					"J_Bip_C_Chest": Vector3(4, -26, 0), "J_Bip_C_Spine": Vector3(6, -13, 0), "J_Bip_C_Hips": Vector3(6, -11, 0),
+					"J_Bip_C_Head": Vector3(0, 16, 0),
+					"J_Bip_R_UpperLeg": Vector3(-14, 0, -2.5), "J_Bip_L_UpperLeg": Vector3(12, 0, 2.5), "_lunge": 0.40})],
+				[22, s],
+			]
+		"Heavy", "Weapon Heavy", "Weapon Break", "Redline Finish", "Iron Cathedral", "Falling Constellation", "Anchor Drop", "Corner Rush", "Orbit Break":
+			return [
+				[0, s],
+				[10, _merge(s, {
+					"J_Bip_L_UpperArm": Vector3(-150, 0, -30), "J_Bip_R_UpperArm": Vector3(-150, 0, 30),
+					"J_Bip_L_LowerArm": Vector3(-25, 0, 0), "J_Bip_R_LowerArm": Vector3(-25, 0, 0),
+					"J_Bip_C_Spine": Vector3(-18, 0, 0), "J_Bip_C_Chest": Vector3(-8, 0, 0), "J_Bip_C_Hips": Vector3(-8, 0, 0),
+					"J_Bip_C_Head": Vector3(10, 0, 0),
+					"J_Bip_L_UpperLeg": Vector3(8, 0, 3), "J_Bip_R_UpperLeg": Vector3(-12, 0, -3),
+					"J_Bip_R_LowerLeg": Vector3(18, 0, 0), "J_Bip_L_LowerLeg": Vector3(8, 0, 0), "_lunge": -0.10})],
+				[16, _merge(s, {
+					"J_Bip_L_UpperArm": Vector3(-158, 0, -28), "J_Bip_R_UpperArm": Vector3(-158, 0, 28),
+					"J_Bip_L_LowerArm": Vector3(-22, 0, 0), "J_Bip_R_LowerArm": Vector3(-22, 0, 0),
+					"J_Bip_C_Spine": Vector3(-20, 0, 0), "J_Bip_C_Chest": Vector3(-9, 0, 0), "J_Bip_C_Hips": Vector3(-9, 0, 0),
+					"J_Bip_C_Head": Vector3(12, 0, 0),
+					"J_Bip_L_UpperLeg": Vector3(8, 0, 3), "J_Bip_R_UpperLeg": Vector3(-12, 0, -3),
+					"J_Bip_R_LowerLeg": Vector3(18, 0, 0), "J_Bip_L_LowerLeg": Vector3(8, 0, 0), "_lunge": -0.12})],
+				[23, _merge(s, {
+					"J_Bip_L_UpperArm": Vector3(-52, 0, -8), "J_Bip_R_UpperArm": Vector3(-52, 0, 8),
+					"J_Bip_L_LowerArm": Vector3(-8, 0, 0), "J_Bip_R_LowerArm": Vector3(-8, 0, 0),
+					"J_Bip_C_Spine": Vector3(38, 0, 0), "J_Bip_C_Chest": Vector3(14, 0, 0), "J_Bip_C_Hips": Vector3(16, 0, 0),
+					"J_Bip_C_Head": Vector3(-25, 0, 0),
+					"J_Bip_L_UpperLeg": Vector3(-48, 0, 3), "J_Bip_L_LowerLeg": Vector3(55, 0, 0),
+					"J_Bip_R_UpperLeg": Vector3(32, 0, -3), "J_Bip_R_LowerLeg": Vector3(20, 0, 0), "_lunge": 0.60})],
+				[27, _merge(s, {
+					"J_Bip_L_UpperArm": Vector3(-30, 0, -20), "J_Bip_R_UpperArm": Vector3(-30, 0, 20),
+					"J_Bip_L_LowerArm": Vector3(-15, 0, 0), "J_Bip_R_LowerArm": Vector3(-15, 0, 0),
+					"J_Bip_C_Spine": Vector3(30, 0, 0), "J_Bip_C_Chest": Vector3(10, 0, 0), "J_Bip_C_Hips": Vector3(12, 0, 0),
+					"J_Bip_L_UpperLeg": Vector3(-38, 0, 3), "J_Bip_L_LowerLeg": Vector3(42, 0, 0),
+					"J_Bip_R_UpperLeg": Vector3(24, 0, -3), "J_Bip_R_LowerLeg": Vector3(16, 0, 0), "_lunge": 0.58})],
+				[34, s],
+			]
+		"Comet Step", "Rising Heel", "Wrong Way", "Fault Line", "Weapon Light":
+			return [
+				[0, s],
+				[6, _merge(s, {
+					"J_Bip_R_UpperLeg": Vector3(-55, 0, -14), "J_Bip_R_LowerLeg": Vector3(95, 0, 0),
+					"J_Bip_L_UpperLeg": Vector3(4, 0, 2), "J_Bip_C_Hips": Vector3(-6, -8, 0), "J_Bip_C_Spine": Vector3(-8, -8, 0),
+					"J_Bip_L_UpperArm": Vector3(-10, 0, -48), "J_Bip_R_UpperArm": Vector3(10, 0, 48),
+					"J_Bip_L_LowerArm": Vector3(-70, 0, 0), "J_Bip_R_LowerArm": Vector3(-70, 0, 0), "_lunge": -0.05})],
+				[12, _merge(s, {
+					"J_Bip_R_UpperLeg": Vector3(-96, 0, -18), "J_Bip_R_LowerLeg": Vector3(6, 0, 0),
+					"J_Bip_L_UpperLeg": Vector3(6, 0, 2), "J_Bip_L_LowerLeg": Vector3(10, 0, 0),
+					"J_Bip_C_Hips": Vector3(-24, -14, 0), "J_Bip_C_Spine": Vector3(-22, -12, 0), "J_Bip_C_Chest": Vector3(-6, -10, 0),
+					"J_Bip_L_UpperArm": Vector3(18, 0, -42), "J_Bip_R_UpperArm": Vector3(18, 0, 44),
+					"J_Bip_L_LowerArm": Vector3(-40, 0, 0), "J_Bip_R_LowerArm": Vector3(-40, 0, 0), "_lunge": 0.30})],
+				[16, _merge(s, {
+					"J_Bip_R_UpperLeg": Vector3(-92, 0, -18), "J_Bip_R_LowerLeg": Vector3(10, 0, 0),
+					"J_Bip_L_UpperLeg": Vector3(6, 0, 2), "J_Bip_L_LowerLeg": Vector3(10, 0, 0),
+					"J_Bip_C_Hips": Vector3(-20, -12, 0), "J_Bip_C_Spine": Vector3(-18, -10, 0),
+					"J_Bip_L_UpperArm": Vector3(14, 0, -46), "J_Bip_R_UpperArm": Vector3(14, 0, 48),
+					"J_Bip_L_LowerArm": Vector3(-45, 0, 0), "J_Bip_R_LowerArm": Vector3(-45, 0, 0), "_lunge": 0.28})],
+				[28, s],
+			]
+		"Sign Throw", "Chain Snare", "Concrete Embrace":
+			return [
+				[0, s],
+				[8, _merge(s, {
+					"J_Bip_R_UpperArm": Vector3(-165, 0, 20), "J_Bip_R_LowerArm": Vector3(-30, 0, 0),
+					"J_Bip_L_UpperArm": Vector3(-40, -55, -30), "J_Bip_L_LowerArm": Vector3(-20, 0, 0),
+					"J_Bip_C_Spine": Vector3(-10, -16, 0), "J_Bip_C_Chest": Vector3(-6, -14, 0), "J_Bip_C_Hips": Vector3(-4, -8, 0),
+					"J_Bip_R_UpperLeg": Vector3(12, 0, -3), "J_Bip_L_UpperLeg": Vector3(-10, 0, 3), "_lunge": -0.08})],
+				[13, _merge(s, {
+					"J_Bip_R_UpperArm": Vector3(-68, 62, 4), "J_Bip_R_LowerArm": Vector3(-4, 0, 0),
+					"J_Bip_L_UpperArm": Vector3(10, 20, -52), "J_Bip_L_LowerArm": Vector3(-85, 0, 0),
+					"J_Bip_C_Spine": Vector3(16, 20, 0), "J_Bip_C_Chest": Vector3(8, 18, 0), "J_Bip_C_Hips": Vector3(10, 12, 0),
+					"J_Bip_C_Head": Vector3(0, -12, 0),
+					"J_Bip_L_UpperLeg": Vector3(-28, 0, 3), "J_Bip_R_UpperLeg": Vector3(18, 0, -3), "_lunge": 0.40})],
+				[18, _merge(s, {
+					"J_Bip_R_UpperArm": Vector3(-30, 40, 30), "J_Bip_R_LowerArm": Vector3(-20, 0, 0),
+					"J_Bip_L_UpperArm": Vector3(5, 10, -56), "J_Bip_L_LowerArm": Vector3(-60, 0, 0),
+					"J_Bip_C_Spine": Vector3(10, 10, 0), "J_Bip_C_Hips": Vector3(6, 6, 0), "_lunge": 0.36})],
+				[30, s],
+			]
+	# Fallback: kurzer gerader Schlag
+	return [
+		[0, s],
+		[5, _merge(s, {"J_Bip_R_UpperArm": Vector3(-8, 70, 10), "J_Bip_R_LowerArm": Vector3(-8, 0, 0), "_lunge": 0.2})],
+		[14, s],
+	]

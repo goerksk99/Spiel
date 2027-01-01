@@ -6,6 +6,7 @@ const TOON = preload("res://toon.gdshader")
 const VIGNETTE = preload("res://vignette.gdshader")
 const OUTLINE = preload("res://outline.gdshader")
 const SPEEDLINES = preload("res://speedlines.gdshader")
+const SLASH = preload("res://slash.gdshader")
 static var _outline_material: ShaderMaterial = null
 
 static func outline_material() -> ShaderMaterial:
@@ -65,6 +66,57 @@ static func add_vignette(overlay: CanvasLayer, strength := 0.62) -> ColorRect:
 	rect.material = mat
 	overlay.add_child(rect)
 	return rect
+
+static func slash_arc(parent: Node3D, pos: Vector3, facing: Vector3, color: Color, radius := 1.25, span_deg := 150.0, tilt_deg := 0.0, lifetime := 0.22) -> void:
+	if parent == null or not parent.is_inside_tree():
+		return
+	var segs := 14
+	var inner := radius * 0.42
+	var outer := radius
+	var half := deg_to_rad(span_deg) * 0.5
+	var verts := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+	for i in range(segs + 1):
+		var t := float(i) / float(segs)
+		var ang := -half + t * deg_to_rad(span_deg)
+		var dir := Vector3(sin(ang), 0.0, cos(ang))
+		verts.append(dir * inner)
+		verts.append(dir * outer)
+		uvs.append(Vector2(0.0, t))
+		uvs.append(Vector2(1.0, t))
+	for i in range(segs):
+		var a := i * 2
+		indices.append_array(PackedInt32Array([a, a + 1, a + 2, a + 1, a + 3, a + 2]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mat := ShaderMaterial.new()
+	mat.shader = SLASH
+	mat.set_shader_parameter("color", color)
+	mat.set_shader_parameter("fade", 1.0)
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.material_override = mat
+	parent.add_child(node)
+	node.position = pos
+	var dir2 := Vector3(facing.x, 0.0, facing.z)
+	if dir2.length() > 0.01:
+		node.rotation.y = atan2(dir2.x, dir2.z)
+	node.rotation.z = deg_to_rad(tilt_deg)
+	node.scale = Vector3.ONE * 0.6
+	var tween := node.create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(node, "scale", Vector3.ONE * 1.2, lifetime).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_method(func(v: float) -> void: mat.set_shader_parameter("fade", v), 1.0, 0.0, lifetime).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.chain().tween_callback(func() -> void:
+		if is_instance_valid(node):
+			node.queue_free()
+	)
 
 static func make_spark_mesh(color: Color) -> BoxMesh:
 	var mesh := BoxMesh.new()
