@@ -66,7 +66,57 @@ func run() -> void:
 	lab.queue("Volt Upper")
 	advance(lab, 8)
 	special_ok = special_ok and lab.move.is_empty() and lab.hp == 895
-	var results := [jab_ok, route_ok, dash_ok, whiff_ok, recovery_ok, attack_ok, parry_ok, block_ok, ramp_ok, counter_ok, duel_ok, special_ok]
+	lab.reset_lab()
+	lab.fighter.position = lab.BAT_SPAWN
+	lab.queue("Interact")
+	advance(lab, 1)
+	var pickup_ok: bool = lab.weapon_uses == 10 and not lab.weapon_available
+	lab.fighter.position = Vector3(-1.25, 0, 0)
+	lab.queue("light")
+	advance(lab, 11)
+	var weapon_hit_ok: bool = lab.hp == 940 and lab.weapon_uses == 9
+	advance(lab, 24)
+	lab.weapon_uses = 2
+	lab.queue("Weapon Break")
+	advance(lab, 39)
+	var break_hit_ok: bool = lab.hp == 720 and lab.weapon_uses == 0
+	lab.reset_lab()
+	lab.weapon_uses = 2
+	lab.dummy.position.x = 5.0
+	lab.queue("Weapon Break")
+	advance(lab, 39)
+	var break_whiff_ok: bool = lab.hp == 1000 and lab.weapon_uses == 0
+	lab.reset_lab()
+	lab.fighter.position = lab.SHRINE_SPAWN
+	lab.queue("Interact")
+	advance(lab, 1)
+	var shrine_ok: bool = lab.shrine_ticks == 1200 and not lab.shrine_available
+	lab.reset_lab()
+	lab.overdrive_charge = 100
+	lab.queue("Overdrive")
+	advance(lab, 1)
+	var od_ok: bool = lab.overdrive_ticks == 480 and lab.overdrive_charge == 0
+	lab.queue("Overdrive")
+	advance(lab, 31)
+	od_ok = od_ok and lab.hp == 820 and lab.overdrive_ticks == 0
+	lab.mode = lab.Mode.STORM
+	lab.reset_lab()
+	lab.fighter.position.x = -9.0
+	advance(lab, 30)
+	var storm_ok: bool = lab.player_hp == 975
+	lab.fighter.position.x = 0.0
+	lab.storm_ticks = 600
+	advance(lab, 60)
+	storm_ok = storm_ok and lab.storm_radius < 8.5
+	lab.mode = lab.Mode.COMBO
+	lab.reset_lab()
+	lab.fighter.position.x = 7.3
+	lab.dummy.position.x = 8.9
+	lab.weapon_uses = 10
+	lab.queue("Heavy")
+	advance(lab, 25)
+	var wall_ok: bool = lab.hp == 840 and lab.wall_splat_ticks == 42 and is_equal_approx(lab.dummy.position.x, 9.0)
+	var results := [jab_ok, route_ok, dash_ok, whiff_ok, recovery_ok, attack_ok, parry_ok, block_ok, ramp_ok, counter_ok, duel_ok, special_ok, pickup_ok, weapon_hit_ok, break_hit_ok, break_whiff_ok, shrine_ok, od_ok, storm_ok, wall_ok]
 	if not results.has(false):
 		print("Combat lab smoke passed")
 		quit(0)

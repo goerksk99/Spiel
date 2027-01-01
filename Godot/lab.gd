@@ -10,6 +10,10 @@ const MOVES := {
 	"Dash": [0, 0, 24, 0, 0],
 	"Counter": [8, 3, 18, 135, 4],
 	"Volt Upper": [13, 4, 25, 105, 4],
+	"Bat Light": [10, 4, 17, 60, 2],
+	"Bat Heavy": [24, 4, 29, 130, 4],
+	"Weapon Break": [38, 4, 39, 220, 6],
+	"Redline Finish": [30, 4, 32, 180, 6],
 }
 const TOON = preload("res://toon.gdshader")
 var fighter: Node3D
@@ -22,7 +26,7 @@ var camera_heading := Vector3.RIGHT
 var gait := 0.0
 var stride := 0.0
 var attack_damage := 0
-enum Mode { COMBO, DEFENSE, DUEL }
+enum Mode { COMBO, DEFENSE, DUEL, STORM }
 var mode := Mode.COMBO
 var counter_window := 0
 var volt_cooldown := 0
@@ -38,6 +42,22 @@ var guard_age := 0
 var parry_cooldown := 0
 var defense_notice := ""
 var defense_ticks := 0
+const BAT_SPAWN := Vector3(-2.2, 0.1, -2.0)
+const SHRINE_SPAWN := Vector3(4.5, 0.73, -4.8)
+var bat_pickup: Node3D
+var bat_equipped: MeshInstance3D
+var shrine: MeshInstance3D
+var storm_ring: MeshInstance3D
+var wall_splat_ticks := 0
+var flash_at := Vector3.ZERO
+var weapon_uses := 0
+var weapon_available := true
+var shrine_available := true
+var shrine_ticks := 0
+var overdrive_charge := 0
+var overdrive_ticks := 0
+var storm_ticks := 0
+var storm_radius := 8.5
 var warning_ring: MeshInstance3D
 var camera: Camera3D
 var hud: Label
@@ -72,6 +92,19 @@ func _ready() -> void:
 	ring.rings = 24
 	ring.ring_segments = 8
 	warning_ring = solid(self, ring, Vector3.ZERO, Color("#ff9a4f"))
+	bat_pickup = Node3D.new()
+	add_child(bat_pickup)
+	bat_pickup.position = BAT_SPAWN
+	box(bat_pickup, Vector3.ZERO, Vector3(0.9, 0.09, 0.12), Color("#e8cb68"))
+	box(bat_pickup, Vector3.DOWN * 0.055, Vector3(1.3, 0.08, 0.6), Color("#427078"))
+	bat_equipped = box(glove, Vector3(0, 0.27, 0.06), Vector3(0.10, 0.78, 0.10), Color("#e8cb68"))
+	bat_equipped.rotation.x = 0.58
+	shrine = box(self, SHRINE_SPAWN + Vector3.UP * 0.45, Vector3(0.55, 0.9, 0.55), Color("#62e2b9"))
+	var storm_shape := TorusMesh.new()
+	storm_shape.inner_radius = 0.985
+	storm_shape.outer_radius = 1.0
+	storm_shape.rings = 64
+	storm_ring = solid(self, storm_shape, Vector3.UP * 0.045, Color("#f24592"))
 	camera = Camera3D.new()
 	add_child(camera)
 	camera.fov = 58.0
@@ -196,6 +229,15 @@ func reset_lab() -> void:
 	enemy_tick = 0
 	counter_window = 0
 	volt_cooldown = 0
+	wall_splat_ticks = 0
+	weapon_uses = 0
+	weapon_available = true
+	shrine_available = true
+	shrine_ticks = 0
+	overdrive_charge = 0
+	overdrive_ticks = 0
+	storm_ticks = 0
+	storm_radius = 8.5
 	enemy_stagger = 0
 	enemy_heavy = false
 	enemy_attack_count = 0
@@ -205,7 +247,7 @@ func reset_lab() -> void:
 	guard_age = 0
 	parry_cooldown = 0
 	defense_ticks = 0
-	dummy.position = Vector3(3.8 if mode == Mode.DUEL else 0.4, 0, 0)
+	dummy.position = Vector3(3.8 if is_duel() else 0.4, 0, 0)
 	start("")
 	freeze = 0
 	flow = 100
@@ -225,6 +267,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_K: queue("Heavy")
 		KEY_I: queue("Launcher")
 		KEY_U: queue("Volt Upper")
+		KEY_E: queue("Interact")
+		KEY_O: queue("Weapon Break")
+		KEY_P: queue("Overdrive")
 		KEY_SHIFT: queue("Dash")
 		KEY_R: reset_lab()
 		KEY_TAB: locked = not locked
@@ -260,7 +305,28 @@ func start(next: String) -> void:
 	hit = false
 
 func consume(direction: Vector3) -> bool:
-	var light_cancel := hit and move in ["Jab", "Cross", "Air Light"]
+	var light_cancel := hit and move in ["Jab", "Cross", "Air Light", "Bat Light"]
+	if move.is_empty() and buffer == "Overdrive":
+		if overdrive_ticks > 0:
+			overdrive_ticks = 0
+			start("Redline Finish")
+			return true
+		if overdrive_charge == 100:
+			overdrive_charge = 0
+			overdrive_ticks = 480
+			return true
+	if move.is_empty() and buffer == "Interact":
+		if weapon_available and fighter.position.distance_to(BAT_SPAWN) < 1.3:
+			weapon_available = false
+			weapon_uses = 10
+			return true
+		if shrine_available and fighter.position.distance_to(SHRINE_SPAWN) < 1.3:
+			shrine_available = false
+			shrine_ticks = 1200
+			return true
+	if move.is_empty() and buffer == "Weapon Break" and weapon_uses in [1, 2]:
+		start("Weapon Break")
+		return true
 	if buffer == "Dash" and (move.is_empty() or light_cancel):
 		var cost := 25 if light_cancel else 20
 		if flow < cost:
@@ -284,8 +350,9 @@ func consume(direction: Vector3) -> bool:
 					counter_window = 0
 					start("Counter")
 				else:
-					start("Jab")
-			"Heavy", "Launcher": start(buffer)
+					start("Bat Light" if weapon_uses > 0 else "Jab")
+			"Heavy": start("Bat Heavy" if weapon_uses > 0 else "Heavy")
+			"Launcher": start(buffer)
 			_: return false
 		return true
 	if hit:
@@ -301,9 +368,17 @@ func consume(direction: Vector3) -> bool:
 	return false
 
 func simulate(direction: Vector3, delta: float, block := false) -> void:
+	if mode == Mode.STORM:
+		update_storm()
+	if shrine_ticks > 0:
+		shrine_ticks -= 1
+	if overdrive_ticks > 0:
+		overdrive_ticks -= 1
 	if freeze > 0:
 		freeze -= 1
 		return
+	if wall_splat_ticks > 0:
+		wall_splat_ticks -= 1
 	if counter_window > 0:
 		counter_window -= 1
 	if volt_cooldown > 0:
@@ -350,25 +425,77 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 		return
 	var data: Array = MOVES[move]
 	frame += 1
+	if move == "Weapon Break" and frame == data[0] + 1:
+		weapon_uses = 0
+		impact = 1.0
+		flash_at = fighter.position + facing * 1.2 + Vector3.UP
 	var offset := dummy.position - fighter.position
 	var flat := Vector3(offset.x, 0, offset.z)
 	if not hit and hp > 0 and frame > data[0] and frame <= data[0] + data[1]:
-		if flat.length() <= (2.45 if move == "Counter" else 2.0) and flat.dot(facing) >= 0.0 and absf(offset.y) < 0.85:
+		if flat.length() <= reach_for(move) and flat.dot(facing) >= 0.0 and absf(offset.y) < 0.85:
 			hit = true
 			var scale := 100 - combo * 10 if combo < 3 else maxi(30, 70 - (combo - 3) * 5)
 			attack_damage = mini(hp, floori(float(data[3] * scale) / 100.0))
 			hp -= attack_damage
 			impact = 1.0
+			flash_at = dummy.position + Vector3.UP * 1.24
 			enemy_tick = 0
 			enemy_stagger = maxi(enemy_stagger, 14)
 			combo += 1
-			flow = mini(100, flow + (8 if data[4] == 4 else 4))
+			var gained := 8 if data[4] >= 4 else 4
+			if shrine_ticks > 0:
+				gained += floori(float(gained) * 0.25)
+			if overdrive_ticks > 0:
+				gained += 3
+			elif move != "Redline Finish":
+				overdrive_charge = mini(100, overdrive_charge + 12)
+			flow = mini(100, flow + gained)
+			if move in ["Bat Light", "Bat Heavy"]:
+				weapon_uses -= 1
+			if move == "Bat Heavy":
+				knock_back_dummy()
 			freeze = data[4]
 			if move in ["Launcher", "Volt Upper"]:
 				air_ticks = 41
 	if frame >= data[0] + data[1] + data[2]:
 		start("")
 		combo = 0
+
+func knock_back_dummy() -> void:
+	var destination := dummy.position + facing * 1.2
+	dummy.position.x = clampf(destination.x, -9.0, 9.0)
+	dummy.position.z = clampf(destination.z, -6.5, 6.5)
+	if not is_equal_approx(dummy.position.x, destination.x) or not is_equal_approx(dummy.position.z, destination.z):
+		wall_splat_ticks = 42
+		enemy_stagger = maxi(enemy_stagger, wall_splat_ticks)
+		var collision_damage := mini(hp, 30)
+		hp -= collision_damage
+		attack_damage += collision_damage
+		flash_at = dummy.position + Vector3.UP * 1.24
+
+func is_duel() -> bool:
+	return mode in [Mode.DUEL, Mode.STORM]
+
+func reach_for(attack: String) -> float:
+	if attack in ["Weapon Break", "Redline Finish"]:
+		return 2.65
+	if attack in ["Counter", "Bat Light", "Bat Heavy"]:
+		return 2.45
+	return 2.0
+
+func update_storm() -> void:
+	if hp == 0 or player_hp == 0:
+		return
+	storm_ticks += 1
+	storm_radius = lerpf(8.5, 2.1, clampf(float(storm_ticks - 600) / 2400.0, 0, 1))
+	if storm_ticks % 30 != 0:
+		return
+	if Vector2(fighter.position.x, fighter.position.z).length() > storm_radius:
+		player_hp = maxi(0, player_hp - 25)
+		if player_hp == 0:
+			start("")
+	if Vector2(dummy.position.x, dummy.position.z).length() > storm_radius:
+		hp = maxi(0, hp - 25)
 
 func run_opponent(delta: float) -> void:
 	if mode == Mode.COMBO or hp == 0 or player_hp == 0 or air_ticks > 0:
@@ -382,7 +509,7 @@ func run_opponent(delta: float) -> void:
 	var windup_start := 75
 	var impact_tick := 105
 	var recovery_end := 157
-	if mode == Mode.DUEL:
+	if is_duel():
 		windup_start = 18
 		impact_tick = 52 if enemy_heavy else 39
 		recovery_end = impact_tick + (47 if enemy_heavy else 31)
@@ -403,7 +530,7 @@ func run_opponent(delta: float) -> void:
 	if enemy_tick >= recovery_end:
 		enemy_tick = 0
 		enemy_attack_count += 1
-		enemy_heavy = mode == Mode.DUEL and enemy_attack_count % 3 == 2
+		enemy_heavy = is_duel() and enemy_attack_count % 3 == 2
 
 func resolve_opponent_hit(toward: Vector3) -> void:
 	var front_block := guarding and toward.normalized().dot(facing) >= 0.34
@@ -446,6 +573,14 @@ func update_camera(delta: float) -> void:
 	camera.look_at(aim)
 
 func draw_state() -> void:
+	bat_pickup.visible = weapon_available
+	bat_equipped.visible = weapon_uses > 0
+	if bat_equipped.visible:
+		var color := Color("#ff852e") if weapon_uses <= 2 else Color("#e8cb68")
+		bat_equipped.material_override.set_shader_parameter("ink", color)
+	shrine.visible = shrine_available
+	storm_ring.visible = mode == Mode.STORM
+	storm_ring.scale = Vector3(storm_radius, 1.0, storm_radius)
 	var reach := 0.31
 	var lift := 0.0
 	if not move.is_empty() and move != "Dash":
@@ -461,10 +596,10 @@ func draw_state() -> void:
 	fighter.get_node("LeftLeg").rotation.x = sin(gait) * stride
 	fighter.get_node("RightLeg").rotation.x = -sin(gait) * stride
 	dummy.rotation.y = atan2(fighter.position.x - dummy.position.x, fighter.position.z - dummy.position.z)
-	var windup_start := 18 if mode == Mode.DUEL else 75
-	var impact_tick := (52 if enemy_heavy else 39) if mode == Mode.DUEL else 105
+	var windup_start := 18 if is_duel() else 75
+	var impact_tick := (52 if enemy_heavy else 39) if is_duel() else 105
 	var windup := enemy_tick >= windup_start and enemy_tick < impact_tick
-	if mode == Mode.DUEL and enemy_tick > 0:
+	if is_duel() and enemy_tick > 0:
 		dummy.rotation.y = atan2(enemy_facing.x, enemy_facing.z)
 	dummy.rotation.x = -impact * 0.18 + (0.20 if windup else 0.0)
 	dummy.get_node("RightGlove").position.z = 0.12 if windup else (0.87 if enemy_tick >= impact_tick and enemy_tick < impact_tick + 5 else 0.31)
@@ -479,15 +614,19 @@ func draw_state() -> void:
 	left.position.z = reach if move == "Cross" else 0.31
 	left.position.y = 1.56 if guarding else 1.24
 	flash.visible = impact > 0.05
-	flash.position = dummy.position + Vector3.UP * 1.24
+	flash.position = flash_at
 	flash.rotation.y = camera.rotation.y
-	flash.scale = Vector3.ONE * (1.45 - impact * 0.7)
+	var dramatic := move in ["Weapon Break", "Redline Finish"]
+	flash.scale = Vector3.ONE * (1.45 - impact * 0.7) * (2.1 if dramatic else 1.0)
+	camera.fov = lerpf(camera.fov, 55.0 if overdrive_ticks > 0 else 58.0, 0.12)
 	var action := move if not move.is_empty() else ("Block" if guarding else "Neutral")
 	var feedback := ""
 	if player_hp == 0:
 		feedback = "  ·  K.O. — R zum Neustart"
 	elif hp == 0:
 		feedback = "  ·  SIEG — R zum Neustart"
+	elif wall_splat_ticks > 0:
+		feedback = "  ·  WANDTREFFER"
 	elif defense_ticks > 0:
 		feedback = "  ·  " + defense_notice
 	elif impact > 0.05:
@@ -498,8 +637,13 @@ KAI %04d HP    FLOW %03d    MORA %04d HP
 
 WASD  ·  J Light  ·  I Launcher  ·  K Heavy  ·  Shift Dash
 L Block  ·  Tab %s  ·  T %s  ·  R Reset
-U Volt Upper  ·  %s""" % [
+U Volt Upper  ·  %s
+E Aufheben  ·  Schläger %s  ·  O Waffenbruch%s
+P Overdrive  ·  %s""" % [
 		player_hp, flow, hp, action, frame, combo, feedback,
-		"Fixiert" if locked else "Kamera ← →", ["Kombo", "Abwehr", "Duell"][int(mode)],
-		"bereit (25 Flow)" if volt_cooldown == 0 else "%.1f s" % (float(volt_cooldown) / 60.0)
+		"Fixiert" if locked else "Kamera ← →", ["Kombo", "Abwehr", "Duell", "Sturmduell"][int(mode)],
+		"bereit (25 Flow)" if volt_cooldown == 0 else "%.1f s" % (float(volt_cooldown) / 60.0),
+		"%d/10" % weapon_uses if weapon_uses > 0 else "—",
+		"  ·  Adrenalin %.0f s" % ceilf(float(shrine_ticks) / 60.0) if shrine_ticks > 0 else "",
+		"aktiv %.1f s" % (float(overdrive_ticks) / 60.0) if overdrive_ticks > 0 else "%d%%" % overdrive_charge
 	]
