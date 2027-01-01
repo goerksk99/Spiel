@@ -56,6 +56,12 @@ Steuerung Royale: `WASD` bewegen, `Shift` Dash, `J` Light, `K` Heavy, `I` Launch
 
 KI-Bots nutzen Specials, blocken/parrien gelegentlich und führen Relays aus; die Blockwahrscheinlichkeit ist über `bot_block_chance` einstellbar.
 
+### Audio (`Godot/audio.gd`, Autoload)
+
+- Prozedurale Audio-Engine ohne externe Asset-Dateien: erzeugt einen nahtlosen Synthwave-Loop (Am–F–C–G, Bass, Arpeggio, Pad, Hi-Hat) und Arcade-SFX (Punch, Heavy, Block, Parry, K.O., Pickup, Dash, Overdrive) als `AudioStreamWAV` zur Laufzeit.
+- Der Musik-Loop wird unter `user://neon_music_v1.tres` gecacht und läuft über Szenenwechsel hinweg weiter; im Menü schaltet `M` die Musik stumm/laut. Im Headless-Modus ist die Audioausgabe automatisch deaktiviert.
+- SFX-Hooks sitzen in Battle Royale (Treffer, Block/Parry, K.O., Dash, Loot, Overdrive) und im Combat Lab (Treffer, Block/Parry, K.O., Dash, Overdrive).
+
 ### Combat-Labor (`Godot/lab.tscn`)
 
 WASD bewegt den blauen Kämpfer. Für die Kombo vor dem rosa Trainingsdummy stehen und J, J, I, J jeweils nach dem Treffer drücken. Shift löst den Dash aus. Ohne Richtungsinput geht er zurück. K startet einen Heavy, R setzt das Labor zurück.

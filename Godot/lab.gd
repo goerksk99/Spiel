@@ -144,8 +144,12 @@ var buff_ticks: Dictionary = {"ghost": 0, "iron": 0, "magnet": 0}
 var ghost_ready := true
 var ghost_cd_ticks := 0
 var bloodrush := 0
+var audio = null
 
 func _ready() -> void:
+	audio = get_node_or_null("/root/Audio")
+	if audio != null:
+		audio.start_music()
 	build_courtyard()
 	fighter = robot(Color("#49f0e2"), false)
 	dummy = robot(Color("#ff547e"), true)
@@ -501,7 +505,12 @@ func update_magnet(delta: float) -> void:
 			if chest.distance_to(pods[key].position) < 0.8:
 				activate_buff(key)
 
+func _sfx(key: String) -> void:
+	if audio != null:
+		audio.play_sfx(key)
+
 func register_ko() -> void:
+	_sfx("ko")
 	bloodrush = mini(5, bloodrush + 1)
 	player_hp = mini(1000, player_hp + 120)
 	defense_notice = "BLUTRAUSCH x%d  +120 HP" % bloodrush
@@ -669,6 +678,8 @@ func _physics_process(delta: float) -> void:
 	update_camera(delta)
 
 func start(next: String) -> void:
+	if next == "Dash":
+		_sfx("dash")
 	move = next
 	frame = 0
 	hit = false
@@ -729,6 +740,7 @@ func consume(direction: Vector3) -> bool:
 			overdrive_charge = 0
 			overdrive_ticks = int(od.ticks)
 			parry_ready = false
+			_sfx("overdrive")
 			return true
 	if move.is_empty() and buffer == "Interact":
 		return true if try_interact() else false
@@ -976,6 +988,7 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 				register_ko()
 			impact = 1.0
 			flash_at = dummy.position + Vector3.UP * 1.24
+			_sfx("heavy" if int(data[4]) >= 4 else "punch")
 			enemy_tick = 0
 			if kind not in ["rush", "multi"]:
 				enemy_stagger = maxi(enemy_stagger, 14)
@@ -1254,6 +1267,7 @@ func resolve_opponent_hit(toward: Vector3) -> void:
 		enemy_tick = 0
 		flow = mini(100, flow + 12)
 		freeze = 4
+		_sfx("parry")
 		defense_notice = "PARRY — J für Konter"
 		if char_name == "Ren":
 			guard_meter = mini(100, guard_meter + 6)
@@ -1262,6 +1276,7 @@ func resolve_opponent_hit(toward: Vector3) -> void:
 				parry_ready = true
 			defense_notice = "PARRY — KLARER BLICK"
 	elif front_block:
+		_sfx("block")
 		guard_meter = maxi(0, guard_meter - (30 if enemy_heavy else 12))
 		defense_notice = "GEBLOCKT — " + special_name if special_name != "" else "GEBLOCKT"
 		if char_name == "Mora" and enemy_heavy:
@@ -1285,6 +1300,7 @@ func resolve_opponent_hit(toward: Vector3) -> void:
 		else:
 			defense_notice = "AUSGEWICHEN"
 	else:
+		_sfx("heavy" if enemy_heavy else "punch")
 		var incoming := enemy_attack_damage()
 		if int(buff_ticks.get("iron", 0)) > 0:
 			incoming = floori(float(incoming) * 0.85)

@@ -16,10 +16,14 @@ var hover_rect := Rect2()
 var menu_buttons: Array = []
 var profile = ProfileScript.new()
 var hover_card := -1
+var audio = null
 
 func _ready() -> void:
 	face.font_names = PackedStringArray(["DejaVu Sans"])
 	face.font_weight = 700
+	audio = get_node_or_null("/root/Audio")
+	if audio != null:
+		audio.start_music()
 	var royale_btn := Button.new()
 	royale_btn.text = "BATTLE ROYALE  —  KUROGANE JUNCTION  (12 Kämpfer)"
 	royale_btn.position = Vector2(80, 516)
@@ -54,6 +58,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_tree().change_scene_to_file("res://royale.tscn")
 		KEY_L:
 			get_tree().change_scene_to_file("res://lab.tscn")
+		KEY_M:
+			if audio != null:
+				audio.toggle_music()
 		KEY_ESCAPE:
 			get_tree().quit()
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
@@ -126,7 +133,7 @@ func _draw() -> void:
 	draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(330, 0), Vector2(120, 170), Vector2(0, 170)]), PackedColorArray([teal_tone, teal_tone, teal_tone, teal_tone]))
 	caption(80, 92, "NEON BREAKERS", 64, Color.WHITE)
 	caption(84, 128, "12-KÄMPFER-ANIME-MELEE-BATTLE-ROYALE  ·  GODOT-PROTOTYP", 16, TEAL)
-	caption(84, 154, "Wähle unten deinen Modus.  Enter = Battle Royale   L = Combat Lab   Esc = Beenden", 13, MUTED)
+	caption(84, 154, "Wähle unten deinen Modus.  Enter = Battle Royale   L = Combat Lab   M = Musik   Esc = Beenden", 13, MUTED)
 	# Profil (Meta-Progression & Kosmetik)
 	var stats: Dictionary = profile.stats()
 	plate(w - 438, 84, 364, 92, Color("#121a2eee"))

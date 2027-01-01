@@ -107,10 +107,14 @@ var bot_block_chance := 0.42
 var profile = null
 var profile_recorded := false
 var last_rewards: Dictionary = {}
+var audio = null
 
 func _ready() -> void:
 	profile = ProfileScript.new()
 	player_char = profile.last_char()
+	audio = get_node_or_null("/root/Audio")
+	if audio != null:
+		audio.start_music()
 	build_arena()
 	build_loot()
 	flash = Node3D.new()
@@ -653,6 +657,8 @@ func _eliminate(f: Dictionary, attacker, cause: String) -> void:
 				if _flat_dist(ally.pos, attacker.pos) < 6.0:
 					ally.hp = minf(1000.0, float(ally.hp) + 60.0)
 		_add_feed("%s  K.O.  %s" % [String(attacker.label), String(f.label)], Color("#ff6b8e"))
+		if attacker.is_player or bool(f.is_player) or _flat_dist(f.pos, player.pos) < 10.0:
+			_sfx("ko")
 		_update_bounty()
 		if attacker.is_player:
 			var text := "K.O. — BLUTRAUSCH x%d  +120 HP" % int(attacker.bloodrush)
@@ -812,6 +818,8 @@ func _try_action(f: Dictionary, cmd: String, direction: Vector3) -> bool:
 				return false
 			f.flow = float(f.flow) - float(cost)
 			f.dash_dir = direction.normalized() if direction.length() > 0.05 else f.facing
+			if f.is_player:
+				_sfx("dash")
 			_start_move(f, "Dash")
 			return true
 		"throw":
@@ -904,6 +912,7 @@ func _try_overdrive(f: Dictionary) -> bool:
 		f.od_ticks = float(od.ticks) / 60.0
 		f.parry_ready = String(od.finisher) == "Silent Frame"
 		if f.is_player:
+			_sfx("overdrive")
 			_notice(String(od.name).to_upper() + " AKTIV")
 		return true
 	return false
@@ -998,11 +1007,15 @@ func _try_pickup(f: Dictionary) -> bool:
 				continue
 			if _flat_dist(f.pos, entry.node.position) < 1.5:
 				_collect_weapon(f, key)
+				if f.is_player:
+					_sfx("pickup")
 				return true
 	for key in pods.keys():
 		var pod: Dictionary = pods[key]
 		if bool(pod.available) and _flat_dist(f.pos, pod.node.position) < 1.5:
 			_activate_buff(f, key)
+			if f.is_player:
+				_sfx("pickup")
 			return true
 	return false
 
@@ -1209,6 +1222,8 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			attacker.combo_timer = 0.0
 			impact = 1.0
 			flash_at = Vector3(float(target.pos.x), 1.35, float(target.pos.z))
+			if target.is_player or attacker.is_player or _flat_dist(target.pos, player.pos) < 8.0:
+				_sfx("parry")
 			_spawn_popup(target.pos, "PARRY!", Color("#69f6db"))
 			_add_feed("%s  PARRY!  (%s)" % [String(target.label), String(attacker.label)], Color("#69f6db"))
 			if target.is_player:
@@ -1223,6 +1238,8 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 				target.grab_bonus = 1
 			impact = 0.55
 			flash_at = Vector3(float(target.pos.x) + float(target.facing.x) * 0.5, 1.25, float(target.pos.z) + float(target.facing.z) * 0.5)
+			if target.is_player or attacker.is_player or _flat_dist(target.pos, player.pos) < 8.0:
+				_sfx("block")
 			attacker.freeze = float(data[4]) / 60.0
 			if float(target.guard_meter) <= 0.0:
 				target.blocking = false
@@ -1331,6 +1348,8 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 		player_combo_timer = 3.0
 	impact = 1.0
 	flash_at = Vector3(float(target.pos.x), float(target.pos.y) + 1.3, float(target.pos.z))
+	if attacker.is_player or target.is_player or _flat_dist(target.pos, player.pos) < 8.0:
+		_sfx("heavy" if heavy else "punch")
 	if int(target.hp) > 0 and (heavy or actual >= 80):
 		var words := ["BAM!", "POW!", "CRACK!", "SLAM!", "ZAP!", "WHAM!"]
 		_spawn_popup(target.pos, String(words[rng.randi() % words.size()]), Color("#ffd577") if not heavy else Color("#ff668a"))
@@ -1539,6 +1558,10 @@ func player_team_members() -> Array:
 func _notice(text: String) -> void:
 	notice = text
 	notice_timer = 2.6
+
+func _sfx(key: String) -> void:
+	if audio != null:
+		audio.play_sfx(key)
 
 func _spawn_popup(pos: Vector3, text: String, tint: Color) -> void:
 	var label := Label3D.new()
