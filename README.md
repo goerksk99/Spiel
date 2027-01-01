@@ -1,16 +1,19 @@
 # NEON BREAKERS
 
-Das Projektgerüst ist auf Unreal Engine 5.5 eingestellt. Der C++-Kampfkern lässt sich unabhängig vom Editor prüfen.
+Das Projekt ist auf Unreal Engine 5.5 eingestellt (`NeonBreakers.uproject`, `Source/NeonBreakers.Target.cs`, `NeonBreakersEditor.Target.cs`, `NeonBreakers.Build.cs`, Modul-CPP). Der C++-Kampfkern und die GDD-Datenbasis lassen sich unabhängig vom Editor prüfen:
 
 ```sh
 c++ -std=c++17 -Wall -Wextra -Werror -pedantic \
     -I Source/NeonBreakers/Public Tests/CombatLabTest.cpp -o /tmp/neon-combat-test
 /tmp/neon-combat-test
+c++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+    -I Source/NeonBreakers/Public Tests/NeonDataTest.cpp -o /tmp/neon-data-test
+/tmp/neon-data-test
 ```
 
-Der Test spielt Jab → Cross → Launcher → Luft-Light → Dash-Cancel durch. Er prüft außerdem das Eingabepuffern während des Hit-Stops, die volle Recovery eines verfehlten Heavy und den Fall, dass Flow für den Cancel fehlt.
+`CombatLabTest.cpp` spielt Jab → Cross → Launcher → Luft-Light → Dash-Cancel durch und prüft Eingabepuffern während des Hit-Stops, die volle Recovery eines verfehlten Heavy und fehlenden Flow für den Cancel. `NeonDataTest.cpp` prüft die C++-Datenbasis (`NeonData.h`): 5 Kämpfer mit 15 Specials/Overdrives, 5 Waffen, 4 Map-Buffs, 5 Storm-Phasen, Guard-/Parry-/Flow-/Blutrausch-/Bounty-/Relay-/Revive-Konstanten und die Schadensskalierung. Beide Tests laufen zusätzlich in `.github/workflows/ci.yml` (zusammen mit den Godot-Smoke-Tests).
 
-Die künftige UE-Anbindung ruft `CombatLab::Tick` mit 60 Hz auf. Sie liefert Eingaben und das Ergebnis der Trefferprüfung und setzt die simulierten Zustände in Bewegung und Darstellung um. Der aktuelle Luftzustand ist ein Simulationsmarker. Arena, Pawn, Kollisionsprüfung, Kamera und Material folgen mit der Editor-Anbindung.
+**UE5-Anbindung:** `UCombatLabComponent` (`Source/NeonBreakers/Public/CombatLabComponent.h`, `Private/CombatLabComponent.cpp`) kapselt `Neon::CombatLab` als `UActorComponent` mit festem 60-Hz-Akkumulator (max. 8 Subschritte pro Frame). Blueprints/Pawns rufen `ApplyInput(ENeonCombatInput)` und `SetContact(bool)` aus der Trefferabfrage auf und lesen `DummyHP`, `Flow`, `Combo`, `Frame`, `Freeze`, `bAirborne` und `CurrentMove`. `NeonData.h` stellt die Roster-/Waffen-/Buff-/Storm-Tabellen als `constexpr` für den späteren UE-Dedicated-Server bereit. Noch nicht im UE-Pfad enthalten: Editor-Assets, Pawn/Bewegung, Kollisions-Sweeps, Enhanced-Input-Mapping, Replikation sowie die vollständige Special-/Waffen-Simulation (bisher im Godot-Prototyp umgesetzt). Lokal ist keine Unreal-Build-Umgebung installiert; der C++-Kern wurde mit `zig c++` (Clang) unter Windows kompiliert und getestet.
 
 ## Spielbares Godot-Prototyp (Menü, Battle Royale & Combat-Labor)
 
