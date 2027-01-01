@@ -11,6 +11,9 @@ const OUTLINE = preload("res://outline.gdshader")
 const MODELS := {
 	"Kai": "res://models/vroid/Kai.vrm.glb",
 }
+const ANIM_SOURCE := "res://models/vroid/Kai_anims.glb"
+const ANIM_CLIPS := ["Idle", "Run", "Block", "Hit", "Down", "Dash", "Jab", "Cross", "Heavy", "Kick", "Throw"]
+const ANIM_LOOPS := ["Idle", "Run", "Block", "Hit"]
 
 const BONE_NAMES := [
 	"J_Bip_C_Hips", "J_Bip_C_Spine", "J_Bip_C_Chest", "J_Bip_C_UpperChest",
@@ -92,6 +95,7 @@ static func build(char_key: String, color: Color) -> Node3D:
 			cache.parent_inv[bone_name2] = parent_basis.inverse()
 			cache.parent_basis[bone_name2] = parent_basis
 		wrapper.set_meta("vroid_cache", cache)
+		_setup_animations(wrapper)
 	# Leuchtender Team-Fußring
 	var foot := TorusMesh.new()
 	foot.inner_radius = 0.46
@@ -106,6 +110,93 @@ static func build(char_key: String, color: Color) -> Node3D:
 	foot_part.position = Vector3(0, 0.045, 0)
 	Fx.add_blob_shadow(wrapper, 0.62)
 	return wrapper
+
+# Lädt die in Blender gebackenen Clips (Kai_anims.glb) und hängt sie als
+# AnimationPlayer an den Wrapper; Track-Pfade werden auf das Modell-Skelett umgeschrieben.
+static func _setup_animations(wrapper: Node3D) -> void:
+	if not ResourceLoader.exists(ANIM_SOURCE):
+		return
+	var packed = load(ANIM_SOURCE)
+	if packed == null:
+		return
+	var src: Node = packed.instantiate()
+	var src_ap: AnimationPlayer = src.find_child("AnimationPlayer", true, false)
+	if src_ap == null:
+		src.free()
+		return
+	var lib := AnimationLibrary.new()
+	for clip in ANIM_CLIPS:
+		if not src_ap.has_animation(clip):
+			continue
+		var anim: Animation = src_ap.get_animation(clip).duplicate(true)
+		for i in range(anim.get_track_count()):
+			var path := anim.track_get_path(i)
+			var bone := String(path.get_concatenated_subnames())
+			if bone == "":
+				continue
+			anim.track_set_path(i, NodePath("Skeleton3D:" + bone))
+		anim.loop_mode = Animation.LOOP_LINEAR if clip in ANIM_LOOPS else Animation.LOOP_NONE
+		lib.add_animation(clip, anim)
+	src.free()
+	var ap := AnimationPlayer.new()
+	ap.name = "VroidAnim"
+	wrapper.add_child(ap)
+	ap.root_node = NodePath("../Model")
+	ap.add_animation_library("", lib)
+	wrapper.set_meta("vroid_anim_player", ap)
+
+static func _clip_name_for(state: String) -> String:
+	match state:
+		"idle": return "Idle"
+		"run": return "Run"
+		"block": return "Block"
+		"hit": return "Hit"
+		"down": return "Down"
+		"dash": return "Dash"
+	if state.begins_with("move:"):
+		var mv := state.substr(5)
+		if mv in ["Cross", "Slipstream", "Relay Strike", "False Start"]:
+			return "Cross"
+		if mv in ["Comet Step", "Rising Heel", "Wrong Way", "Fault Line", "Weapon Light"]:
+			return "Kick"
+		if mv in ["Sign Throw", "Chain Snare", "Concrete Embrace"]:
+			return "Throw"
+		if mv in ["Heavy", "Weapon Heavy", "Weapon Break", "Redline Finish", "Iron Cathedral", "Falling Constellation", "Anchor Drop", "Corner Rush", "Orbit Break"]:
+			return "Heavy"
+		return "Jab"
+	return "Idle"
+
+static func _animate_with_clips(wrapper: Node3D, ap: AnimationPlayer, state: String, t: float, frame: int) -> void:
+	var clip := _clip_name_for(state)
+	var prev_state: String = String(wrapper.get_meta("vroid_clip_state", ""))
+	var looping: bool = clip in ANIM_LOOPS
+	if looping:
+		if prev_state != clip:
+			ap.play(clip)
+			ap.speed_scale = 1.15 if clip == "Run" else 1.0
+		wrapper.set_meta("vroid_clip_state", clip)
+	else:
+		ap.play(clip)
+		ap.speed_scale = 1.0
+		var target_t := 0.0
+		if state.begins_with("move:"):
+			target_t = clampf(float(frame) / 60.0, 0.0, ap.current_animation_length)
+		ap.seek(target_t, true)
+		ap.pause()
+		wrapper.set_meta("vroid_clip_state", clip)
+	var lunge := 0.0
+	var bob := 0.0
+	if state.begins_with("move:"):
+		var mv_name := state.substr(5)
+		var sampled := _sample(_clip(mv_name), frame)
+		lunge = float(sampled.get("_lunge", 0.0))
+	elif state == "dash":
+		lunge = 0.12
+	elif state == "hit":
+		lunge = -0.06
+	elif state == "run":
+		bob = absf(sin(t * 11.5)) * 0.035
+	_set_lunge(wrapper, lunge, bob)
 
 # ---------------------------------------------------------------- Animation
 
@@ -186,6 +277,9 @@ static func _set_lunge(wrapper: Node3D, lunge: float, bob := 0.0) -> void:
 static func animate(wrapper: Node3D, state: String, t: float, frame: int) -> void:
 	var cache = wrapper.get_meta("vroid_cache", null)
 	if cache == null:
+		return
+	if wrapper.has_meta("vroid_anim_player"):
+		_animate_with_clips(wrapper, wrapper.get_meta("vroid_anim_player"), state, t, frame)
 		return
 	var pose := {}
 	var lunge := 0.0
