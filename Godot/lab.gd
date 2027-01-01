@@ -634,6 +634,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				exchange_target()
 				counter_window = 0
 		KEY_R: reset_lab()
+		KEY_ESCAPE: get_tree().change_scene_to_file("res://menu.tscn")
 		KEY_TAB: locked = not locked
 		KEY_T:
 			mode = ((int(mode) + 1) % Mode.size()) as Mode

@@ -112,12 +112,31 @@ func run() -> void:
 	r._start_move(r.player, "Jab")
 	advance(r, 12)
 	check("enemy_downed", bool(enemy.downed) and not bool(enemy.eliminated) and float(enemy.bleed) > 20.0)
+	var bleed_before: float = enemy.bleed
+	r._start_move(r.player, "Jab")
+	advance(r, 12)
+	check("finish_pressure", bool(enemy.downed) and float(enemy.bleed) < bleed_before - 2.4)
 	r._eliminate(enemy_mate, null, "Setup")
 	r._down_fighter(mate, enemy, "KO")
 	check("mate_downed", bool(mate.downed) and not bool(mate.eliminated))
 	r.player.pos = Vector3(float(mate.pos.x) + 0.5, 0.0, float(mate.pos.z))
-	advance(r, 420)
-	check("revive_ally", not bool(mate.downed) and not bool(mate.eliminated) and float(mate.hp) == 450.0)
+	advance(r, 150)
+	check("revive_half", bool(mate.downed) and absf(float(mate.revive_meter) - 50.0) < 8.0)
+	advance(r, 175)
+	check("revive_ally", not bool(mate.downed) and not bool(mate.eliminated) and float(mate.hp) == 300.0 and float(mate.flow) >= 40.0)
+	# Rettungsfortschritt durch Schaden: 150 Schaden = 0,5 s schneller (max 2 s)
+	r._down_fighter(mate, enemy, "KO")
+	r.player.pos = Vector3(0.0, 0.0, 0.0)
+	enemy.pos = Vector3(1.2, 0.0, 0.0)
+	enemy.hp = 1000.0
+	enemy.downed = false
+	enemy.invuln = 0.0
+	enemy.combo_hits = 0
+	enemy.combo_timer = 0.0
+	mate.rescue_damage = 140.0
+	r._start_move(r.player, "Jab")
+	advance(r, 12)
+	check("rescue_bonus", absf(float(mate.rescue_bonus) - 0.5) < 0.01 and float(mate.rescue_damage) < 150.0)
 	# 9) Eliminierung + Blutrausch + Bounty (Solo)
 	r.select_mode(0)
 	var victim = r._nearest_enemy(r.player, 100.0)
@@ -126,11 +145,23 @@ func run() -> void:
 	victim.pos = Vector3(1.2, 0, 0)
 	victim.hp = 30.0
 	victim.flow = 0.0
+	victim.kills = 3
+	r.player.kills = 2
+	r._update_bounty()
+	var bounty_before: bool = bool(victim.bounty) and not bool(r.player.bounty)
 	r.player.hp = 500.0
+	r.player.bloodrush = 0
 	r.player.facing = Vector3(1, 0, 0)
 	r._start_move(r.player, "Jab")
 	advance(r, 12)
-	check("elite_elim", bool(victim.eliminated) and int(r.player.kills) == 1 and int(r.player.bloodrush) == 1 and float(r.player.hp) == 620.0 and bool(r.player.bounty))
+	# Bounty-Ziel: +120 KO-Heilung, +100 Bounty-Heilung, +2 Blutrausch-Stapel (Basis + Bounty)
+	check("elite_elim", bounty_before and bool(victim.eliminated) and int(r.player.kills) == 3 and int(r.player.bloodrush) == 2 and float(r.player.hp) == 720.0 and bool(r.player.bounty))
+	var drop_near := false
+	for key in r.pods.keys():
+		var pnode: Node3D = r.pods[key].node
+		if pnode.visible and Vector2(pnode.position.x - float(victim.pos.x), pnode.position.z - float(victim.pos.z)).length() < 0.5:
+			drop_near = true
+	check("bounty_drop", drop_near)
 	# 10) Storm: Schaden außerhalb + Schrumpfung
 	r.select_mode(0)
 	var camper = r._nearest_enemy(r.player, 100.0)

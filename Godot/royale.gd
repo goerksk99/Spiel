@@ -2,7 +2,7 @@ extends Node3D
 
 # NEON BREAKERS – Battle Royale „Kurogane Junction“ (12 Kämpfer, Solo / Duos / Trios)
 # Vereinfachter, eigenständiger Modus auf Basis der GDD-Regeln:
-# Glitch-Storm, Team-Wiederbelebung (durch Schaden beschleunigt), Tag-Relay,
+# Glitch-Storm, Team-Wiederbelebung (durch Schaden beschleunigt),
 # Loot-Waffen, Map-Buffs, Blutrausch, Bounty-Jackpot, Umwelt-K.O. (Storm).
 
 const Roster = preload("res://roster.gd")
@@ -100,6 +100,7 @@ var flash_at := Vector3.ZERO
 var impact := 0.0
 var sim_tick := 0
 var player_char := "Kai"
+var popups: Array = []
 
 func _ready() -> void:
 	build_arena()
@@ -190,6 +191,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_G: queue("throw")
 		KEY_P: queue("overdrive")
 		KEY_R: start_match()
+		KEY_ESCAPE: get_tree().change_scene_to_file("res://menu.tscn")
 
 func _physics_process(delta: float) -> void:
 	var axes := Vector2(
@@ -371,6 +373,10 @@ func start_match() -> void:
 	impact = 0.0
 	sim_tick = 0
 	camera_heading = Vector3(0, 0, 1)
+	for entry in popups:
+		if is_instance_valid(entry.node):
+			entry.node.queue_free()
+	popups = []
 	for key in weapons.keys():
 		weapons[key].available = true
 		weapons[key].node.position = weapons[key].home
@@ -424,7 +430,7 @@ func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vect
 		"combo_hits": 0, "combo_timer": 0.0, "combo_team": -1, "last_attacker_id": -1, "last_hit_by": -1,
 		"counter_stance": 0.0, "attack_count": 0, "od_charge": 0, "od_ticks": 0.0,
 		"ghost_cd": 0.0, "mark": 0.0, "bleed_cause": "Bleedout", "ai": {"timer": 0.0},
-		"walk": 0.0, "parry_ready": false,
+		"walk": 0.0, "parry_ready": false, "rescue_bonus": 0.0, "rescue_damage": 0.0,
 	}
 	fighters.append(f)
 	return f
@@ -521,10 +527,11 @@ func _tick_downed(f: Dictionary, delta: float) -> void:
 			if Vector2(float(other.pos.x) - float(f.pos.x), float(other.pos.z) - float(f.pos.z)).length() < 2.5:
 				reviving = true
 				break
+	var revive_seconds: float = maxf(1.0, 5.0 - float(f.rescue_bonus))
 	if reviving:
-		f.revive_meter = minf(100.0, float(f.revive_meter) + 16.0 * delta)
+		f.revive_meter = minf(100.0, float(f.revive_meter) + (100.0 / revive_seconds) * delta)
 	else:
-		f.revive_meter = maxf(0.0, float(f.revive_meter) - 8.0 * delta)
+		f.revive_meter = maxf(0.0, float(f.revive_meter) - 12.5 * delta)
 	if float(f.revive_meter) >= 100.0:
 		_revive_fighter(f)
 		return
@@ -533,16 +540,19 @@ func _tick_downed(f: Dictionary, delta: float) -> void:
 
 func _revive_fighter(f: Dictionary) -> void:
 	f.downed = false
-	f.hp = 450.0
+	f.hp = 300.0
+	f.flow = maxf(float(f.flow), 40.0)
 	f.revive_meter = 0.0
 	f.bleed = 0.0
-	f.invuln = 1.5
+	f.invuln = 1.0
 	f.move = ""
 	f.stagger = 0.0
 	f.freeze = 0.0
+	f.rescue_bonus = 0.0
+	f.rescue_damage = 0.0
 	_add_feed("%s WIEDERBELEBT" % String(f.label), Color("#62e2b9"))
 	if f.is_player:
-		_notice("WIEDERBELEBT — 450 HP")
+		_notice("WIEDERBELEBT — 300 HP")
 
 func _down_fighter(victim: Dictionary, attacker, cause: String) -> void:
 	if victim.eliminated or victim.downed:
@@ -553,12 +563,17 @@ func _down_fighter(victim: Dictionary, attacker, cause: String) -> void:
 			standing_ally = true
 			break
 	if int(TEAM_SIZE[mode]) <= 1 or not standing_ally:
+		for other in fighters:
+			if other.team == victim.team and other.downed and not other.eliminated:
+				_eliminate(other, attacker, cause)
 		_eliminate(victim, attacker, cause)
 		return
 	victim.downed = true
 	victim.hp = 0.0
 	victim.bleed = 25.0
 	victim.revive_meter = 0.0
+	victim.rescue_bonus = 0.0
+	victim.rescue_damage = 0.0
 	victim.move = ""
 	victim.freeze = 0.0
 	victim.stagger = 0.0
@@ -573,6 +588,7 @@ func _eliminate(f: Dictionary, attacker, cause: String) -> void:
 	if f.eliminated:
 		return
 	var had_bounty: bool = bool(f.bounty)
+	_spawn_popup(f.pos, "K.O.!", Color("#ff668a"))
 	f.eliminated = true
 	f.alive = false
 	f.downed = false
@@ -587,12 +603,20 @@ func _eliminate(f: Dictionary, attacker, cause: String) -> void:
 		attacker.hp = minf(1000.0, float(attacker.hp) + 120.0)
 		attacker.flow = minf(100.0, float(attacker.flow) + 20.0)
 		attacker.od_charge = mini(100, int(attacker.od_charge) + 20)
+		if had_bounty:
+			attacker.hp = minf(1000.0, float(attacker.hp) + 100.0)
+			attacker.bloodrush = mini(5, int(attacker.bloodrush) + 1)
+			_drop_buff_at(Vector3(float(f.pos.x), 0.0, float(f.pos.z)))
+		for ally in fighters:
+			if ally.team == attacker.team and ally.id != attacker.id and ally.alive and not ally.eliminated and not ally.downed:
+				if _flat_dist(ally.pos, attacker.pos) < 6.0:
+					ally.hp = minf(1000.0, float(ally.hp) + 60.0)
 		_add_feed("%s  K.O.  %s" % [String(attacker.label), String(f.label)], Color("#ff6b8e"))
 		_update_bounty()
 		if attacker.is_player:
 			var text := "K.O. — BLUTRAUSCH x%d  +120 HP" % int(attacker.bloodrush)
-			if had_bounty or bool(attacker.bounty):
-				text = "BOUNTY-JACKPOT!  " + text
+			if had_bounty:
+				text = "BOUNTY-JACKPOT!  +100 HP, +1 Stapel, Buff-Drop"
 			_notice(text)
 	else:
 		_add_feed("%s  (%s)" % [String(f.label), cause], Color("#9fb3d1"))
@@ -619,12 +643,22 @@ func _alive_team_count() -> int:
 func _update_bounty() -> void:
 	var best = null
 	for f in fighters:
-		if f.eliminated or int(f.kills) <= 0:
+		if f.eliminated or int(f.kills) < 3:
 			continue
 		if best == null or int(f.kills) > int(best.kills):
 			best = f
 	for f in fighters:
 		f.bounty = best != null and int(f.id) == int(best.id)
+
+func _drop_buff_at(pos: Vector3) -> void:
+	var keys: Array = pods.keys()
+	if keys.is_empty():
+		return
+	var key: String = keys[rng.randi() % keys.size()]
+	var pod: Dictionary = pods[key]
+	pod.available = true
+	pod.node.position = pos + Vector3(0.0, 0.1, 0.0)
+	pod.node.visible = true
 
 func _check_team_wipes() -> void:
 	pass
@@ -689,12 +723,15 @@ func _tick_player_input(delta: float) -> void:
 func _try_action(f: Dictionary, cmd: String, direction: Vector3) -> bool:
 	match cmd:
 		"light":
+			f.invuln = 0.0
 			_start_move(f, "Weapon Light" if f.weapon != "" and int(f.weapon_uses) > 0 else "Jab")
 			return true
 		"heavy":
+			f.invuln = 0.0
 			_start_move(f, "Weapon Heavy" if f.weapon != "" and int(f.weapon_uses) > 0 else "Heavy")
 			return true
 		"launcher":
+			f.invuln = 0.0
 			_start_move(f, "Launcher")
 			return true
 		"dash":
@@ -710,6 +747,7 @@ func _try_action(f: Dictionary, cmd: String, direction: Vector3) -> bool:
 			return true
 		"throw":
 			if String(f.weapon) == "sign" and int(f.weapon_uses) > 0:
+				f.invuln = 0.0
 				_start_move(f, "Sign Throw")
 				return true
 			return false
@@ -732,6 +770,7 @@ func _try_special(f: Dictionary, index: int) -> bool:
 		return false
 	f.flow = float(f.flow) - float(spec.cost)
 	f.cds[index] = float(spec.cooldown)
+	f.invuln = 0.0
 	var kind: String = spec.get("kind", "")
 	if kind == "stance":
 		f.counter_stance = float(spec.get("stance", 20)) / 60.0
@@ -751,6 +790,7 @@ func _try_overdrive(f: Dictionary) -> bool:
 			return true
 		f.od_ticks = 0.0
 		f.parry_ready = false
+		f.invuln = 0.0
 		_start_move(f, String(od.finisher), od)
 		return true
 	if int(f.od_charge) >= 100:
@@ -872,6 +912,9 @@ func _collect_weapon(f: Dictionary, key: String) -> void:
 func _activate_buff(f: Dictionary, key: String) -> void:
 	pods[key].available = false
 	pods[key].node.visible = false
+	for other_key in f.buffs.keys():
+		if other_key != key:
+			f.buffs[other_key] = 0.0
 	f.buffs[key] = float(Roster.BUFFS[key].duration)
 	if key == "ghost":
 		f.ghost_cd = 0.0
@@ -993,15 +1036,24 @@ func _resolve_attack(f: Dictionary, delta: float) -> void:
 	if can_hit:
 		var reach: float = _reach_for(f, String(f.move))
 		for other in fighters:
-			if other.team == f.team or other.eliminated or other.downed:
-				continue
-			if float(other.invuln) > 0.0:
+			if other.team == f.team or other.eliminated:
 				continue
 			var offset: Vector3 = Vector3(float(other.pos.x) - float(f.pos.x), 0.0, float(other.pos.z) - float(f.pos.z))
 			var dist: float = offset.length()
 			if dist > reach:
 				continue
 			if kind != "aoe" and dist > 0.05 and offset.dot(f.facing) < 0.0:
+				continue
+			if other.downed:
+				if not f.hit_ids.has(other.id):
+					f.hit_ids[other.id] = true
+					other.bleed = maxf(0.0, float(other.bleed) - 2.5)
+					impact = 1.0
+					flash_at = Vector3(float(other.pos.x), 1.0, float(other.pos.z))
+					if float(other.bleed) <= 0.0:
+						_eliminate(other, f, "Finisher")
+				continue
+			if float(other.invuln) > 0.0:
 				continue
 			if not multi and f.hit_ids.has(other.id):
 				continue
@@ -1047,6 +1099,13 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 	var finisher_name: String = String(Roster.CHARACTERS[attacker.char].overdrive.finisher)
 	if String(attacker.move) != finisher_name and float(attacker.od_ticks) <= 0.0:
 		attacker.od_charge = mini(100, int(attacker.od_charge) + 12)
+	# Rettungsfortschritt: Schaden lebender Teammitglieder an aktiven Gegnern
+	for ally in fighters:
+		if ally.team == attacker.team and ally.downed and not ally.eliminated:
+			ally.rescue_damage = float(ally.rescue_damage) + float(actual)
+			while float(ally.rescue_damage) >= 150.0 and float(ally.rescue_bonus) < 2.0:
+				ally.rescue_damage = float(ally.rescue_damage) - 150.0
+				ally.rescue_bonus = minf(2.0, float(ally.rescue_bonus) + 0.5)
 	# Assists in Duos/Trios
 	if combo_hits > 0 and int(target.combo_team) == int(attacker.team) and int(target.last_attacker_id) != int(attacker.id):
 		var assister = _fighter_by_id(int(target.last_attacker_id))
@@ -1097,6 +1156,9 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 		player_combo_timer = 3.0
 	impact = 1.0
 	flash_at = Vector3(float(target.pos.x), float(target.pos.y) + 1.3, float(target.pos.z))
+	if int(target.hp) > 0 and (heavy or actual >= 80):
+		var words := ["BAM!", "POW!", "CRACK!", "SLAM!", "ZAP!", "WHAM!"]
+		_spawn_popup(target.pos, String(words[rng.randi() % words.size()]), Color("#ffd577") if not heavy else Color("#ff668a"))
 	if int(target.hp) <= 0:
 		_down_fighter(target, attacker, "KO")
 
@@ -1280,6 +1342,21 @@ func _notice(text: String) -> void:
 	notice = text
 	notice_timer = 2.6
 
+func _spawn_popup(pos: Vector3, text: String, tint: Color) -> void:
+	var label := Label3D.new()
+	label.text = text
+	label.font_size = 76
+	label.pixel_size = 0.008
+	label.modulate = tint
+	label.outline_size = 20
+	label.outline_modulate = Color("#121624")
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.no_depth_test = true
+	add_child(label)
+	label.position = Vector3(float(pos.x) + rng.randf_range(-0.35, 0.35), 1.95, float(pos.z))
+	label.rotation.z = rng.randf_range(-0.2, 0.2)
+	popups.append({"node": label, "life": 0.6, "height": 0.0})
+
 func _add_feed(text: String, tint: Color) -> void:
 	feed.append([text, 6.0, tint])
 	if feed.size() > 6:
@@ -1332,6 +1409,24 @@ func _update_visuals(delta: float) -> void:
 	# Storm-Ring
 	storm_ring.position = Vector3(0.0, 0.05, 0.0)
 	storm_ring.scale = Vector3(storm_radius, 1.0, storm_radius)
+	# Comic-Schriftzüge bei harten Treffern
+	var alive_popups: Array = []
+	for entry in popups:
+		var tag: Label3D = entry.node
+		entry.life = float(entry.life) - delta
+		if float(entry.life) <= 0.0 or not is_instance_valid(tag):
+			if is_instance_valid(tag):
+				tag.queue_free()
+			continue
+		entry.height = float(entry.height) + delta * 1.5
+		tag.position.y = 1.95 + float(entry.height)
+		var tint: Color = tag.modulate
+		tint.a = clampf(float(entry.life) / 0.28, 0.0, 1.0)
+		tag.modulate = tint
+		var pop_scale := 1.0 + maxf(0.0, float(entry.life) - 0.45) * 1.6
+		tag.scale = Vector3.ONE * pop_scale
+		alive_popups.append(entry)
+	popups = alive_popups
 	# Kamera folgt dem Spieler (oder dem Team)
 	var focus_pos := Vector3.ZERO
 	var has_focus := false
@@ -1346,6 +1441,8 @@ func _update_visuals(delta: float) -> void:
 				break
 	if has_focus and camera != null:
 		var desired := focus_pos + camera_heading * 12.0 + Vector3.UP * 10.0
+		if impact > 0.01:
+			desired += Vector3(sin(elapsed * 83.0), cos(elapsed * 71.0), sin(elapsed * 59.0)) * impact * 0.22
 		camera.position = camera.position.lerp(desired, clampf(delta * 6.0, 0.0, 1.0)) if delta > 0.0 else desired
 		camera.look_at(focus_pos + Vector3.UP * 0.9, Vector3.UP)
 		if delta == 0.0:

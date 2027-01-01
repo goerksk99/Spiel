@@ -12,13 +12,41 @@ Der Test spielt Jab → Cross → Launcher → Luft-Light → Dash-Cancel durch.
 
 Die künftige UE-Anbindung ruft `CombatLab::Tick` mit 60 Hz auf. Sie liefert Eingaben und das Ergebnis der Trefferprüfung und setzt die simulierten Zustände in Bewegung und Darstellung um. Der aktuelle Luftzustand ist ein Simulationsmarker. Arena, Pawn, Kollisionsprüfung, Kamera und Material folgen mit der Editor-Anbindung.
 
-## Spielbares Combat-Labor in Godot
+## Spielbares Godot-Prototyp (Menü, Battle Royale & Combat-Labor)
 
-Das Godot-Projekt liegt in `Godot/`. Mit Godot 4.7 getestet. Im Editor `Godot/project.godot` importieren und F6 für die Arena oder F5 für das Projekt drücken. Über die Kommandozeile, aus dem Repository:
+Das Godot-Projekt liegt in `Godot/`. Mit Godot 4.8 getestet. Im Editor `Godot/project.godot` importieren und F5 für das Startmenü drücken. Über die Kommandozeile, aus dem Repository:
 
 ```sh
 godot --path Godot
 ```
+
+### Startmenü (`Godot/menu.tscn`)
+
+F5 öffnet das Startmenü mit allen fünf Kämpfern (Kai, Mora, Yuna, Jinx, Ren), ihren Passiv-/Special-/Overdrive-Daten und den Modus-Buttons:
+
+- **Battle Royale — Kurogane Junction** (`Enter`): 12 Kämpfer, **Solo (12)**, **Duos (6×2)** oder **Trios (4×3)**. Charakter und Modus werden oben links im Spiel gewählt.
+- **Combat Lab** (`L`): bisherige Trainingsarena mit allen Modi und Tests.
+- **Beenden** (`Esc`).
+
+In beiden Szenen führt `Esc` zurück ins Menü.
+
+### Battle Royale (`Godot/royale.tscn`, `royale.gd`, `royale_hud.gd`)
+
+12 Kämpfer (1 Spieler + 11 KI-Bots) auf der Arena „Kurogane Junction“:
+
+- **Glitch-Storm** in 5 Phasen (Wartezeit + Schrumpfung, Schaden 10 → 150 DPS außerhalb der Zone). Bots fliehen vor dem Storm.
+- **Loot**: alle 5 Waffen aus dem GDD (E-Schläger, Titan-Schlagringe, Hydraulik-Rohr, Verkehrsschild, Laternen-Pfahl) mit Haltbarkeit, Reichweite, Tempo und Sonderregeln (Schläger-Knockback + Wandschaden, Schildwurf mit `G`).
+- **Map-Buffs** als Pods: Adrenalin (+25 % Flow), Ghost Steps (Dash −10 Flow, 5 s Abklingzeit), Iron Skin (−15 % Schaden), Magnet-Aura (zieht Items im 6-m-Radius an).
+- **Blutrausch**: jeder K.O. gibt +1 Stapel (max. 5, je +2 % Schaden und Flow-Gewinn) und +120 HP; nahe Teammitglieder erhalten +60 HP. Es ist immer nur ein Map-Buff gleichzeitig aktiv.
+- **Bounty-Jackpot**: ab 3 K.O.s wird der Führende zur Bounty (goldener Ring). Bounty-K.O.s geben zusätzlich +100 HP, +1 Blutrausch-Stapel und einen Buff-Drop am Ort.
+- **Duos/Trios**: Kämpfer gehen zuerst „down“ (25 s Bleedout); ein stehender Verbündeter in der Nähe belebt in 5 s wieder (300 HP, 40 Flow, 1 s Schutz). Schaden lebender Teammitglieder an Gegnern verkürzt die Wiederbelebung um je 0,5 s pro 150 Schaden (max. 2 s). Treffer auf Downed-Gegner beschleunigen das Bleedout. Sind alle Teammitglieder gleichzeitig down, scheidet das Team aus. Assists durch Combos geben Flow.
+- **Roster-Specials & Overdrives** wirken auch im Royale (Launcher, Chain Pull, AoE, Multi-Hits, Konterhaltung, Cross-up, Overdrive-Finisher).
+- **Präsentation**: Comic-Schriftzüge (BAM!/POW!/K.O.!) bei harten Treffern, Trefferblitz, Kamera-Shake, Storm-Ring und Bounty-Markierung in 3D.
+- HUD mit eigenem Status, Teamliste, Storm-Timer, Kill-Feed, Spezial-/Waffen-/Overdrive-Karten, Buff-Timern, Minimap und Endanzeige mit Platzierung.
+
+Steuerung Royale: `WASD` bewegen, `Shift` Dash, `J` Light, `K` Heavy, `I` Launcher, `1/2/3` Specials, `E` Aufheben/Interagieren, `G` Schildwurf, `P` Overdrive/Finisher, `R` Neustart, `←/→` Kamera kreisen.
+
+### Combat-Labor (`Godot/lab.tscn`)
 
 WASD bewegt den blauen Kämpfer. Für die Kombo vor dem rosa Trainingsdummy stehen und J, J, I, J jeweils nach dem Treffer drücken. Shift löst den Dash aus. Ohne Richtungsinput geht er zurück. K startet einen Heavy, R setzt das Labor zurück.
 
@@ -29,7 +57,12 @@ export XDG_DATA_HOME="$PWD/.lab-runtime/data"
 export XDG_CACHE_HOME="$PWD/.lab-runtime/cache"
 export XDG_CONFIG_HOME="$PWD/.lab-runtime/config"
 godot --headless --path Godot --script smoke.gd
+godot --headless --path Godot --script smoke_royale.gd
 ```
+
+`smoke.gd` prüft die bisherigen 25 Labor-Checks plus Roster-, Waffen-, Buff- und Blutrausch-Tests (43 Checks). `smoke_royale.gd` prüft Aufbau (Solo/Duos/Trios), Bewegung, Angriffe, Specials, Loot, Pods, Downed/Revive inkl. Rettungsfortschritt, K.O./Blutrausch/Bounty/Drop, Storm, Match-Ende, Overdrive und einen längeren Bot-Kampf (26 Checks).
+
+Im Combat-Labor wählst du oben deinen Kämpfer (Kai, Mora, Yuna, Jinx, Ren) und den Gegner; alle 18 Specials, Waffen über `E` an den fünf Loot-Spots, Map-Buffs an den Pods sowie Overdrive-Finisher sind verfügbar.
 
 Die Trainingsarena verwendet eine perspektivische Schulterkamera. Tab schaltet die Zielerfassung um. Mit T aktivierst du den Gegenangriff des Dummys. Der orange Bodenring kündigt den Schlag an. Halte L zum Blocken oder drücke L erst in den letzten vier Simulationsframes vor dem Treffer für einen Parry. Die Rampe links vom Start führt auf das Podest.
 
