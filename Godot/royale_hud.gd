@@ -210,7 +210,13 @@ func _draw() -> void:
 		caption(size.x * 0.5 - 226, size.y * 0.5 - 40, title, 30, tint)
 		caption(size.x * 0.5 - 226, size.y * 0.5 - 6, "Modus: %s   Platz: %d   K.O.s: %d" % [royale.mode_title(), royale.player_place if royale.player_place > 0 else 1, int(p.kills)], 15)
 		caption(size.x * 0.5 - 226, size.y * 0.5 + 26, "Blutrausch x%d   Bounty: %s" % [int(p.bloodrush), "Ja" if bool(p.bounty) else "Nein"], 13, MUTED)
-		caption(size.x * 0.5 - 226, size.y * 0.5 + 62, "R = Neustart   Modus/Charakter oben umschalten", 13, TEAL)
+		if not royale.last_rewards.is_empty():
+			var reward: Dictionary = royale.last_rewards
+			var level_text := "MEISTERSCHAFT LV %d" % int(reward.level)
+			if bool(reward.level_up):
+				level_text += "  ·  LEVEL UP!"
+			caption(size.x * 0.5 - 226, size.y * 0.5 + 50, "+%d XP  ·  %s  ·  Profil: %d Siege / %d Matches" % [int(reward.xp), level_text, int(royale.profile.data.wins), int(royale.profile.data.matches)], 12, GOLD)
+		caption(size.x * 0.5 - 226, size.y * 0.5 + 74, "R = Neustart   Modus/Charakter oben umschalten   Esc = Menü", 13, TEAL)
 
 func teal_of(f: Dictionary) -> Color:
 	if f.is_player:

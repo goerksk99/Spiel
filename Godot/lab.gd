@@ -1146,6 +1146,37 @@ func update_storm() -> void:
 	if Vector2(dummy.position.x, dummy.position.z).length() > storm_radius:
 		hp = maxi(0, hp - 25)
 
+func enemy_specials() -> Array:
+	var result: Array = []
+	if not Roster.CHARACTERS.has(enemy_char):
+		return result
+	for spec in Roster.CHARACTERS[enemy_char].specials:
+		var kind: String = spec.get("kind", "")
+		if kind in ["stance", "feint", "guard_step"]:
+			continue
+		result.append(spec)
+	return result
+
+# Der dritte Angriff jedes Zyklus ist ein Charakter-Special des gewählten Gegners.
+func enemy_special() -> Dictionary:
+	if not is_duel() or not enemy_heavy:
+		return {}
+	var list := enemy_specials()
+	if list.is_empty():
+		return {}
+	var idx := int(maxi(0, enemy_attack_count - 2) / 3) % list.size()
+	return list[idx]
+
+func enemy_special_name() -> String:
+	var spec := enemy_special()
+	return String(spec.name) if not spec.is_empty() else ""
+
+func enemy_attack_damage() -> int:
+	var spec := enemy_special()
+	if not spec.is_empty() and MOVES.has(String(spec.name)):
+		return int(MOVES[String(spec.name)][3])
+	return 155 if enemy_heavy else 95
+
 func run_opponent(delta: float) -> void:
 	if mode == Mode.COMBO or hp == 0 or (player_hp == 0 and mode != Mode.MELEE) or air_ticks > 0:
 		enemy_tick = 0
@@ -1177,9 +1208,13 @@ func run_opponent(delta: float) -> void:
 	enemy_tick += 1
 	if enemy_tick == impact_tick:
 		var in_arc := mode == Mode.DEFENSE or enemy_facing.dot(-flat.normalized()) > (0.5 if enemy_heavy else 0.72)
-		if in_arc and flat.length() <= 2.45 and absf(toward.y) < 0.85:
+		var max_range := 2.45
+		var special := enemy_special()
+		if not special.is_empty():
+			max_range = maxf(max_range, float(special.get("reach", 0.0)))
+		if in_arc and flat.length() <= max_range and absf(toward.y) < 0.85:
 			if prey == rival:
-				reserve.hp = maxi(0, int(reserve.hp) - (155 if enemy_heavy else 95))
+				reserve.hp = maxi(0, int(reserve.hp) - enemy_attack_damage())
 				reserve.enemy_stagger = 12
 			else:
 				resolve_opponent_hit(toward)
@@ -1208,7 +1243,10 @@ func resolve_opponent_hit(toward: Vector3) -> void:
 		defense_notice = "AUSGEWICHEN"
 		defense_ticks = 70
 		return
-	var front_block := guarding and toward.normalized().dot(facing) >= 0.34
+	var special := enemy_special()
+	var special_name := enemy_special_name()
+	var unblockable := not special.is_empty() and String(special.get("kind", "")) == "grab"
+	var front_block := guarding and not unblockable and toward.normalized().dot(facing) >= 0.34
 	if front_block and guard_age <= 4 and parry_cooldown == 0:
 		parry_cooldown = 24
 		counter_window = 13
@@ -1225,7 +1263,7 @@ func resolve_opponent_hit(toward: Vector3) -> void:
 			defense_notice = "PARRY — KLARER BLICK"
 	elif front_block:
 		guard_meter = maxi(0, guard_meter - (30 if enemy_heavy else 12))
-		defense_notice = "GEBLOCKT"
+		defense_notice = "GEBLOCKT — " + special_name if special_name != "" else "GEBLOCKT"
 		if char_name == "Mora" and enemy_heavy:
 			grab_bonus_ticks = 180
 			defense_notice = "GEBLOCKT — GEGENGEWICHT"
@@ -1247,14 +1285,14 @@ func resolve_opponent_hit(toward: Vector3) -> void:
 		else:
 			defense_notice = "AUSGEWICHEN"
 	else:
-		var incoming := 155 if enemy_heavy else 95
+		var incoming := enemy_attack_damage()
 		if int(buff_ticks.get("iron", 0)) > 0:
 			incoming = floori(float(incoming) * 0.85)
 		player_hp = maxi(0, player_hp - incoming)
 		start("")
 		stun = 29 if enemy_heavy else 21
 		combo = 0
-		defense_notice = "GETROFFEN"
+		defense_notice = "GETROFFEN — " + special_name if special_name != "" else "GETROFFEN"
 	defense_ticks = 70
 
 func update_camera(delta: float) -> void:
@@ -1314,6 +1352,8 @@ func draw_state() -> void:
 	warning_ring.visible = windup
 	if windup:
 		var color := Color("#ff5077") if enemy_heavy else Color("#ff9a4f")
+		if not enemy_special().is_empty():
+			color = enemy_color()
 		warning_ring.material_override.set_shader_parameter("ink", color)
 	warning_ring.position = Vector3(dummy.position.x, 0.04, dummy.position.z)
 	warning_ring.scale = Vector3.ONE * (1.0 + float(maxi(enemy_tick - windup_start, 0)) * 0.012)

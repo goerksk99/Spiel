@@ -29,6 +29,8 @@ func run() -> void:
 	root.add_child(r)
 	r.set_physics_process(false)
 	r.bot_block_chance = 0.0
+	r.profile.save_enabled = false
+	r.profile.data = r.profile._defaults()
 	# 1) Solo-Aufbau
 	check("solo_12", r.fighters.size() == 12 and r.team_count() == 12 and r.mode == r.Mode.SOLO)
 	var teams := {}
@@ -303,11 +305,15 @@ func run() -> void:
 	check("storm_damage", r.storm_radius < 20.0 and float(r.player.hp) < hp_storm)
 	# 11) Match-Ende: alle Gegner eliminieren
 	r.select_mode(0)
+	r.profile.data = r.profile._defaults()
 	for f in r.fighters:
 		if f.team != r.player.team:
 			r._eliminate(f, r.player, "Test")
 	r._check_match_end()
 	check("match_end", r.match_over and int(r.winner_team) == int(r.player.team) and int(r.player.kills) == 11)
+	check("profile_match", not r.last_rewards.is_empty() and int(r.last_rewards.xp) > 0 and bool(r.last_rewards.won) and int(r.profile.data.matches) == 1)
+	r._record_profile(1)
+	check("profile_once", int(r.profile.data.matches) == 1)
 	# 12) Bot-Kampf über längere Zeit (Trios)
 	r.bot_block_chance = 0.42
 	r.select_mode(2)
@@ -344,6 +350,23 @@ func run() -> void:
 	r.queue("overdrive")
 	advance(r, 1)
 	check("overdrive_finisher", r.player.move == String(Roster.CHARACTERS[r.player.char].overdrive.finisher))
+	# 15) Profil: Belohnungen, Persistenz, Palette & Meisterschaft
+	var ProfileScript = load("res://profile.gd")
+	var test_path := "user://neon_profile_smoke.json"
+	if FileAccess.file_exists(test_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
+	var prof = ProfileScript.new(test_path, true)
+	prof.reset()
+	var rewards: Dictionary = prof.record_match(true, 1, 4, 900, "Kai", "SOLO 12")
+	check("profile_rewards", int(rewards.xp) == 150 and int(rewards.level) == 2 and int(prof.data.matches) == 1 and int(prof.data.wins) == 1 and int(prof.data.kos) == 4 and FileAccess.file_exists(test_path))
+	check("profile_palette_locked", not prof.palette_unlocked("Kai", 2) and prof.palette_index("Kai") == 0)
+	var pal: int = prof.cycle_palette("Kai")
+	check("profile_palette_cycle", pal == 1 and prof.palette_index("Kai") == 1 and prof.color("Kai") == Color("#ff5f8f"))
+	prof.record_match(true, 1, 5, 1200, "Kai", "DUOS 6x2")
+	check("profile_palette_unlock", prof.palette_unlocked("Kai", 2) and prof.level_of("Kai") >= 3)
+	var prof2 = ProfileScript.new(test_path, false)
+	check("profile_reload", int(prof2.data.matches) == 2 and int(prof2.data.wins) == 2 and int(prof2.data.kos) == 9 and prof2.palette_index("Kai") == 1)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
 	var passed := 0
 	for v in results:
 		if v:

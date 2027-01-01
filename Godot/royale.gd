@@ -8,6 +8,7 @@ extends Node3D
 const Roster = preload("res://roster.gd")
 const TOON = preload("res://toon.gdshader")
 const RoyaleHUD = preload("res://royale_hud.gd")
+const ProfileScript = preload("res://profile.gd")
 
 enum Mode { SOLO, DUOS, TRIOS }
 const TEAM_SIZE := [1, 2, 3]
@@ -103,8 +104,13 @@ var sim_tick := 0
 var player_char := "Kai"
 var popups: Array = []
 var bot_block_chance := 0.42
+var profile = null
+var profile_recorded := false
+var last_rewards: Dictionary = {}
 
 func _ready() -> void:
+	profile = ProfileScript.new()
+	player_char = profile.last_char()
 	build_arena()
 	build_loot()
 	flash = Node3D.new()
@@ -144,7 +150,7 @@ func _ready() -> void:
 	bar.add_child(mode_select)
 	for entry in Roster.CHARS:
 		char_select.add_item(entry)
-	char_select.select(0)
+	char_select.select(maxi(0, Roster.CHARS.find(player_char)))
 	char_select.item_selected.connect(select_character)
 	bar.add_child(char_select)
 	restart_btn.text = "Neustart (R)"
@@ -160,6 +166,8 @@ func select_mode(index: int) -> void:
 
 func select_character(index: int) -> void:
 	player_char = Roster.CHARS[index]
+	if profile != null:
+		profile.select_char(player_char)
 	start_match()
 	char_select.release_focus()
 
@@ -376,6 +384,8 @@ func start_match() -> void:
 	impact = 0.0
 	sim_tick = 0
 	camera_heading = Vector3(0, 0, 1)
+	profile_recorded = false
+	last_rewards = {}
 	for entry in popups:
 		if is_instance_valid(entry.node):
 			entry.node.queue_free()
@@ -409,6 +419,8 @@ func start_match() -> void:
 
 func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vector3, is_player: bool) -> Dictionary:
 	var color := Color(Roster.CHARACTERS[char_key].color)
+	if profile != null:
+		color = profile.color(char_key) if is_player else profile.palette_color(char_key, rng.randi() % 3)
 	var rig := make_rig(color)
 	add_child(rig)
 	rig.position = pos
@@ -428,7 +440,7 @@ func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vect
 		"move": "", "frame": 0, "hit_ids": {}, "hits_done": 0, "last_hit_frame": 0,
 		"spec_name": "", "spec": {}, "stagger": 0.0, "freeze": 0.0,
 		"cds": [0.0, 0.0, 0.0], "dash_time": 0.0, "dash_dir": forward,
-		"weapon": "", "weapon_uses": 0, "kills": 0, "bloodrush": 0, "bounty": false,
+		"weapon": "", "weapon_uses": 0, "kills": 0, "bloodrush": 0, "bounty": false, "damage_dealt": 0,
 		"buffs": {"adrenalin": 0.0, "ghost": 0.0, "iron": 0.0, "magnet": 0.0},
 		"combo_hits": 0, "combo_timer": 0.0, "combo_team": -1, "last_attacker_id": -1, "last_hit_by": -1,
 		"counter_stance": 0.0, "attack_count": 0, "od_charge": 0, "od_ticks": 0.0,
@@ -702,6 +714,7 @@ func _check_match_end() -> void:
 	if teams.size() <= 1:
 		match_over = true
 		winner_team = int(teams[0]) if teams.size() == 1 else -1
+		_record_profile(player_place if player_place > 0 else (1 if winner_team == player.team else teams.size() + 1))
 		return
 	var player_team_alive := false
 	for f in fighters:
@@ -713,6 +726,14 @@ func _check_match_end() -> void:
 		winner_team = -1
 		if player_place == 0:
 			player_place = teams.size() + 1
+		_record_profile(player_place)
+
+func _record_profile(place: int) -> void:
+	if profile_recorded or profile == null or player.is_empty():
+		return
+	profile_recorded = true
+	var won: bool = int(winner_team) == int(player.team) and int(player_place) in [0, 1]
+	last_rewards = profile.record_match(won, place, int(player.kills), int(player.damage_dealt), player_char, mode_title())
 
 # ---------------------------------------------------------------- Spieler & Aktionen
 
@@ -1225,6 +1246,7 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 	damage = maxi(1, damage)
 	var actual: int = mini(int(target.hp), damage)
 	target.hp = int(target.hp) - actual
+	attacker.damage_dealt = int(attacker.damage_dealt) + actual
 	# Flow & Overdrive für den Angreifer
 	var gained := 8 if heavy else 4
 	if float(attacker.buffs.adrenalin) > 0.0:

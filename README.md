@@ -30,6 +30,12 @@ F5 öffnet das Startmenü mit allen fünf Kämpfern (Kai, Mora, Yuna, Jinx, Ren)
 
 In beiden Szenen führt `Esc` zurück ins Menü.
 
+### Meta-Progression & Kosmetik (`Godot/profile.gd`)
+
+- Lokales Profil unter `user://neon_profile.json`: Matches, Siege, Top-3-Platzierungen, K.O.s, Schaden, beste Platzierung sowie Meisterschaft (XP/Level) pro Kämpfer.
+- Royale-Matches vergeben XP (Basis, K.O.s, Schaden, Sieg/Platzierung); die Endanzeige zeigt XP-Gewinn und Level-Up. Die Menü-Karten zeigen Level und Profilstatistik.
+- Jeder Kämpfer hat drei Neon-Paletten; die dritte schaltet sich ab 250 Meisterschafts-XP (Level 3) frei. Im Menü Karte anklicken = Kämpfer wählen, erneut klicken = Palette wechseln (oder Tasten `1–5`). Die gewählte Palette färbt den Spieler im Battle Royale, Bots tragen zufällige Paletten.
+
 ### Battle Royale (`Godot/royale.tscn`, `royale.gd`, `royale_hud.gd`)
 
 12 Kämpfer (1 Spieler + 11 KI-Bots) auf der Arena „Kurogane Junction“:
@@ -64,9 +70,9 @@ godot --headless --path Godot --script smoke.gd
 godot --headless --path Godot --script smoke_royale.gd
 ```
 
-`smoke.gd` prüft die bisherigen 25 Labor-Checks plus Roster-, Waffen-, Buff- und Blutrausch-Tests (43 Checks). `smoke_royale.gd` prüft Aufbau (Solo/Duos/Trios), Bewegung, Angriffe, Specials, Loot, Pods, Downed/Revive inkl. Rettungsfortschritt, Block/Parry/Guard-Break/Mora-Gegengewicht, Tag-Relay, K.O./Blutrausch/Bounty/Drop, Storm, Match-Ende, Overdrive und einen längeren Bot-Kampf (33 Checks).
+`smoke.gd` prüft die bisherigen 25 Labor-Checks plus Roster-, Waffen-, Buff-, Blutrausch- und Gegner-Special-Tests (44 Checks). `smoke_royale.gd` prüft Aufbau (Solo/Duos/Trios), Bewegung, Angriffe, Specials, Loot, Pods, Downed/Revive inkl. Rettungsfortschritt, Block/Parry/Guard-Break/Mora-Gegengewicht, Tag-Relay, K.O./Blutrausch/Bounty/Drop, Storm, Match-Ende, Overdrive, Profil/Persistenz/Paletten und einen längeren Bot-Kampf (40 Checks).
 
-Im Combat-Labor wählst du oben deinen Kämpfer (Kai, Mora, Yuna, Jinx, Ren) und den Gegner; alle 18 Specials, Waffen über `E` an den fünf Loot-Spots, Map-Buffs an den Pods sowie Overdrive-Finisher sind verfügbar.
+Im Combat-Labor wählst du oben deinen Kämpfer (Kai, Mora, Yuna, Jinx, Ren) und den Gegner; alle 18 Specials, Waffen über `E` an den fünf Loot-Spots, Map-Buffs an den Pods sowie Overdrive-Finisher sind verfügbar. In den Duell-Modi nutzt der Gegner-Bot jetzt jeden dritten Angriff ein Charakter-Special seines gewählten Kämpfers (z. B. Moras Chain Snare/Concrete Embrace, Yunas Comet Step, Jinx' Rubberneck); Command-Grabs sind nicht blockbar, der Warnring färbt sich in der Kämpferfarbe.
 
 Die Trainingsarena verwendet eine perspektivische Schulterkamera. Tab schaltet die Zielerfassung um. Mit T aktivierst du den Gegenangriff des Dummys. Der orange Bodenring kündigt den Schlag an. Halte L zum Blocken oder drücke L erst in den letzten vier Simulationsframes vor dem Treffer für einen Parry. Die Rampe links vom Start führt auf das Podest.
 

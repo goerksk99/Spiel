@@ -4,6 +4,7 @@ extends Control
 # Einstieg in Battle Royale (royale.tscn) und Combat Lab (lab.tscn).
 
 const Roster = preload("res://roster.gd")
+const ProfileScript = preload("res://profile.gd")
 const INK := Color("#121624")
 const TEAL := Color("#69f6db")
 const PINK := Color("#ff668a")
@@ -13,6 +14,8 @@ var face := SystemFont.new()
 var hover := ""
 var hover_rect := Rect2()
 var menu_buttons: Array = []
+var profile = ProfileScript.new()
+var hover_card := -1
 
 func _ready() -> void:
 	face.font_names = PackedStringArray(["DejaVu Sans"])
@@ -53,6 +56,38 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_tree().change_scene_to_file("res://lab.tscn")
 		KEY_ESCAPE:
 			get_tree().quit()
+		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
+			pick_char(event.physical_keycode - KEY_1)
+
+func card_at(index: int) -> Rect2:
+	var w: float = size.x
+	var card_w := (w - 160.0 - 4 * 14.0) / 5.0
+	return Rect2(80.0 + index * (card_w + 14.0), 190.0, card_w, 296.0)
+
+func pick_char(index: int) -> void:
+	if index < 0 or index >= Roster.CHARS.size():
+		return
+	var key: String = Roster.CHARS[index]
+	if profile.last_char() == key:
+		profile.cycle_palette(key)
+	else:
+		profile.select_char(key)
+	queue_redraw()
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		var hit := -1
+		for i in range(Roster.CHARS.size()):
+			if card_at(i).has_point(event.position):
+				hit = i
+		if hit != hover_card:
+			hover_card = hit
+			queue_redraw()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		for i in range(Roster.CHARS.size()):
+			if card_at(i).has_point(event.position):
+				pick_char(i)
+				return
 
 func caption(x: float, y: float, value: String, height: int, tint := Color.WHITE) -> void:
 	draw_string(face, Vector2(x, y), value, HORIZONTAL_ALIGNMENT_LEFT, -1, height, tint)
@@ -92,21 +127,37 @@ func _draw() -> void:
 	caption(80, 92, "NEON BREAKERS", 64, Color.WHITE)
 	caption(84, 128, "12-KÄMPFER-ANIME-MELEE-BATTLE-ROYALE  ·  GODOT-PROTOTYP", 16, TEAL)
 	caption(84, 154, "Wähle unten deinen Modus.  Enter = Battle Royale   L = Combat Lab   Esc = Beenden", 13, MUTED)
+	# Profil (Meta-Progression & Kosmetik)
+	var stats: Dictionary = profile.stats()
+	plate(w - 438, 84, 364, 92, Color("#121a2eee"))
+	caption(w - 424, 108, "PROFIL", 14, GOLD)
+	caption(w - 424, 128, "Matches %d · Siege %d (%.0f%%) · Top 3 %d" % [int(stats.matches), int(stats.wins), profile.win_rate(), int(stats.top3)], 11, Color.WHITE)
+	caption(w - 424, 146, "K.O.s %d · Schaden %d · Beste Platzierung %d" % [int(stats.kos), int(stats.damage), int(stats.best_place)], 11, MUTED)
+	var sel: String = profile.last_char()
+	caption(w - 424, 166, "GEWÄHLT: %s · %s · LV %d" % [sel.to_upper(), profile.palette_name(sel, profile.palette_index(sel)), profile.level_of(sel)], 11, TEAL)
 	# Kämpfer-Karten
 	var card_w := (w - 160.0 - 4 * 14.0) / 5.0
 	for i in range(Roster.CHARS.size()):
 		var key: String = Roster.CHARS[i]
 		var data: Dictionary = Roster.CHARACTERS[key]
-		var tint := Color(data.color)
+		var tint: Color = profile.color(key)
 		var x := 80.0 + i * (card_w + 14.0)
 		var y := 190.0
 		var rect := Rect2(x, y, card_w, 296.0)
 		draw_rect(rect, Color("#141a2e"))
 		draw_rect(Rect2(x, y, card_w, 5), tint)
 		draw_rect(Rect2(x, y, 14, 5), Color.WHITE)
+		if i == hover_card and key != sel:
+			draw_rect(rect, Color(tint.r, tint.g, tint.b, 0.10))
+			draw_rect(rect, tint, false, 2.0)
+		if key == sel:
+			draw_rect(rect, GOLD, false, 2.0)
+			caption(x + 14, y + 293, "GEWÄHLT — KLICK = PALETTE", 9, GOLD)
 		caption(x + 14, y + 36, String(data.name).to_upper(), 26, tint)
+		caption(x + card_w - 62, y + 36, "LV %d" % profile.level_of(key), 11, GOLD)
 		caption(x + 14, y + 55, String(data.title), 12, Color.WHITE)
 		caption(x + 14, y + 72, String(data.role), 11, MUTED)
+		caption(x + 14, y + 88, "PALETTE: " + profile.palette_name(key, profile.palette_index(key)), 9, tint)
 		caption(x + 14, y + 100, "PASSIV: " + String(data.passive).to_upper(), 11, GOLD)
 		var py := y + 116.0
 		for line in wrap_text(String(data.passive_desc), 30):
@@ -126,7 +177,8 @@ func _draw() -> void:
 	# Modus-Infos
 	plate(80, 498, w - 160, 0.1, Color(0, 0, 0, 0))
 	caption(80, 498, "BATTLE ROYALE: Solo (12) · Duos (6x2) · Trios (4x3) — Glitch-Storm, Loot-Waffen, Map-Buffs, Wiederbelebung, Blutrausch & Bounty-Jackpot", 12, MUTED)
-	caption(80, 600, "Steuerung Royale: WASD bewegen · Shift Dash · J/K/I Light/Heavy/Launcher · 1/2/3 Specials · L Block/Parry · T Relay · E Aufheben · G Schildwurf · P Overdrive · R Neustart · Pfeiltasten Kamera", 12, MUTED)
-	caption(80, 622, "Steuerung Lab: WASD · J/K/I · 1/2/3 Specials · L Block/Parry · E Aufheben · O Weapon Break · P Overdrive · F1 Hilfe · F2 Zuschauen · T Modus · R Reset", 12, MUTED)
+	caption(80, 600, "Royale: WASD · Shift Dash · J/K/I Light/Heavy/Launcher · 1/2/3 Specials · L Block/Parry · T Relay · E/G/P · R · Esc Menü", 12, MUTED)
+	caption(80, 622, "Lab: WASD · J/K/I · 1/2/3 Specials · L Block/Parry · E Aufheben · O Weapon Break · P Overdrive · F1 Hilfe · F2 Zuschauen · T Modus · R Reset", 12, MUTED)
 	# Loot-Legende
-	caption(80, 650, "Waffen: " + "  ·  ".join(Roster.WEAPON_ORDER.map(func(k: String) -> String: return String(Roster.WEAPONS[k].short))) + "     Buffs: Adrenalin · Ghost Steps · Iron Skin · Magnet-Aura", 12, GOLD)
+	caption(80, 646, "Waffen: " + "  ·  ".join(Roster.WEAPON_ORDER.map(func(k: String) -> String: return String(Roster.WEAPONS[k].short))) + "     Buffs: Adrenalin · Ghost Steps · Iron Skin · Magnet-Aura", 12, GOLD)
+	caption(80, 670, "Klick auf eine Karte: Kämpfer wählen · erneut klicken: Neon-Palette · Tasten 1-5 Schnellwahl", 11, MUTED)

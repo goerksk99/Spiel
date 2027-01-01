@@ -323,7 +323,40 @@ func run() -> void:
 	lab.queue("light")
 	advance(lab, 8)
 	blood_ok = blood_ok and lab.hp == 950
-	var results := [jab_ok, route_ok, dash_ok, whiff_ok, recovery_ok, attack_ok, parry_ok, block_ok, ramp_ok, counter_ok, duel_ok, special_ok, pickup_ok, weapon_hit_ok, break_hit_ok, break_whiff_ok, shrine_ok, od_ok, storm_ok, wall_ok, rounds_ok, demo_ok, guard_ok, dodge_ok, melee_ok, yuna_ok, fc_ok, yuna_dash_ok, mora_ok, snare_ok, mora_od_ok, jinx_ok, ren_ok, rhythm_ok, rush_ok, enemy_ok, knuckles_ok, lamp_ok, throw_ok, ghost_ok, iron_ok, magnet_ok, blood_ok]
+	# --- Gegner-Specials in Duell-Modi ---
+	lab.select_mode(lab.Mode.DUEL)
+	lab.select_enemy(1)
+	lab.reset_lab()
+	lab.enemy_attack_count = 5
+	lab.enemy_heavy = true
+	var enemy_special_ok: bool = lab.enemy_special_name() == "Concrete Embrace"
+	lab.enemy_attack_count = 2
+	enemy_special_ok = enemy_special_ok and lab.enemy_special_name() == "Chain Snare" and lab.enemy_attack_damage() == 65
+	lab.guarding = false
+	lab.player_hp = 1000
+	lab.stun = 0
+	lab.resolve_opponent_hit(Vector3.RIGHT)
+	enemy_special_ok = enemy_special_ok and lab.player_hp == 935
+	# Command-Grab ist nicht blockbar
+	lab.reset_lab()
+	lab.enemy_attack_count = 5
+	lab.enemy_heavy = true
+	lab.player_hp = 1000
+	lab.guarding = true
+	lab.guard_age = 10
+	lab.guard_meter = 100
+	lab.parry_cooldown = 0
+	lab.facing = Vector3.RIGHT
+	lab.resolve_opponent_hit(Vector3.RIGHT)
+	enemy_special_ok = enemy_special_ok and lab.player_hp == 855 and lab.guard_meter == 100 and lab.stun > 0
+	lab.select_enemy(3)
+	lab.reset_lab()
+	lab.enemy_attack_count = 2
+	lab.enemy_heavy = true
+	enemy_special_ok = enemy_special_ok and lab.enemy_special_name() == "Rubberneck"
+	lab.select_enemy(1)
+	lab.select_mode(lab.Mode.COMBO)
+	var results := [jab_ok, route_ok, dash_ok, whiff_ok, recovery_ok, attack_ok, parry_ok, block_ok, ramp_ok, counter_ok, duel_ok, special_ok, pickup_ok, weapon_hit_ok, break_hit_ok, break_whiff_ok, shrine_ok, od_ok, storm_ok, wall_ok, rounds_ok, demo_ok, guard_ok, dodge_ok, melee_ok, yuna_ok, fc_ok, yuna_dash_ok, mora_ok, snare_ok, mora_od_ok, jinx_ok, ren_ok, rhythm_ok, rush_ok, enemy_ok, knuckles_ok, lamp_ok, throw_ok, ghost_ok, iron_ok, magnet_ok, blood_ok, enemy_special_ok]
 	if not results.has(false):
 		print("Combat lab smoke passed")
 		quit(0)
