@@ -11,6 +11,7 @@ const RoyaleHUD = preload("res://royale_hud.gd")
 const ProfileScript = preload("res://profile.gd")
 const Fx = preload("res://fx.gd")
 const Rigged = preload("res://rigged_character.gd")
+const VroidChar = preload("res://vroid_character.gd")
 
 enum Mode { SOLO, DUOS, TRIOS }
 const TEAM_SIZE := [1, 2, 3]
@@ -1027,7 +1028,11 @@ func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vect
 	var color := Color(Roster.CHARACTERS[char_key].color)
 	if profile != null:
 		color = profile.color(char_key) if is_player else profile.palette_color(char_key, rng.randi() % 3)
-	var rig := Rigged.build(char_key, color)
+	var rig: Node3D
+	if VroidChar.has_model(char_key) and not char_key == "":
+		rig = VroidChar.build(char_key, color)
+	else:
+		rig = Rigged.build(char_key, color)
 	add_child(rig)
 	rig.position = pos
 	var forward := -pos
@@ -2294,7 +2299,17 @@ func _update_visuals(delta: float) -> void:
 		rig.rotation.y = atan2(float(f.facing.x), float(f.facing.z))
 		var walking: bool = f.move == "" and not f.downed and moved > 0.002
 		var hit_pose: bool = String(f.move) != "" and not bool(f.downed)
-		if bool(rig.get_meta("rigged", false)):
+		if bool(rig.get_meta("vroid", false)):
+			if bool(f.downed):
+				rig.rotation.x = -1.45
+				rig.position.y = 0.42
+			else:
+				rig.rotation.x = 0.0
+				rig.position.y = 0.0
+			rig.rotation.z = 0.0
+			var v_anim := _rigged_anim_info(f, walking)
+			VroidChar.animate(rig, String(v_anim[0]), elapsed + float(f.id) * 0.37, int(f.frame))
+		elif bool(rig.get_meta("rigged", false)):
 			rig.rotation.x = 0.0
 			rig.rotation.z = 0.0
 			var anim_info := _rigged_anim_info(f, walking)

@@ -33,8 +33,10 @@ func run() -> void:
 	r.profile.data = r.profile._defaults()
 	# 1) Solo-Aufbau
 	check("solo_12", r.fighters.size() == 12 and r.team_count() == 12 and r.mode == r.Mode.SOLO)
-	var rig_anim = r.player.node.get_meta("anim_player", null)
-	check("rigged_animations", bool(r.player.node.get_meta("rigged", false)) and rig_anim != null and rig_anim.has_animation("Unarmed_Idle") and rig_anim.has_animation("Unarmed_Melee_Attack_Punch_A") and r.player.node.find_child("RightGlove", true, false) != null)
+	var rig_anim = r.player.node.get_meta("anim_player") if r.player.node.has_meta("anim_player") else null
+	var rigged_ok: bool = bool(r.player.node.get_meta("rigged", false)) and rig_anim != null and rig_anim.has_animation("Unarmed_Idle") and rig_anim.has_animation("Unarmed_Melee_Attack_Punch_A") and r.player.node.find_child("RightGlove", true, false) != null
+	var vroid_ok: bool = bool(r.player.node.get_meta("vroid", false)) and r.player.node.has_meta("vroid_cache") and r.player.node.find_child("RightGlove", true, false) != null and r.player.node.find_child("FootRing", true, false) != null
+	check("rigged_animations", rigged_ok or vroid_ok)
 	var teams := {}
 	for f in r.fighters:
 		teams[f.team] = true
