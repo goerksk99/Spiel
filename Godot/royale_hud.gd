@@ -9,6 +9,13 @@ const PINK := Color("#ff668a")
 const GOLD := Color("#ffca65")
 const MUTED := Color("#becbda")
 const TRACK := Color("#354253")
+const PORTRAITS := {
+	"Kai": preload("res://art/portraits/kai_bust.png"),
+	"Mora": preload("res://art/portraits/mora_bust.png"),
+	"Yuna": preload("res://art/portraits/yuna_bust.png"),
+	"Jinx": preload("res://art/portraits/jinx_bust.png"),
+	"Ren": preload("res://art/portraits/ren_bust.png")
+}
 var royale
 var face := SystemFont.new()
 
@@ -216,26 +223,40 @@ func _draw() -> void:
 		for i in range(7):
 			var sx := left + 40.0 + i * 120.0
 			draw_colored_polygon(PackedVector2Array([Vector2(sx, band_y + 2), Vector2(sx + 16, band_y + 2), Vector2(sx + 52, band_y + 74), Vector2(sx + 36, band_y + 74)]), Color(c.r, c.g, c.b, 0.10 * alpha))
+		var bust: Texture2D = PORTRAITS.get(String(royale.player_char), null)
+		if bust != null:
+			var p_rect := Rect2(right - 200 + slide, band_y - 26, 156, 156)
+			draw_rect(Rect2(p_rect.position + Vector2(-7, 5), p_rect.size), Color(c.r, c.g, c.b, 0.30 * alpha))
+			draw_texture_rect(bust, p_rect, false, Color(1, 1, 1, alpha))
 		caption(92 + slide, band_y + 42, royale.cutin_title, 46, Color(1, 1, 1, alpha))
 		caption(98 + slide, band_y + 74, royale.cutin_sub, 21, Color(c.r, c.g, c.b, alpha))
-		caption(right - 250 + slide, band_y + 40, "OVERDRIVE", 24, Color(c.r, c.g, c.b, alpha * 0.9))
+		caption(right - 380 + slide, band_y + 40, "OVERDRIVE", 24, Color(c.r, c.g, c.b, alpha * 0.9))
 	# --- Endanzeige
 	if royale.match_over:
 		draw_rect(Rect2(0, 0, size.x, size.y), Color(0.05, 0.07, 0.12, 0.62))
 		var won: bool = int(royale.winner_team) == int(p.team)
 		var title := "SIEG — LETZTES TEAM!" if won else "MATCH BEENDET"
 		var tint := GOLD if won else PINK
-		plate(size.x * 0.5 - 250, size.y * 0.5 - 90, 500, 180, INK)
-		caption(size.x * 0.5 - 226, size.y * 0.5 - 40, title, 30, tint)
-		caption(size.x * 0.5 - 226, size.y * 0.5 - 6, "Modus: %s   Platz: %d   K.O.s: %d" % [royale.mode_title(), royale.player_place if royale.player_place > 0 else 1, int(p.kills)], 15)
-		caption(size.x * 0.5 - 226, size.y * 0.5 + 26, "Blutrausch x%d   Bounty: %s" % [int(p.bloodrush), "Ja" if bool(p.bounty) else "Nein"], 13, MUTED)
+		var px := size.x * 0.5 - 310
+		var py := size.y * 0.5 - 108
+		plate(px, py, 620, 216, INK)
+		draw_rect(Rect2(px, py, 8, 216), tint)
+		var bust: Texture2D = PORTRAITS.get(String(royale.player_char), null)
+		if bust != null:
+			draw_rect(Rect2(px + 22, py + 32, 142, 142), Color(tint.r * 0.25 + 0.03, tint.g * 0.25 + 0.04, tint.b * 0.25 + 0.07, 1.0))
+			draw_texture_rect(bust, Rect2(px + 24, py + 34, 138, 138), false)
+		var tx := px + 184
+		caption(tx, py + 46, title, 28, tint)
+		caption(tx, py + 76, "Modus: %s   Platz: %d   K.O.s: %d" % [royale.mode_title(), royale.player_place if royale.player_place > 0 else 1, int(p.kills)], 13)
+		caption(tx, py + 101, "Blutrausch x%d   Bounty: %s" % [int(p.bloodrush), "Ja" if bool(p.bounty) else "Nein"], 11, MUTED)
 		if not royale.last_rewards.is_empty():
 			var reward: Dictionary = royale.last_rewards
 			var level_text := "MEISTERSCHAFT LV %d" % int(reward.level)
 			if bool(reward.level_up):
 				level_text += "  ·  LEVEL UP!"
-			caption(size.x * 0.5 - 226, size.y * 0.5 + 50, "+%d XP  ·  %s  ·  Profil: %d Siege / %d Matches" % [int(reward.xp), level_text, int(royale.profile.data.wins), int(royale.profile.data.matches)], 12, GOLD)
-		caption(size.x * 0.5 - 226, size.y * 0.5 + 74, "R = Neustart   Modus/Charakter oben umschalten   Esc = Menü", 13, TEAL)
+			caption(tx, py + 126, "+%d XP  ·  %s" % [int(reward.xp), level_text], 11, GOLD)
+			caption(tx, py + 145, "Profil: %d Siege / %d Matches / %d K.O.s" % [int(royale.profile.data.wins), int(royale.profile.data.matches), int(royale.profile.data.kos)], 10, MUTED)
+		caption(tx, py + 182, "R = Neustart · Modus/Charakter oben · Esc = Menü", 11, TEAL)
 
 func teal_of(f: Dictionary) -> Color:
 	if f.is_player:

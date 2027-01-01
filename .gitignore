@@ -5,4 +5,5 @@
 /.vs/
 
 /Godot/.godot/
+/Godot/**/*.uid
 /.lab-runtime/

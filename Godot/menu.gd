@@ -12,6 +12,13 @@ const GOLD := Color("#ffca65")
 const MUTED := Color("#becbda")
 const CARD_Y := 174.0
 const CARD_H := 342.0
+const PORTRAITS := {
+	"Kai": preload("res://art/portraits/kai_bust.png"),
+	"Mora": preload("res://art/portraits/mora_bust.png"),
+	"Yuna": preload("res://art/portraits/yuna_bust.png"),
+	"Jinx": preload("res://art/portraits/jinx_bust.png"),
+	"Ren": preload("res://art/portraits/ren_bust.png")
+}
 var face := SystemFont.new()
 var hover := ""
 var hover_rect := Rect2()
@@ -237,33 +244,40 @@ func _draw() -> void:
 		draw_rect(Rect2(x, y, card_w, 5), tint)
 		draw_rect(Rect2(x, y, 14, 5), Color.WHITE)
 		if i == hover_card and key != sel:
-			draw_rect(rect, Color(tint.r, tint.g, tint.b, 0.10))
+			draw_rect(rect, Color(tint.r, tint.g, tint.b, 0.06))
 			draw_rect(rect, tint, false, 2.0)
+		# Porträt-Panel
+		var p_rect := Rect2(x + 8, y + 10, card_w - 16, 112)
+		draw_rect(p_rect, Color(tint.r * 0.20 + 0.03, tint.g * 0.20 + 0.04, tint.b * 0.20 + 0.07, 1.0))
+		draw_rect(Rect2(p_rect.position, Vector2(p_rect.size.x, 2)), Color(tint.r, tint.g, tint.b, 0.75))
+		var tex: Texture2D = PORTRAITS.get(key, null)
+		if tex != null:
+			var tw := float(tex.get_width())
+			var th := float(tex.get_height())
+			var src_h := minf(th, tw * p_rect.size.y / p_rect.size.x)
+			var src_y := clampf(th * 0.04, 0.0, maxf(0.0, th - src_h))
+			draw_texture_rect_region(tex, p_rect, Rect2(0, src_y, tw, src_h), Color(1, 1, 1, 1))
+		draw_rect(Rect2(p_rect.position.x, p_rect.position.y + p_rect.size.y - 28, p_rect.size.x, 28), Color(0.03, 0.04, 0.08, 0.80))
+		caption(x + 14, y + 120, String(data.name).to_upper(), 21, tint)
+		caption(x + card_w - 54, y + 120, "LV %d" % profile.level_of(key), 9, GOLD)
+		caption(x + 14, y + 146, String(data.title), 10, Color.WHITE)
+		caption(x + 14, y + 160, String(data.role), 9, MUTED)
+		caption(x + 14, y + 174, "PALETTE: " + profile.palette_name(key, profile.palette_index(key)), 8, tint)
+		caption(x + 14, y + 190, "PASSIV: " + String(data.passive).to_upper(), 9, GOLD)
+		var py := y + 203.0
+		for line in wrap_text(String(data.passive_desc), 32):
+			caption(x + 14, py, String(line), 8, MUTED)
+			py += 9.5
+		caption(x + 14, y + 250, "SPECIALS", 9, tint)
+		py = y + 263.0
+		for spec in data.specials:
+			caption(x + 14, py, "• %s (%d Flow)" % [String(spec.name), int(spec.cost)], 9, Color.WHITE)
+			py += 11.0
+		caption(x + 14, y + 307, "OVERDRIVE: " + String(data.overdrive.name).to_upper(), 8, GOLD)
 		if key == sel:
 			draw_rect(rect.grow(3.0), Color(GOLD.r, GOLD.g, GOLD.b, 0.16))
 			draw_rect(rect, GOLD, false, 2.0)
-			caption(x + 14, y + 331, "GEWÄHLT — KLICK = PALETTE", 8, GOLD)
-		caption(x + 14, y + 30, String(data.name).to_upper(), 23, tint)
-		caption(x + card_w - 62, y + 30, "LV %d" % profile.level_of(key), 10, GOLD)
-		caption(x + 14, y + 47, String(data.title), 10, Color.WHITE)
-		caption(x + 14, y + 62, String(data.role), 9, MUTED)
-		caption(x + 14, y + 77, "PALETTE: " + profile.palette_name(key, profile.palette_index(key)), 8, tint)
-		caption(x + 14, y + 94, "PASSIV: " + String(data.passive).to_upper(), 9, GOLD)
-		var py := y + 108.0
-		for line in wrap_text(String(data.passive_desc), 30):
-			caption(x + 14, py, String(line), 8, MUTED)
-			py += 10.0
-		py = y + 164.0
-		caption(x + 14, py, "SPECIALS", 9, tint)
-		py += 13.0
-		for spec in data.specials:
-			caption(x + 14, py, "• %s (%d Flow)" % [String(spec.name), int(spec.cost)], 9, Color.WHITE)
-			py += 11.5
-			for line in wrap_text(String(spec.desc), 31):
-				caption(x + 24, py, String(line), 8, MUTED)
-				py += 9.5
-			py += 2.0
-		caption(x + 14, y + 313, "OVERDRIVE: " + String(data.overdrive.name).to_upper(), 8, GOLD)
+			caption(x + 14, y + 330, "GEWÄHLT — KLICK = PALETTE", 8, GOLD)
 	# Modus-Infos
 	caption(80, 586, "BATTLE ROYALE: Solo (12) · Duos (6x2) · Trios (4x3) — Glitch-Storm, Loot-Waffen, Map-Buffs, Wiederbelebung, Blutrausch & Bounty-Jackpot", 10, MUTED)
 	# Fußleiste mit Steuerungshinweisen
