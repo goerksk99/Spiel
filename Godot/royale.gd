@@ -10,6 +10,7 @@ const TOON = preload("res://toon.gdshader")
 const RoyaleHUD = preload("res://royale_hud.gd")
 const ProfileScript = preload("res://profile.gd")
 const Fx = preload("res://fx.gd")
+const CharRig = preload("res://char_rig.gd")
 
 enum Mode { SOLO, DUOS, TRIOS }
 const TEAM_SIZE := [1, 2, 3]
@@ -119,6 +120,13 @@ var net_next_slot := 1
 var remote_inputs: Dictionary = {}
 var net_pending_cmds: Array = []
 var net_first_snapshot_logged := false
+# Anime-Präsentation
+var speedlines: ColorRect = null
+var cutin_title := ""
+var cutin_sub := ""
+var cutin_color := Color.WHITE
+var cutin_timer := 0.0
+var last_od_ticks := 0.0
 
 func _ready() -> void:
 	profile = ProfileScript.new()
@@ -157,6 +165,7 @@ func _ready() -> void:
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
 	Fx.add_vignette(overlay, 0.58)
+	speedlines = Fx.add_speedlines(overlay)
 	hud.royale = self
 	overlay.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -429,6 +438,9 @@ func _net_client_frame(delta: float) -> void:
 		var payload := {"dir": [direction.x, direction.z], "block": Input.is_physical_key_pressed(KEY_L), "cmds": net_pending_cmds}
 		net_pending_cmds = []
 		net.send_input.rpc_id(1, payload)
+	impact = maxf(0.0, impact - delta * 5.5)
+	if cutin_timer > 0.0:
+		cutin_timer = maxf(0.0, cutin_timer - delta)
 	_update_visuals(delta)
 	hud.queue_redraw()
 
@@ -578,6 +590,10 @@ func _apply_snapshot(snap: Array) -> void:
 		else:
 			player = fighters[0]
 		player_char = String(player.char)
+		var od_now := float(player.od_ticks)
+		if od_now > 0.0 and last_od_ticks <= 0.0:
+			_show_cutin(String(Roster.CHARACTERS[String(player.char)].overdrive.name), Color(Roster.CHARACTERS[String(player.char)].color))
+		last_od_ticks = od_now
 		# Client zeigt nur den vom Host bestätigten Zustand, ohne eigene Simulation.
 		# Treffer-Feedback-Blitz läuft lokal über impact/flash_at aus dem Snapshot.
 
@@ -748,11 +764,10 @@ func build_arena() -> void:
 			box(self, Vector3(bx, wy, bz), Vector3(width * 0.62, 0.16, width * 0.62), window_tint)
 	# Neonreklamen über der Skyline
 	var ads := [
-		["九鉄", Vector3(-14, 8.2, -27), Color("#ff668a"), 150],
-		["NEON", Vector3(11, 10.4, -28), Color("#69f6db"), 120],
-		["BREAKERS", Vector3(0, 7.2, -30), Color("#ffca65"), 110],
-		["24H", Vector3(-29, 9.0, 4), Color("#c78bff"), 120],
-		["廃墟", Vector3(29, 8.4, -5), Color("#69f6db"), 130],
+		["NEON", Vector3(-20.15, 1.75, -6), Color("#ff668a"), 92],
+		["BREAKERS", Vector3(20.15, 1.75, 6), Color("#69f6db"), 84],
+		["24H", Vector3(8, 4.4, -24), Color("#ffca65"), 96],
+		["VS", Vector3(-9, 4.6, -24), Color("#c78bff"), 110],
 	]
 	for ad in ads:
 		var tag := Label3D.new()
@@ -835,6 +850,8 @@ func start_match() -> void:
 	camera_heading = Vector3(0, 0, 1)
 	profile_recorded = false
 	last_rewards = {}
+	cutin_timer = 0.0
+	last_od_ticks = 0.0
 	for entry in popups:
 		if is_instance_valid(entry.node):
 			entry.node.queue_free()
@@ -870,7 +887,7 @@ func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vect
 	var color := Color(Roster.CHARACTERS[char_key].color)
 	if profile != null:
 		color = profile.color(char_key) if is_player else profile.palette_color(char_key, rng.randi() % 3)
-	var rig := make_rig(color)
+	var rig := CharRig.build(char_key, color)
 	add_child(rig)
 	rig.position = pos
 	var forward := -pos
@@ -913,6 +930,8 @@ func tick(direction: Vector3, delta: float, block := false) -> void:
 	sim_tick += 1
 	elapsed += delta
 	impact = maxf(0.0, impact - delta * 5.5)
+	if cutin_timer > 0.0:
+		cutin_timer = maxf(0.0, cutin_timer - delta)
 	if notice_timer > 0.0:
 		notice_timer -= delta
 	for entry in feed:
@@ -1364,6 +1383,10 @@ func _try_overdrive(f: Dictionary) -> bool:
 		f.od_ticks = 0.0
 		f.parry_ready = false
 		f.invuln = 0.0
+		if f.is_player:
+			_show_cutin(String(od.finisher), Color(Roster.CHARACTERS[String(f.char)].color))
+			_sfx("overdrive")
+			_burst(f.pos + Vector3.UP * 1.2, Color(Roster.CHARACTERS[String(f.char)].color), 26, 9.0, 0.6)
 		_start_move(f, String(od.finisher), od)
 		return true
 	if int(f.od_charge) >= 100:
@@ -1371,6 +1394,7 @@ func _try_overdrive(f: Dictionary) -> bool:
 		f.od_ticks = float(od.ticks) / 60.0
 		f.parry_ready = String(od.finisher) == "Silent Frame"
 		if f.is_player:
+			_show_cutin(String(od.name), Color(Roster.CHARACTERS[String(f.char)].color))
 			_sfx("overdrive")
 			_burst(f.pos + Vector3.UP * 1.2, Color("#ffca65"), 24, 8.5, 0.6)
 			_notice(String(od.name).to_upper() + " AKTIV")
@@ -2028,6 +2052,14 @@ func _sfx(key: String) -> void:
 	if audio != null:
 		audio.play_sfx(key)
 
+func _show_cutin(sub_title: String, color: Color) -> void:
+	cutin_title = player_char.to_upper()
+	cutin_sub = sub_title.to_upper()
+	cutin_color = color
+	cutin_timer = 1.25
+	if speedlines != null:
+		speedlines.material.set_shader_parameter("line_color", color.lightened(0.5))
+
 func _burst(pos: Vector3, color: Color, count := 12, speed := 6.0, lifetime := 0.42) -> void:
 	Fx.burst(self, pos, color, count, speed, lifetime)
 
@@ -2052,6 +2084,11 @@ func _add_feed(text: String, tint: Color) -> void:
 		feed.pop_front()
 
 func _update_visuals(delta: float) -> void:
+	if speedlines != null:
+		var speed_intensity := impact * 0.85 + (0.42 if cutin_timer > 0.0 else 0.0)
+		if not player.is_empty() and String(player.move) == "Dash":
+			speed_intensity += 0.28
+		speedlines.material.set_shader_parameter("intensity", clampf(speed_intensity, 0.0, 1.0))
 	for f in fighters:
 		var rig: Node3D = f.node
 		rig.visible = not bool(f.eliminated)

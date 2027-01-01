@@ -2,6 +2,7 @@ extends Node3D
 
 const Roster = preload("res://roster.gd")
 const Fx = preload("res://fx.gd")
+const CharRig = preload("res://char_rig.gd")
 
 # Startup, active, recovery, damage, hit stop.
 # Waffen-Moves (Weapon Light/Heavy/Break) holen ihre Werte aus roster.gd.
@@ -146,6 +147,7 @@ var ghost_ready := true
 var ghost_cd_ticks := 0
 var bloodrush := 0
 var audio = null
+var speedlines: ColorRect = null
 
 func _ready() -> void:
 	audio = get_node_or_null("/root/Audio")
@@ -153,10 +155,10 @@ func _ready() -> void:
 		audio.start_music()
 	Fx.add_environment(self)
 	build_courtyard()
-	fighter = robot(Color("#49f0e2"), false)
-	dummy = robot(Color("#ff547e"), true)
+	fighter = robot(Color("#49f0e2"), false, "Kai")
+	dummy = robot(Color("#ff547e"), true, "Mora")
 	mora = dummy
-	ren = robot(Color("#ffbc53"), false)
+	ren = robot(Color("#ffbc53"), false, "Jinx")
 	glove = fighter.get_node("RightGlove")
 	flash = Node3D.new()
 	add_child(flash)
@@ -189,6 +191,7 @@ func _ready() -> void:
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
 	Fx.add_vignette(overlay, 0.55)
+	speedlines = Fx.add_speedlines(overlay)
 	hud.lab = self
 	overlay.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -343,38 +346,9 @@ func capsule(parent: Node3D, at: Vector3, radius: float, height: float, color: C
 	shape.rings = 4
 	return solid(parent, shape, at, color)
 
-func robot(color: Color, armored: bool) -> Node3D:
-	var model := Node3D.new()
+func robot(color: Color, armored: bool, char_key := "Kai") -> Node3D:
+	var model := CharRig.build(char_key, color, armored)
 	add_child(model)
-	var cloth := Color("#223049") if not armored else Color("#422a40")
-	var skin := Color("#d49c79") if not armored else Color("#897291")
-	var torso := capsule(model, Vector3(0, 1.18, 0), 0.34, 0.77, cloth)
-	torso.scale.z = 0.7
-	box(model, Vector3(0, 1.19, 0.19), Vector3(0.55, 0.20, 0.16), color).set_meta("accent", true)
-	capsule(model, Vector3(0, 1.78, 0.03), 0.20, 0.51, skin)
-	capsule(model, Vector3(0, 1.95, -0.045), 0.21, 0.42, cloth).rotation.z = -0.27
-	box(model, Vector3(0, 1.83, 0.204), Vector3(0.32, 0.07, 0.05), color).set_meta("accent", true)
-	for side in [-1, 1]:
-		var leg := capsule(model, Vector3(side * 0.18, 0.56, 0), 0.13, 0.8, cloth)
-		leg.rotation.z = side * 0.1
-		leg.name = "LeftLeg" if side < 0 else "RightLeg"
-		box(model, Vector3(side * 0.22, 0.14, 0.09), Vector3(0.25, 0.24, 0.43), color.darkened(0.38)).set_meta("accent_dark", true)
-		var arm := capsule(model, Vector3(side * 0.36, 1.23, 0.1), 0.12, 0.53, skin)
-		arm.rotation.x = -0.4
-		var fist := capsule(model, Vector3(side * 0.36, 1.24, 0.31), 0.145, 0.32, color)
-		fist.name = "LeftGlove" if side < 0 else "RightGlove"
-		fist.set_meta("accent", true)
-	var visor := box(model, Vector3(0, 1.79, 0.218), Vector3(0.24, 0.05, 0.04), color.lightened(0.45))
-	visor.material_override = Fx.toon_material(color.lightened(0.55), 1.5, 0.0, color)
-	visor.set_meta("accent", true)
-	var foot := TorusMesh.new()
-	foot.inner_radius = 0.5
-	foot.outer_radius = 0.6
-	foot.rings = 20
-	foot.ring_segments = 6
-	var foot_ring := solid(model, foot, Vector3(0, 0.045, 0), color.lightened(0.15))
-	foot_ring.material_override = Fx.toon_material(color, 0.85, 0.15, color.lightened(0.3))
-	foot_ring.set_meta("accent_dark", true)
 	return model
 
 func recolor_rig(model: Node3D, accent: Color) -> void:
@@ -1400,6 +1374,11 @@ func draw_state() -> void:
 	var dramatic := move in ["Weapon Break", "Redline Finish"] or not special_info(move).is_empty()
 	flash.scale = Vector3.ONE * (1.45 - impact * 0.7) * (2.1 if dramatic else 1.0)
 	camera.fov = lerpf(camera.fov, 55.0 if overdrive_ticks > 0 else 58.0, 0.12)
+	if speedlines != null:
+		var speed_intensity := impact * 0.85
+		if not char_data().is_empty() and move == String(char_data().overdrive.finisher):
+			speed_intensity += 0.35
+		speedlines.material.set_shader_parameter("intensity", clampf(speed_intensity, 0.0, 1.0))
 	var action := move if not move.is_empty() else ("Block" if guarding else "Neutral")
 	var feedback := ""
 	if player_hp == 0:

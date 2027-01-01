@@ -4,15 +4,38 @@ extends RefCounted
 
 const TOON = preload("res://toon.gdshader")
 const VIGNETTE = preload("res://vignette.gdshader")
+const OUTLINE = preload("res://outline.gdshader")
+const SPEEDLINES = preload("res://speedlines.gdshader")
+static var _outline_material: ShaderMaterial = null
 
-static func toon_material(color: Color, emission := 0.0, rim_strength := 0.35, rim_color := Color("#73f7e0")) -> ShaderMaterial:
+static func outline_material() -> ShaderMaterial:
+	if _outline_material == null:
+		_outline_material = ShaderMaterial.new()
+		_outline_material.shader = OUTLINE
+		_outline_material.set_shader_parameter("thickness", 0.018)
+	return _outline_material
+
+static func toon_material(color: Color, emission := 0.0, rim_strength := 0.35, rim_color := Color("#73f7e0"), outline := true) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = TOON
 	mat.set_shader_parameter("ink", color)
 	mat.set_shader_parameter("emission", emission)
 	mat.set_shader_parameter("rim_strength", rim_strength)
 	mat.set_shader_parameter("rim_color", rim_color)
+	if outline:
+		mat.next_pass = outline_material()
 	return mat
+
+static func add_speedlines(overlay: CanvasLayer) -> ColorRect:
+	var rect := ColorRect.new()
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var mat := ShaderMaterial.new()
+	mat.shader = SPEEDLINES
+	mat.set_shader_parameter("intensity", 0.0)
+	rect.material = mat
+	overlay.add_child(rect)
+	return rect
 
 static func add_environment(parent: Node3D) -> WorldEnvironment:
 	var env := Environment.new()
@@ -46,7 +69,7 @@ static func add_vignette(overlay: CanvasLayer, strength := 0.62) -> ColorRect:
 static func make_spark_mesh(color: Color) -> BoxMesh:
 	var mesh := BoxMesh.new()
 	mesh.size = Vector3(0.085, 0.085, 0.085)
-	mesh.material = toon_material(color.lightened(0.15), 0.85, 0.0)
+	mesh.material = toon_material(color.lightened(0.15), 0.85, 0.0, Color("#73f7e0"), false)
 	return mesh
 
 static func burst(parent: Node3D, pos: Vector3, color: Color, count := 14, speed := 6.5, lifetime := 0.42) -> void:

@@ -77,6 +77,14 @@ godot --path Godot res://royale.tscn -- --join=192.168.1.20 --port=7777
 
 - Host ohne Dedicated-Modus per Kommandozeile: `-- --host --mode=duos --port=7777`. Der Modus wird vom Host vorgegeben und per Snapshot an die Clients übertragen. Kein Client-Prediction/Rollback — gedacht für LAN/lokale Verbindungen und als netzwerkfähige Grundlage für den späteren UE5-Dedicated-Server.
 
+### Anime-Look (`toon.gdshader`, `outline.gdshader`, `char_rig.gd`, `fx.gd`)
+
+- **Cel-Shading + Anime-Outlines**: Der Toon-Shader hat Rim-Light und Neon-Puls; jedes Material bekommt per `next_pass` eine Inverted-Hull-Outline (`outline.gdshader`) für den typischen Anime-/Comic-Look.
+- **Prozedurale Anime-Kämpfer** (`Godot/char_rig.gd`): jeder der fünf Kämpfer hat eine eigene Silhouette (Kai mit Stachelhaaren und Stirnband, Mora mit langem Zopf, Yuna mit Zwillingsschwänzen, Jinx mit Cap, Ren mit langem Mantel und Schal), dazu Anime-Gesicht (Augen mit Iris/Glanzpunkt, Brauen, Mund), Jacke, Gürtel, Stiefel, leuchtenden Fußring und Charakterfarben.
+- **Anime-Präsentation im Royale**: Overdrive-/Finisher-Cut-in als schräges Banner mit Namen, Fähigkeit und Speedline-Streifen; radiale Speedlines (`speedlines.gdshader`) bei Treffern, Dash und Cut-ins; Partikel-Bursts bei Treffern, Parry, Block, K.O., Loot und Overdrive; Neon-Reklamen an den Wänden und Skyline, Leuchtfugen, Mittelring, schwebende Partikel und Vignette.
+- **Menü**: Chromatic-Neon-Titel, gestylte Buttons (Hover/Focus), Karten mit Schatten und sauberem Textumbruch.
+- Das Combat Lab nutzt dieselben Anime-Rigs, Outlines, Speedlines und Partikel.
+
 ### Audio (`Godot/audio.gd`, Autoload)
 
 - Prozedurale Audio-Engine ohne externe Asset-Dateien: erzeugt einen nahtlosen Synthwave-Loop (Am–F–C–G, Bass, Arpeggio, Pad, Hi-Hat) und Arcade-SFX (Punch, Heavy, Block, Parry, K.O., Pickup, Dash, Overdrive) als `AudioStreamWAV` zur Laufzeit.

@@ -200,6 +200,25 @@ func _draw() -> void:
 		caption(screen.x - 26, screen.y - 6, String(f.label), 10, tint)
 		if bool(f.bounty):
 			caption(screen.x + 30, screen.y, "BOUNTY", 10, GOLD)
+	# --- Anime-Cut-in (Overdrive / Finisher)
+	if royale.cutin_timer > 0.0:
+		var total := 1.25
+		var t := 1.0 - clampf(royale.cutin_timer / total, 0.0, 1.0)
+		var alpha := clampf(royale.cutin_timer / 0.25, 0.0, 1.0)
+		var slide := (1.0 - smoothstep(0.0, 0.14, t)) * -90.0 + smoothstep(0.86, 1.0, t) * 160.0
+		var band_y := size.y * 0.48 + slide * 0.12
+		var c: Color = royale.cutin_color
+		var left := -40.0 + slide
+		var rightp := size.x + 40.0 + slide
+		draw_colored_polygon(PackedVector2Array([Vector2(left, band_y), Vector2(rightp, band_y - 26), Vector2(rightp, band_y + 74), Vector2(left, band_y + 100)]), Color(0.04, 0.06, 0.11, 0.82 * alpha))
+		draw_colored_polygon(PackedVector2Array([Vector2(left, band_y - 8), Vector2(rightp, band_y - 34), Vector2(rightp, band_y - 24), Vector2(left, band_y + 2)]), Color(c.r, c.g, c.b, 0.9 * alpha))
+		draw_colored_polygon(PackedVector2Array([Vector2(left, band_y + 88), Vector2(rightp, band_y + 62), Vector2(rightp, band_y + 68), Vector2(left, band_y + 94)]), Color(c.r, c.g, c.b, 0.8 * alpha))
+		for i in range(7):
+			var sx := left + 40.0 + i * 120.0
+			draw_colored_polygon(PackedVector2Array([Vector2(sx, band_y + 2), Vector2(sx + 16, band_y + 2), Vector2(sx + 52, band_y + 74), Vector2(sx + 36, band_y + 74)]), Color(c.r, c.g, c.b, 0.10 * alpha))
+		caption(92 + slide, band_y + 42, royale.cutin_title, 46, Color(1, 1, 1, alpha))
+		caption(98 + slide, band_y + 74, royale.cutin_sub, 21, Color(c.r, c.g, c.b, alpha))
+		caption(right - 250 + slide, band_y + 40, "OVERDRIVE", 24, Color(c.r, c.g, c.b, alpha * 0.9))
 	# --- Endanzeige
 	if royale.match_over:
 		draw_rect(Rect2(0, 0, size.x, size.y), Color(0.05, 0.07, 0.12, 0.62))

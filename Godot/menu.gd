@@ -206,6 +206,8 @@ func _draw() -> void:
 	var teal_tone := Color(0.41, 0.96, 0.86, 0.12)
 	draw_polygon(PackedVector2Array([Vector2(w - 420, 0), Vector2(w, 0), Vector2(w, 210), Vector2(w - 240, 210)]), PackedColorArray([pink_tone, pink_tone, pink_tone, pink_tone]))
 	draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(330, 0), Vector2(120, 170), Vector2(0, 170)]), PackedColorArray([teal_tone, teal_tone, teal_tone, teal_tone]))
+	caption(84, 96, "NEON BREAKERS", 64, Color(1.0, 0.4, 0.54, 0.85))
+	caption(76, 88, "NEON BREAKERS", 64, Color(0.41, 0.96, 0.86, 0.85))
 	caption(80, 92, "NEON BREAKERS", 64, Color.WHITE)
 	caption(84, 128, "12-KÄMPFER-ANIME-MELEE-BATTLE-ROYALE  ·  GODOT-PROTOTYP", 16, TEAL)
 	caption(84, 154, "Enter = Royale · L = Lab · H = Hosten · C = Join · M = Musik · Esc = Beenden", 13, MUTED)
