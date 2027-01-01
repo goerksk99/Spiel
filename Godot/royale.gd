@@ -10,7 +10,7 @@ const TOON = preload("res://toon.gdshader")
 const RoyaleHUD = preload("res://royale_hud.gd")
 const ProfileScript = preload("res://profile.gd")
 const Fx = preload("res://fx.gd")
-const CharRig = preload("res://char_rig.gd")
+const Rigged = preload("res://rigged_character.gd")
 
 enum Mode { SOLO, DUOS, TRIOS }
 const TEAM_SIZE := [1, 2, 3]
@@ -887,13 +887,15 @@ func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vect
 	var color := Color(Roster.CHARACTERS[char_key].color)
 	if profile != null:
 		color = profile.color(char_key) if is_player else profile.palette_color(char_key, rng.randi() % 3)
-	var rig := CharRig.build(char_key, color)
+	var rig := Rigged.build(char_key, color)
 	add_child(rig)
 	rig.position = pos
 	var forward := -pos
 	forward.y = 0.0
 	forward = forward.normalized() if forward.length() > 0.01 else Vector3(0, 0, 1)
-	var glove: Node3D = rig.find_child("RightGlove", true, false)
+	var glove: Node3D = Rigged.find_weapon_anchor(rig, true)
+	if glove == null:
+		glove = rig.find_child("RightGlove", true, false)
 	var wnode := box(glove, Vector3(0, 0.27, 0.06), Vector3(0.10, 0.78, 0.10), Color("#e8cb68"))
 	wnode.rotation.x = 0.58
 	wnode.visible = false
@@ -2083,6 +2085,52 @@ func _add_feed(text: String, tint: Color) -> void:
 	if feed.size() > 6:
 		feed.pop_front()
 
+func _rigged_anim_info(f: Dictionary, moving: bool) -> Array:
+	var move_name := String(f.move)
+	if bool(f.downed):
+		return ["down", "Lie_Idle", 1.0]
+	if move_name != "":
+		var clip := "Unarmed_Melee_Attack_Punch_A"
+		match move_name:
+			"Jab": clip = "Unarmed_Melee_Attack_Punch_A"
+			"Cross": clip = "Unarmed_Melee_Attack_Punch_B"
+			"Heavy": clip = "2H_Melee_Attack_Chop"
+			"Launcher": clip = "2H_Melee_Attack_Spin"
+			"Weapon Light": clip = "1H_Melee_Attack_Slice_Horizontal"
+			"Weapon Heavy": clip = "2H_Melee_Attack_Chop"
+			"Weapon Break": clip = "2H_Melee_Attack_Spin"
+			"Sign Throw": clip = "Throw"
+			"Dash": clip = "Dodge_Forward"
+			"Relay Strike": clip = "Unarmed_Melee_Attack_Punch_B"
+			"Slipstream": clip = "Unarmed_Melee_Attack_Punch_A"
+			"Volt Upper": clip = "Unarmed_Melee_Attack_Kick"
+			"Corner Rush": clip = "1H_Melee_Attack_Slice_Horizontal"
+			"Chain Snare": clip = "1H_Ranged_Shoot"
+			"Concrete Embrace": clip = "Throw"
+			"Anchor Drop": clip = "2H_Melee_Attack_Chop"
+			"Rising Heel": clip = "Unarmed_Melee_Attack_Kick"
+			"Comet Step": clip = "Unarmed_Melee_Attack_Kick"
+			"Orbit Break": clip = "2H_Melee_Attack_Spin"
+			"False Start": clip = "Dodge_Backward"
+			"Rubberneck": clip = "Dodge_Backward"
+			"Wrong Way": clip = "Unarmed_Melee_Attack_Kick"
+			"Palm Reversal": clip = "Block"
+			"Fault Line": clip = "Unarmed_Melee_Attack_Kick"
+			"Bodyguard": clip = "Block"
+			"Redline Finish": clip = "2H_Melee_Attack_Spin"
+			"Iron Cathedral": clip = "Throw"
+			"Falling Constellation": clip = "2H_Melee_Attack_Spin"
+			"Broken Panel": clip = "Unarmed_Melee_Attack_Punch_B"
+			"Silent Frame": clip = "Unarmed_Melee_Attack_Punch_B"
+		return ["move:" + move_name, clip, 1.25]
+	if bool(f.blocking):
+		return ["block", "Blocking", 1.0]
+	if float(f.stagger) > 0.0:
+		return ["hit", "Hit_A", 1.5]
+	if moving:
+		return ["run", "Running_A", 1.15]
+	return ["idle", "Unarmed_Idle", 1.0]
+
 func _update_visuals(delta: float) -> void:
 	if speedlines != null:
 		var speed_intensity := impact * 0.85 + (0.42 if cutin_timer > 0.0 else 0.0)
@@ -2104,30 +2152,36 @@ func _update_visuals(delta: float) -> void:
 		else:
 			rig.position = target_pos
 		rig.rotation.y = atan2(float(f.facing.x), float(f.facing.z))
-		rig.rotation.x = -1.15 if f.downed else 0.0
 		var walking: bool = f.move == "" and not f.downed and moved > 0.002
 		var hit_pose: bool = String(f.move) != "" and not bool(f.downed)
-		rig.rotation.z = sin(float(f.walk)) * 0.035 if walking else 0.0
-		var swing := sin(float(f.walk)) * 0.55 if walking else 0.0
-		var left_leg: Node3D = rig.find_child("LeftLeg", true, false)
-		var right_leg: Node3D = rig.find_child("RightLeg", true, false)
-		if left_leg != null:
-			left_leg.rotation.x = swing if f.move == "" else -0.35
-		if right_leg != null:
-			right_leg.rotation.x = -swing if f.move == "" else 0.35
-		var left_arm: Node3D = rig.find_child("LeftArm", true, false)
-		var right_arm: Node3D = rig.find_child("RightArm", true, false)
-		if left_arm != null:
-			left_arm.rotation.x = 0.25 if hit_pose else -swing * 0.9
-		if right_arm != null:
-			right_arm.rotation.x = (-0.95 if int(f.frame) >= 4 else -0.25) if hit_pose else swing * 0.9
-		var head_node: Node3D = rig.find_child("Head", true, false)
-		if head_node != null and not bool(f.downed):
-			head_node.rotation.x = 0.06 * sin(elapsed * 2.0 + float(f.id)) + (0.12 if hit_pose else 0.0)
-			head_node.rotation.z = -swing * 0.16
-		var glove: Node3D = rig.find_child("RightGlove", true, false)
-		if glove != null:
-			glove.position.z = 0.78 if hit_pose and int(f.frame) >= 5 else 0.30
+		if bool(rig.get_meta("rigged", false)):
+			rig.rotation.x = 0.0
+			rig.rotation.z = 0.0
+			var anim_info := _rigged_anim_info(f, walking)
+			Rigged.play(rig, String(anim_info[0]), String(anim_info[1]), float(anim_info[2]))
+		else:
+			rig.rotation.x = -1.15 if f.downed else 0.0
+			rig.rotation.z = sin(float(f.walk)) * 0.035 if walking else 0.0
+			var swing := sin(float(f.walk)) * 0.55 if walking else 0.0
+			var left_leg: Node3D = rig.find_child("LeftLeg", true, false)
+			var right_leg: Node3D = rig.find_child("RightLeg", true, false)
+			if left_leg != null:
+				left_leg.rotation.x = swing if f.move == "" else -0.35
+			if right_leg != null:
+				right_leg.rotation.x = -swing if f.move == "" else 0.35
+			var left_arm: Node3D = rig.find_child("LeftArm", true, false)
+			var right_arm: Node3D = rig.find_child("RightArm", true, false)
+			if left_arm != null:
+				left_arm.rotation.x = 0.25 if hit_pose else -swing * 0.9
+			if right_arm != null:
+				right_arm.rotation.x = (-0.95 if int(f.frame) >= 4 else -0.25) if hit_pose else swing * 0.9
+			var head_node: Node3D = rig.find_child("Head", true, false)
+			if head_node != null and not bool(f.downed):
+				head_node.rotation.x = 0.06 * sin(elapsed * 2.0 + float(f.id)) + (0.12 if hit_pose else 0.0)
+				head_node.rotation.z = -swing * 0.16
+			var glove: Node3D = rig.find_child("RightGlove", true, false)
+			if glove != null:
+				glove.position.z = 0.78 if hit_pose and int(f.frame) >= 5 else 0.30
 		var foot: Node3D = rig.find_child("FootRing", true, false)
 		if foot != null:
 			var od_active: bool = float(f.od_ticks) > 0.0
