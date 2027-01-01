@@ -1,0 +1,1353 @@
+extends Node3D
+
+# NEON BREAKERS – Battle Royale „Kurogane Junction“ (12 Kämpfer, Solo / Duos / Trios)
+# Vereinfachter, eigenständiger Modus auf Basis der GDD-Regeln:
+# Glitch-Storm, Team-Wiederbelebung (durch Schaden beschleunigt), Tag-Relay,
+# Loot-Waffen, Map-Buffs, Blutrausch, Bounty-Jackpot, Umwelt-K.O. (Storm).
+
+const Roster = preload("res://roster.gd")
+const TOON = preload("res://toon.gdshader")
+const RoyaleHUD = preload("res://royale_hud.gd")
+
+enum Mode { SOLO, DUOS, TRIOS }
+const TEAM_SIZE := [1, 2, 3]
+const CALLSIGNS := ["ROOK", "VEX", "NYX", "JUNO", "KILO", "ZED", "ASH", "RIN", "DAX", "SOL", "MOX"]
+
+# [Startup, Aktiv, Recovery, Schaden, Hitstop in Ticks]
+const MOVES := {
+	"Jab": [6, 3, 12, 45, 2],
+	"Cross": [9, 3, 16, 55, 2],
+	"Heavy": [16, 4, 22, 95, 4],
+	"Launcher": [14, 3, 20, 60, 4],
+	"Dash": [0, 0, 16, 0, 0],
+	"Counter": [8, 3, 18, 135, 4],
+	"Volt Upper": [13, 4, 25, 105, 4],
+	"Slipstream": [8, 3, 18, 85, 4],
+	"Corner Rush": [12, 18, 26, 50, 4],
+	"Chain Snare": [16, 3, 26, 65, 4],
+	"Concrete Embrace": [22, 2, 30, 145, 4],
+	"Anchor Drop": [20, 4, 26, 110, 4],
+	"Rising Heel": [14, 4, 24, 80, 4],
+	"Comet Step": [14, 4, 24, 100, 4],
+	"Orbit Break": [16, 4, 26, 90, 4],
+	"False Start": [5, 0, 12, 0, 0],
+	"Rubberneck": [10, 3, 18, 95, 4],
+	"Wrong Way": [16, 4, 26, 120, 4],
+	"Palm Reversal": [1, 1, 8, 0, 0],
+	"Fault Line": [10, 3, 18, 85, 4],
+	"Bodyguard": [2, 0, 10, 0, 0],
+	"Sign Throw": [10, 4, 18, 90, 4],
+	"Weapon Light": [10, 4, 17, 60, 2],
+	"Weapon Heavy": [24, 4, 29, 130, 4],
+	"Weapon Break": [38, 4, 39, 220, 6],
+}
+
+const STORM_PHASES := [
+	{"wait": 25.0, "shrink": 20.0, "radius": 15.0, "dps": 10.0},
+	{"wait": 20.0, "shrink": 15.0, "radius": 10.5, "dps": 20.0},
+	{"wait": 18.0, "shrink": 12.0, "radius": 6.5, "dps": 40.0},
+	{"wait": 15.0, "shrink": 10.0, "radius": 3.0, "dps": 80.0},
+	{"wait": 12.0, "shrink": 10.0, "radius": 0.8, "dps": 150.0},
+]
+const FINISHERS := {
+	"Redline Finish": [12, 4, 24, 180, 4],
+	"Iron Cathedral": [14, 4, 30, 220, 4],
+	"Falling Constellation": [10, 22, 24, 87, 4],
+	"Broken Panel": [10, 4, 24, 200, 4],
+	"Silent Frame": [8, 4, 24, 240, 4]
+}
+const START_RADIUS := 20.0
+const ARENA_LIMIT := 20.0
+const LOOT_SPOTS := [
+	["bat", -7.0, -7.0], ["knuckles", 8.0, 7.0], ["pipe", -10.0, 8.0], ["sign", 11.0, -3.0], ["lamp", -12.0, -8.0]
+]
+const POD_SPOTS := [
+	["adrenalin", 4.0, 9.0], ["ghost", -5.0, 10.0], ["iron", 9.0, -9.0], ["magnet", -2.0, 11.0]
+]
+
+var mode := Mode.SOLO
+var fighters: Array = []
+var player: Dictionary = {}
+var weapons: Dictionary = {}
+var pods: Dictionary = {}
+var storm_phase := 0
+var storm_clock := 0.0
+var storm_radius := START_RADIUS
+var storm_tick := 0.0
+var elapsed := 0.0
+var match_over := false
+var winner_team := -1
+var player_place := 0
+var player_in_storm := false
+var notice := ""
+var notice_timer := 0.0
+var feed: Array = []
+var camera: Camera3D
+var camera_heading := Vector3(0, 0, 1)
+var hud = RoyaleHUD.new()
+var mode_select := OptionButton.new()
+var char_select := OptionButton.new()
+var restart_btn := Button.new()
+var rng := RandomNumberGenerator.new()
+var player_buffer := ""
+var player_buffer_ticks := 0
+var player_combo := 0
+var player_combo_timer := 0.0
+var bounty_ring: MeshInstance3D
+var storm_ring: MeshInstance3D
+var flash: Node3D
+var flash_at := Vector3.ZERO
+var impact := 0.0
+var sim_tick := 0
+var player_char := "Kai"
+
+func _ready() -> void:
+	build_arena()
+	build_loot()
+	flash = Node3D.new()
+	add_child(flash)
+	for index in range(8):
+		var angle := TAU * index / 8.0
+		var spark := box(flash, Vector3(cos(angle), sin(angle), 0.1) * 0.42, Vector3(0.4, 0.045, 0.045), Color("#ffd577"))
+		spark.rotation.z = angle
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.76
+	ring.outer_radius = 0.86
+	ring.rings = 24
+	ring.ring_segments = 8
+	bounty_ring = solid(self, ring, Vector3.ZERO, Color("#ffca65"))
+	bounty_ring.visible = false
+	var storm_shape := TorusMesh.new()
+	storm_shape.inner_radius = 0.985
+	storm_shape.outer_radius = 1.0
+	storm_shape.rings = 64
+	storm_ring = solid(self, storm_shape, Vector3.UP * 0.05, Color("#f24592"))
+	camera = Camera3D.new()
+	add_child(camera)
+	camera.fov = 60.0
+	camera.make_current()
+	var overlay := CanvasLayer.new()
+	add_child(overlay)
+	hud.royale = self
+	overlay.add_child(hud)
+	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var bar := HBoxContainer.new()
+	overlay.add_child(bar)
+	bar.position = Vector2(24, 292)
+	for title in ["Solo (12)", "Duos (6x2)", "Trios (4x3)"]:
+		mode_select.add_item(title)
+	mode_select.select(0)
+	mode_select.item_selected.connect(select_mode)
+	bar.add_child(mode_select)
+	for entry in Roster.CHARS:
+		char_select.add_item(entry)
+	char_select.select(0)
+	char_select.item_selected.connect(select_character)
+	bar.add_child(char_select)
+	restart_btn.text = "Neustart (R)"
+	restart_btn.pressed.connect(start_match)
+	bar.add_child(restart_btn)
+	rng.seed = 1337
+	start_match()
+
+func select_mode(index: int) -> void:
+	mode = index as Mode
+	start_match()
+	mode_select.release_focus()
+
+func select_character(index: int) -> void:
+	player_char = Roster.CHARS[index]
+	start_match()
+	char_select.release_focus()
+
+func team_count() -> int:
+	return 12 / int(TEAM_SIZE[mode])
+
+func mode_title() -> String:
+	match mode:
+		Mode.DUOS:
+			return "DUOS 6x2"
+		Mode.TRIOS:
+			return "TRIOS 4x3"
+	return "SOLO 12"
+
+func queue(command: String) -> void:
+	player_buffer = command
+	player_buffer_ticks = 8
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.echo:
+		return
+	match event.physical_keycode:
+		KEY_J: queue("light")
+		KEY_K: queue("heavy")
+		KEY_I: queue("launcher")
+		KEY_1: queue("special0")
+		KEY_2: queue("special1")
+		KEY_3: queue("special2")
+		KEY_SHIFT: queue("dash")
+		KEY_E: queue("interact")
+		KEY_G: queue("throw")
+		KEY_P: queue("overdrive")
+		KEY_R: start_match()
+
+func _physics_process(delta: float) -> void:
+	var axes := Vector2(
+		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
+		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
+	).normalized()
+	var orbit := float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT))
+	if orbit != 0.0:
+		camera_heading = camera_heading.rotated(Vector3.UP, -orbit * delta * 2.4).normalized()
+	var direction := camera_heading.cross(Vector3.UP) * axes.x - camera_heading * axes.y
+	tick(direction, delta)
+
+# ---------------------------------------------------------------- Aufbau
+
+func box(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	var shape := BoxMesh.new()
+	shape.size = size
+	part.mesh = shape
+	var material := ShaderMaterial.new()
+	material.shader = TOON
+	material.set_shader_parameter("ink", color)
+	part.material_override = material
+	parent.add_child(part)
+	part.position = at
+	return part
+
+func solid(parent: Node3D, shape: PrimitiveMesh, at: Vector3, color: Color) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	part.mesh = shape
+	var material := ShaderMaterial.new()
+	material.shader = TOON
+	material.set_shader_parameter("ink", color)
+	part.material_override = material
+	parent.add_child(part)
+	part.position = at
+	return part
+
+func capsule(parent: Node3D, at: Vector3, radius: float, height: float, color: Color) -> MeshInstance3D:
+	var shape := CapsuleMesh.new()
+	shape.radius = radius
+	shape.height = height
+	shape.radial_segments = 8
+	shape.rings = 4
+	return solid(parent, shape, at, color)
+
+func make_rig(color: Color) -> Node3D:
+	var model := Node3D.new()
+	var cloth := Color("#223049")
+	var skin := Color("#d49c79")
+	var torso := capsule(model, Vector3(0, 1.18, 0), 0.34, 0.77, cloth)
+	torso.scale.z = 0.7
+	box(model, Vector3(0, 1.19, 0.19), Vector3(0.55, 0.20, 0.16), color)
+	capsule(model, Vector3(0, 1.78, 0.03), 0.20, 0.51, skin)
+	capsule(model, Vector3(0, 1.95, -0.045), 0.21, 0.42, cloth).rotation.z = -0.27
+	box(model, Vector3(0, 1.83, 0.204), Vector3(0.32, 0.07, 0.05), color)
+	for side in [-1, 1]:
+		var leg := capsule(model, Vector3(side * 0.18, 0.56, 0), 0.13, 0.8, cloth)
+		leg.rotation.z = side * 0.1
+		leg.name = "LeftLeg" if side < 0 else "RightLeg"
+		box(model, Vector3(side * 0.22, 0.14, 0.09), Vector3(0.25, 0.24, 0.43), color.darkened(0.38))
+		var arm := capsule(model, Vector3(side * 0.36, 1.23, 0.1), 0.12, 0.53, skin)
+		arm.rotation.x = -0.4
+		var fist := capsule(model, Vector3(side * 0.36, 1.24, 0.31), 0.145, 0.32, color)
+		fist.name = "LeftGlove" if side < 0 else "RightGlove"
+	return model
+
+func label3d(parent: Node3D, at: Vector3, text: String, color: Color, size := 26) -> Label3D:
+	var tag := Label3D.new()
+	tag.text = text
+	tag.font_size = size
+	tag.pixel_size = 0.007
+	tag.modulate = color
+	tag.position = at
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	parent.add_child(tag)
+	return tag
+
+func buff_color(key: String) -> Color:
+	match key:
+		"adrenalin":
+			return Color("#62e2b9")
+		"ghost":
+			return Color("#8ef0ff")
+		"iron":
+			return Color("#c9d4e6")
+		"magnet":
+			return Color("#ff9ad5")
+	return Color("#62e2b9")
+
+func weapon_scale(key: String) -> Vector3:
+	match key:
+		"knuckles":
+			return Vector3(1.7, 0.34, 1.6)
+		"pipe":
+			return Vector3(0.85, 0.95, 0.85)
+		"sign":
+			return Vector3(1.25, 0.85, 2.4)
+		"lamp":
+			return Vector3(1.1, 1.55, 1.1)
+	return Vector3.ONE
+
+func build_arena() -> void:
+	box(self, Vector3(0, -0.22, 0), Vector3(44, 0.4, 44), Color("#263045"))
+	for x in range(-20, 21, 4):
+		for z in range(-20, 21, 4):
+			var tone := Color("#343d50") if (int(x / 4) + int(z / 4)) % 2 == 0 else Color("#2f384b")
+			box(self, Vector3(x, -0.045, z), Vector3(3.94, 0.09, 3.94), tone)
+	for side in [-1, 1]:
+		box(self, Vector3(side * 20.75, 1.2, 0), Vector3(0.5, 2.4, 42.5), Color("#1d2238"))
+		box(self, Vector3(0, 1.2, side * 20.75), Vector3(42.5, 2.4, 0.5), Color("#1d2238"))
+		box(self, Vector3(side * 20.45, 0.05, 0), Vector3(0.12, 0.1, 42), Color("#42dacf"))
+		box(self, Vector3(0, 0.05, side * 20.45), Vector3(42, 0.1, 0.12), Color("#ff5279"))
+	for corner in [Vector3(-20.7, 3.4, -20.7), Vector3(20.7, 3.4, 20.7), Vector3(-20.7, 3.4, 20.7), Vector3(20.7, 3.4, -20.7)]:
+		box(self, corner, Vector3(1.4, 6.8, 1.4), Color("#303152"))
+		box(self, corner + Vector3(0, 3.5, 0), Vector3(1.7, 0.2, 1.7), Color("#ff5595"))
+	# Mittelmarkierung (Arena-Mitte)
+	for dir in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+		box(self, dir * 2.0 + Vector3.UP * 0.03, Vector3(0.18, 0.06, 1.2) if dir.x != 0 else Vector3(1.2, 0.06, 0.18), Color("#69f6db"))
+	var sign := Label3D.new()
+	sign.text = "KUROGANE JUNCTION  /  GLITCH-STORM SECTOR"
+	sign.font_size = 64
+	sign.pixel_size = 0.007
+	sign.modulate = Color("#ffc0db")
+	sign.position = Vector3(0, 4.4, -20.3)
+	add_child(sign)
+
+func build_loot() -> void:
+	weapons = {}
+	for spot in LOOT_SPOTS:
+		var key: String = spot[0]
+		var pos := Vector3(float(spot[1]), 0.1, float(spot[2]))
+		var data: Dictionary = Roster.WEAPONS[key]
+		var tint := Color(data.color)
+		var node := Node3D.new()
+		add_child(node)
+		node.position = pos
+		var length := 0.9 if key != "lamp" else 1.6
+		box(node, Vector3.ZERO, Vector3(length, 0.09, 0.12), tint)
+		box(node, Vector3.DOWN * 0.055, Vector3(1.2, 0.08, 0.6), Color("#427078"))
+		label3d(node, Vector3.UP * 0.55, String(data.short).to_upper(), tint, 24)
+		weapons[key] = {"node": node, "home": pos, "available": true}
+	pods = {}
+	for spot in POD_SPOTS:
+		var key: String = spot[0]
+		var pos := Vector3(float(spot[1]), 0.1, float(spot[2]))
+		var tint := buff_color(key)
+		var node := Node3D.new()
+		add_child(node)
+		node.position = pos
+		box(node, Vector3.UP * 0.35, Vector3(0.5, 0.7, 0.5), tint)
+		box(node, Vector3.UP * 0.04, Vector3(0.9, 0.08, 0.9), Color("#2c3346"))
+		label3d(node, Vector3.UP * 1.05, String(Roster.BUFFS[key].name).to_upper(), tint, 22)
+		pods[key] = {"node": node, "home": pos, "available": true}
+
+func start_match() -> void:
+	for f in fighters:
+		if is_instance_valid(f.node):
+			f.node.get_parent().remove_child(f.node)
+			f.node.queue_free()
+	fighters = []
+	rng.seed = 1337
+	match_over = false
+	winner_team = -1
+	player_place = 0
+	player_in_storm = false
+	notice = ""
+	notice_timer = 0.0
+	feed = []
+	elapsed = 0.0
+	storm_phase = 0
+	storm_clock = 0.0
+	storm_radius = START_RADIUS
+	storm_tick = 0.0
+	player_buffer = ""
+	player_buffer_ticks = 0
+	player_combo = 0
+	player_combo_timer = 0.0
+	impact = 0.0
+	sim_tick = 0
+	camera_heading = Vector3(0, 0, 1)
+	for key in weapons.keys():
+		weapons[key].available = true
+		weapons[key].node.position = weapons[key].home
+		weapons[key].node.visible = true
+	for key in pods.keys():
+		pods[key].available = true
+		pods[key].node.position = pods[key].home
+		pods[key].node.visible = true
+	var size_per_team := int(TEAM_SIZE[mode])
+	var bot_names: Array = CALLSIGNS.duplicate()
+	for slot in range(12):
+		var team := slot / size_per_team
+		var angle := -PI / 2.0 + TAU * float(slot) / 12.0
+		var pos := Vector3(cos(angle) * 14.0, 0.0, sin(angle) * 14.0)
+		var is_player := slot == 0
+		var char_key := player_char
+		var label := player_char.to_upper()
+		if not is_player:
+			char_key = Roster.CHARS[rng.randi() % Roster.CHARS.size()]
+			label = bot_names.pop_front()
+		var f := make_fighter(slot, team, char_key, label, pos, is_player)
+		if is_player:
+			player = f
+	_update_bounty()
+	_update_visuals(0.0)
+	hud.queue_redraw()
+
+func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vector3, is_player: bool) -> Dictionary:
+	var color := Color(Roster.CHARACTERS[char_key].color)
+	var rig := make_rig(color)
+	add_child(rig)
+	rig.position = pos
+	var forward := -pos
+	forward.y = 0.0
+	forward = forward.normalized() if forward.length() > 0.01 else Vector3(0, 0, 1)
+	var glove: Node3D = rig.get_node("RightGlove")
+	var wnode := box(glove, Vector3(0, 0.27, 0.06), Vector3(0.10, 0.78, 0.10), Color("#e8cb68"))
+	wnode.rotation.x = 0.58
+	wnode.visible = false
+	var f := {
+		"id": id, "team": team, "char": char_key, "label": label, "is_player": is_player,
+		"node": rig, "color": color, "weapon_node": wnode,
+		"pos": pos, "facing": forward, "wish": Vector3.ZERO, "blocked": false,
+		"hp": 1000, "flow": 100.0, "alive": true, "downed": false, "eliminated": false,
+		"bleed": 0.0, "revive_meter": 0.0, "invuln": 0.0,
+		"move": "", "frame": 0, "hit_ids": {}, "hits_done": 0, "last_hit_frame": 0,
+		"spec_name": "", "spec": {}, "stagger": 0.0, "freeze": 0.0,
+		"cds": [0.0, 0.0, 0.0], "dash_time": 0.0, "dash_dir": forward,
+		"weapon": "", "weapon_uses": 0, "kills": 0, "bloodrush": 0, "bounty": false,
+		"buffs": {"adrenalin": 0.0, "ghost": 0.0, "iron": 0.0, "magnet": 0.0},
+		"combo_hits": 0, "combo_timer": 0.0, "combo_team": -1, "last_attacker_id": -1, "last_hit_by": -1,
+		"counter_stance": 0.0, "attack_count": 0, "od_charge": 0, "od_ticks": 0.0,
+		"ghost_cd": 0.0, "mark": 0.0, "bleed_cause": "Bleedout", "ai": {"timer": 0.0},
+		"walk": 0.0, "parry_ready": false,
+	}
+	fighters.append(f)
+	return f
+
+# ---------------------------------------------------------------- Simulation
+
+func tick(direction: Vector3, delta: float) -> void:
+	if match_over:
+		impact = maxf(0.0, impact - delta * 5.5)
+		_update_visuals(delta)
+		hud.queue_redraw()
+		return
+	sim_tick += 1
+	elapsed += delta
+	impact = maxf(0.0, impact - delta * 5.5)
+	if notice_timer > 0.0:
+		notice_timer -= delta
+	for entry in feed:
+		entry[1] = float(entry[1]) - delta
+	while feed.size() > 0 and float(feed[feed.size() - 1][1]) <= 0.0:
+		feed.pop_back()
+	if player_combo_timer > 0.0:
+		player_combo_timer -= delta
+		if player_combo_timer <= 0.0:
+			player_combo = 0
+	_update_storm(delta)
+	for f in fighters:
+		f.wish = Vector3.ZERO
+		if f.eliminated or f.downed:
+			_tick_downed(f, delta)
+			continue
+		_tick_fighter_timers(f, delta)
+	if not player.eliminated and not player.downed:
+		player.wish = direction
+		_tick_player_input(delta)
+	for f in fighters:
+		if f.eliminated or f.downed or f.is_player:
+			continue
+		_tick_bot(f, delta)
+	for f in fighters:
+		if f.eliminated or f.downed:
+			continue
+		_resolve_movement(f, delta)
+	_separate_fighters()
+	for f in fighters:
+		if f.eliminated or f.downed:
+			continue
+		_resolve_attack(f, delta)
+	_check_team_wipes()
+	_check_match_end()
+	_update_visuals(delta)
+	hud.queue_redraw()
+
+func _tick_fighter_timers(f: Dictionary, delta: float) -> void:
+	f.blocked = false
+	if float(f.freeze) > 0.0:
+		f.freeze = maxf(0.0, float(f.freeze) - delta)
+		f.blocked = true
+		return
+	if float(f.stagger) > 0.0:
+		f.stagger = maxf(0.0, float(f.stagger) - delta)
+		if float(f.stagger) > 0.0:
+			f.blocked = true
+	for i in range(3):
+		f.cds[i] = maxf(0.0, float(f.cds[i]) - delta)
+	f.invuln = maxf(0.0, float(f.invuln) - delta)
+	f.counter_stance = maxf(0.0, float(f.counter_stance) - delta)
+	if float(f.od_ticks) > 0.0:
+		f.od_ticks = maxf(0.0, float(f.od_ticks) - delta)
+	for buff_key in f.buffs.keys():
+		if float(f.buffs[buff_key]) > 0.0:
+			f.buffs[buff_key] = maxf(0.0, float(f.buffs[buff_key]) - delta)
+	if float(f.combo_timer) > 0.0:
+		f.combo_timer = maxf(0.0, float(f.combo_timer) - delta)
+		if float(f.combo_timer) <= 0.0:
+			f.combo_hits = 0
+			f.combo_team = -1
+			f.last_attacker_id = -1
+	if float(f.dash_time) > 0.0:
+		f.dash_time = maxf(0.0, float(f.dash_time) - delta)
+	if float(f.ghost_cd) > 0.0:
+		f.ghost_cd = maxf(0.0, float(f.ghost_cd) - delta)
+	if f.move == "" and float(f.flow) < 100.0:
+		f.flow = minf(100.0, float(f.flow) + 4.0 * delta)
+
+func _tick_downed(f: Dictionary, delta: float) -> void:
+	if f.eliminated:
+		return
+	if float(f.bleed) > 0.0:
+		f.bleed = float(f.bleed) - delta
+	var reviving := false
+	for other in fighters:
+		if other.team == f.team and other.id != f.id and other.alive and not other.downed and not other.eliminated:
+			if Vector2(float(other.pos.x) - float(f.pos.x), float(other.pos.z) - float(f.pos.z)).length() < 2.5:
+				reviving = true
+				break
+	if reviving:
+		f.revive_meter = minf(100.0, float(f.revive_meter) + 16.0 * delta)
+	else:
+		f.revive_meter = maxf(0.0, float(f.revive_meter) - 8.0 * delta)
+	if float(f.revive_meter) >= 100.0:
+		_revive_fighter(f)
+		return
+	if float(f.bleed) <= 0.0:
+		_eliminate(f, _fighter_by_id(int(f.last_hit_by)), String(f.bleed_cause))
+
+func _revive_fighter(f: Dictionary) -> void:
+	f.downed = false
+	f.hp = 450.0
+	f.revive_meter = 0.0
+	f.bleed = 0.0
+	f.invuln = 1.5
+	f.move = ""
+	f.stagger = 0.0
+	f.freeze = 0.0
+	_add_feed("%s WIEDERBELEBT" % String(f.label), Color("#62e2b9"))
+	if f.is_player:
+		_notice("WIEDERBELEBT — 450 HP")
+
+func _down_fighter(victim: Dictionary, attacker, cause: String) -> void:
+	if victim.eliminated or victim.downed:
+		return
+	var standing_ally := false
+	for other in fighters:
+		if other.team == victim.team and other.id != victim.id and other.alive and not other.downed and not other.eliminated:
+			standing_ally = true
+			break
+	if int(TEAM_SIZE[mode]) <= 1 or not standing_ally:
+		_eliminate(victim, attacker, cause)
+		return
+	victim.downed = true
+	victim.hp = 0.0
+	victim.bleed = 25.0
+	victim.revive_meter = 0.0
+	victim.move = ""
+	victim.freeze = 0.0
+	victim.stagger = 0.0
+	victim.bleed_cause = cause
+	if attacker is Dictionary:
+		victim.last_hit_by = attacker.id
+	_add_feed("%s  DOWN" % String(victim.label), Color("#ffb35c"))
+	if victim.is_player:
+		_notice("AM BODEN — VERBÜNDETER MUSS WIEDERBELEBEN!")
+
+func _eliminate(f: Dictionary, attacker, cause: String) -> void:
+	if f.eliminated:
+		return
+	var had_bounty: bool = bool(f.bounty)
+	f.eliminated = true
+	f.alive = false
+	f.downed = false
+	f.hp = 0.0
+	f.move = ""
+	f.bleed = 0.0
+	f.revive_meter = 0.0
+	f.weapon = ""
+	if attacker is Dictionary and int(attacker.id) != int(f.id) and not bool(attacker.eliminated):
+		attacker.kills = int(attacker.kills) + 1
+		attacker.bloodrush = mini(5, int(attacker.bloodrush) + 1)
+		attacker.hp = minf(1000.0, float(attacker.hp) + 120.0)
+		attacker.flow = minf(100.0, float(attacker.flow) + 20.0)
+		attacker.od_charge = mini(100, int(attacker.od_charge) + 20)
+		_add_feed("%s  K.O.  %s" % [String(attacker.label), String(f.label)], Color("#ff6b8e"))
+		_update_bounty()
+		if attacker.is_player:
+			var text := "K.O. — BLUTRAUSCH x%d  +120 HP" % int(attacker.bloodrush)
+			if had_bounty or bool(attacker.bounty):
+				text = "BOUNTY-JACKPOT!  " + text
+			_notice(text)
+	else:
+		_add_feed("%s  (%s)" % [String(f.label), cause], Color("#9fb3d1"))
+		_update_bounty()
+		if f.is_player:
+			_notice("AUSGESCHIEDEN — Platz %d" % player_place)
+	if f.is_player and player_place == 0:
+		player_place = _alive_team_count() + 1
+		_notice("AUSGESCHIEDEN — Platz %d" % player_place)
+
+func _fighter_by_id(id: int) -> Variant:
+	for f in fighters:
+		if int(f.id) == id:
+			return f
+	return null
+
+func _alive_team_count() -> int:
+	var teams: Array = []
+	for f in fighters:
+		if not f.eliminated and not teams.has(f.team):
+			teams.append(f.team)
+	return teams.size()
+
+func _update_bounty() -> void:
+	var best = null
+	for f in fighters:
+		if f.eliminated or int(f.kills) <= 0:
+			continue
+		if best == null or int(f.kills) > int(best.kills):
+			best = f
+	for f in fighters:
+		f.bounty = best != null and int(f.id) == int(best.id)
+
+func _check_team_wipes() -> void:
+	pass
+
+func _check_match_end() -> void:
+	if match_over:
+		return
+	var teams: Array = []
+	for f in fighters:
+		if not f.eliminated and not teams.has(f.team):
+			teams.append(f.team)
+	if teams.size() <= 1:
+		match_over = true
+		winner_team = int(teams[0]) if teams.size() == 1 else -1
+		return
+	var player_team_alive := false
+	for f in fighters:
+		if f.team == player.team and not f.eliminated:
+			player_team_alive = true
+			break
+	if not player_team_alive:
+		match_over = true
+		winner_team = -1
+		if player_place == 0:
+			player_place = teams.size() + 1
+
+# ---------------------------------------------------------------- Spieler & Aktionen
+
+func _tick_player_input(delta: float) -> void:
+	if player_buffer_ticks > 0:
+		player_buffer_ticks -= 1
+		if player_buffer_ticks <= 0:
+			player_buffer = ""
+	var f: Dictionary = player
+	if bool(f.blocked):
+		return
+	if f.move == "":
+		if player_buffer != "":
+			if _try_action(f, player_buffer, f.wish):
+				player_buffer = ""
+				player_buffer_ticks = 0
+				return
+		if f.wish.length() > 0.05:
+			f.facing = f.wish.normalized()
+		else:
+			var foe = _nearest_enemy(f, 8.0)
+			if foe != null:
+				var toward: Vector3 = foe.pos - f.pos
+				toward.y = 0.0
+				if toward.length() > 0.05:
+					f.facing = toward.normalized()
+	elif player_buffer != "":
+		if f.move in ["Jab", "Cross"] and player_buffer == "light":
+			_start_move(f, "Cross")
+			player_buffer = ""
+			player_buffer_ticks = 0
+		elif f.move == "Cross" and player_buffer == "launcher":
+			_start_move(f, "Launcher")
+			player_buffer = ""
+			player_buffer_ticks = 0
+
+func _try_action(f: Dictionary, cmd: String, direction: Vector3) -> bool:
+	match cmd:
+		"light":
+			_start_move(f, "Weapon Light" if f.weapon != "" and int(f.weapon_uses) > 0 else "Jab")
+			return true
+		"heavy":
+			_start_move(f, "Weapon Heavy" if f.weapon != "" and int(f.weapon_uses) > 0 else "Heavy")
+			return true
+		"launcher":
+			_start_move(f, "Launcher")
+			return true
+		"dash":
+			var cost := 20
+			if float(f.buffs.ghost) > 0.0 and float(f.ghost_cd) <= 0.0:
+				cost -= 10
+				f.ghost_cd = 5.0
+			if float(f.flow) < float(cost):
+				return false
+			f.flow = float(f.flow) - float(cost)
+			f.dash_dir = direction.normalized() if direction.length() > 0.05 else f.facing
+			_start_move(f, "Dash")
+			return true
+		"throw":
+			if String(f.weapon) == "sign" and int(f.weapon_uses) > 0:
+				_start_move(f, "Sign Throw")
+				return true
+			return false
+		"interact":
+			return _try_pickup(f)
+		"overdrive":
+			return _try_overdrive(f)
+	if cmd.begins_with("special"):
+		return _try_special(f, int(cmd.substr(7)))
+	return false
+
+func _try_special(f: Dictionary, index: int) -> bool:
+	var specs: Array = Roster.CHARACTERS[f.char].specials
+	if index < 0 or index >= specs.size():
+		return false
+	if float(f.cds[index]) > 0.0:
+		return false
+	var spec: Dictionary = specs[index]
+	if float(f.flow) < float(spec.cost):
+		return false
+	f.flow = float(f.flow) - float(spec.cost)
+	f.cds[index] = float(spec.cooldown)
+	var kind: String = spec.get("kind", "")
+	if kind == "stance":
+		f.counter_stance = float(spec.get("stance", 20)) / 60.0
+	elif kind in ["slip_strike", "high_evade"]:
+		f.invuln = maxf(float(f.invuln), float(spec.get("invuln", 0)) / 60.0)
+	elif kind == "guard_step":
+		f.flow = minf(100.0, float(f.flow) + 12.0)
+	_start_move(f, String(spec.name), spec)
+	return true
+
+func _try_overdrive(f: Dictionary) -> bool:
+	var od: Dictionary = Roster.CHARACTERS[f.char].overdrive
+	if float(f.od_ticks) > 0.0:
+		if String(od.finisher) == "Silent Frame" and not bool(f.parry_ready):
+			if f.is_player:
+				_notice("SILENT FRAME — erst Treffer im Zeitfenster")
+			return true
+		f.od_ticks = 0.0
+		f.parry_ready = false
+		_start_move(f, String(od.finisher), od)
+		return true
+	if int(f.od_charge) >= 100:
+		f.od_charge = 0
+		f.od_ticks = float(od.ticks) / 60.0
+		f.parry_ready = String(od.finisher) == "Silent Frame"
+		if f.is_player:
+			_notice(String(od.name).to_upper() + " AKTIV")
+		return true
+	return false
+
+func _start_move(f: Dictionary, move_name: String, spec: Dictionary = {}) -> void:
+	f.move = move_name
+	f.frame = 0
+	f.hit_ids = {}
+	f.hits_done = 0
+	f.last_hit_frame = 0
+	f.spec_name = move_name
+	f.spec = spec
+
+func _move_data(f: Dictionary, move_name: String) -> Array:
+	if move_name == "Weapon Light":
+		return Roster.WEAPONS[String(f.weapon) if f.weapon != "" else "bat"].light
+	if move_name == "Weapon Heavy":
+		return Roster.WEAPONS[String(f.weapon) if f.weapon != "" else "bat"].heavy
+	if move_name == "Weapon Break":
+		return Roster.WEAPONS[String(f.weapon) if f.weapon != "" else "bat"].finisher
+	if MOVES.has(move_name):
+		return MOVES[move_name]
+	if FINISHERS.has(move_name):
+		return FINISHERS[move_name]
+	return [10, 3, 18, 50, 2]
+
+func _reach_for(f: Dictionary, attack: String) -> float:
+	var spec: Dictionary = {}
+	if String(f.spec_name) == attack and not f.spec.is_empty():
+		spec = f.spec
+	else:
+		for entry in Roster.CHARACTERS[f.char].specials:
+			if String(entry.name) == attack:
+				spec = entry
+				break
+		if spec.is_empty() and String(Roster.CHARACTERS[f.char].overdrive.finisher) == attack:
+			spec = Roster.CHARACTERS[f.char].overdrive
+	if not spec.is_empty():
+		var kind: String = spec.get("kind", "")
+		if kind in ["stance", "feint", "guard_step"]:
+			return 0.0
+		var reach := float(spec.get("reach", 0.0))
+		if reach > 0.0:
+			return reach
+		match kind:
+			"multi":
+				return 2.3
+			"slip_strike", "high_evade", "roll_kick":
+				return 2.1
+			"finisher":
+				return 2.6
+			_:
+				return 2.1
+	if attack in ["Weapon Break", "Weapon Light", "Weapon Heavy"]:
+		var key := String(f.weapon) if f.weapon != "" else "bat"
+		return float(Roster.WEAPONS[key].reach)
+	if attack == "Sign Throw":
+		return 8.0
+	return 2.0
+
+func _flat_dist(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()
+
+func _flat_dir(from: Vector3, to: Vector3) -> Vector3:
+	var d := Vector3(to.x - from.x, 0.0, to.z - from.z)
+	if d.length() < 0.001:
+		return Vector3(0, 0, 1)
+	return d.normalized()
+
+func _nearest_enemy(f: Dictionary, max_dist: float) -> Variant:
+	var best = null
+	var best_d := max_dist
+	for other in fighters:
+		if other.team == f.team or other.eliminated or other.downed:
+			continue
+		var d: float = _flat_dist(f.pos, other.pos)
+		if d < best_d:
+			best_d = d
+			best = other
+	return best
+
+# ---------------------------------------------------------------- Loot & Buffs
+
+func _try_pickup(f: Dictionary) -> bool:
+	if String(f.weapon) == "":
+		for key in Roster.WEAPON_ORDER:
+			var entry: Dictionary = weapons[key]
+			if not bool(entry.available):
+				continue
+			if _flat_dist(f.pos, entry.node.position) < 1.5:
+				_collect_weapon(f, key)
+				return true
+	for key in pods.keys():
+		var pod: Dictionary = pods[key]
+		if bool(pod.available) and _flat_dist(f.pos, pod.node.position) < 1.5:
+			_activate_buff(f, key)
+			return true
+	return false
+
+func _collect_weapon(f: Dictionary, key: String) -> void:
+	var entry: Dictionary = weapons[key]
+	entry.available = false
+	entry.node.visible = false
+	f.weapon = key
+	f.weapon_uses = int(Roster.WEAPONS[key].durability)
+	f.weapon_node.visible = true
+	f.weapon_node.material_override.set_shader_parameter("ink", Color(Roster.WEAPONS[key].color))
+	f.weapon_node.scale = weapon_scale(key)
+	if f.is_player:
+		_notice(String(Roster.WEAPONS[key].short).to_upper() + " AUFGEHOBEN")
+
+func _activate_buff(f: Dictionary, key: String) -> void:
+	pods[key].available = false
+	pods[key].node.visible = false
+	f.buffs[key] = float(Roster.BUFFS[key].duration)
+	if key == "ghost":
+		f.ghost_cd = 0.0
+	if f.is_player:
+		_notice(String(Roster.BUFFS[key].name).to_upper() + " AKTIV")
+
+func _update_magnet(f: Dictionary, delta: float) -> void:
+	if float(f.buffs.magnet) <= 0.0:
+		return
+	var chest: Vector3 = f.pos + Vector3.UP * 0.9
+	for key in Roster.WEAPON_ORDER:
+		var entry: Dictionary = weapons[key]
+		if not bool(entry.available):
+			continue
+		var node: Node3D = entry.node
+		if _flat_dist(f.pos, node.position) < 6.0:
+			node.position = node.position.move_toward(chest, delta * 4.5)
+			if node.position.distance_to(chest) < 0.6 and String(f.weapon) == "":
+				_collect_weapon(f, key)
+	for key in pods.keys():
+		var pod: Dictionary = pods[key]
+		if not bool(pod.available):
+			continue
+		var pnode: Node3D = pod.node
+		if _flat_dist(f.pos, pnode.position) < 6.0:
+			pnode.position = pnode.position.move_toward(chest, delta * 4.5)
+			if pnode.position.distance_to(chest) < 0.6:
+				_activate_buff(f, key)
+
+# ---------------------------------------------------------------- Bewegung & Kampf
+
+func _resolve_movement(f: Dictionary, delta: float) -> void:
+	if bool(f.blocked):
+		return
+	var pos: Vector3 = f.pos
+	if f.move == "":
+		var wish: Vector3 = f.wish
+		if wish.length() > 0.05:
+			var speed := 5.5
+			if String(f.weapon) == "lamp" and int(f.weapon_uses) > 0:
+				speed *= 0.88
+			pos += wish.normalized() * speed * delta
+	elif f.move == "Dash":
+		if int(f.frame) < 12:
+			pos += f.dash_dir * 20.0 * delta
+	else:
+		var spec: Dictionary = f.spec
+		var kind: String = String(spec.get("kind", ""))
+		var data: Array = _move_data(f, String(f.move))
+		var step_end := int(data[0]) + int(data[1])
+		if kind == "feint" and int(f.frame) < 8:
+			var side: Vector3 = f.facing.cross(Vector3.UP)
+			pos += side * (1.4 / 8.0)
+		elif kind in ["slip_strike", "roll_kick", "high_evade"] and int(f.frame) < step_end:
+			pos += f.facing * (float(spec.get("lunge", 2.0)) / float(maxi(step_end, 1)))
+		elif kind == "rush" and int(f.frame) < step_end:
+			pos += f.facing * (0.6 / float(maxi(step_end, 1)))
+	pos.x = clampf(pos.x, -ARENA_LIMIT, ARENA_LIMIT)
+	pos.z = clampf(pos.z, -ARENA_LIMIT, ARENA_LIMIT)
+	f.pos = pos
+	if float(f.buffs.magnet) > 0.0:
+		_update_magnet(f, delta)
+
+func _separate_fighters() -> void:
+	for i in range(fighters.size()):
+		var a: Dictionary = fighters[i]
+		if a.eliminated or a.downed:
+			continue
+		for j in range(i + 1, fighters.size()):
+			var b: Dictionary = fighters[j]
+			if b.eliminated or b.downed:
+				continue
+			var dx: float = float(b.pos.x) - float(a.pos.x)
+			var dz: float = float(b.pos.z) - float(a.pos.z)
+			var d2: float = dx * dx + dz * dz
+			if d2 >= 0.72 * 0.72:
+				continue
+			var d: float = sqrt(d2)
+			var nx := 1.0 if d < 0.001 else dx / d
+			var nz := 0.0 if d < 0.001 else dz / d
+			var push: float = (0.72 - d) * 0.5
+			a.pos = Vector3(clampf(float(a.pos.x) - nx * push, -ARENA_LIMIT, ARENA_LIMIT), 0.0, clampf(float(a.pos.z) - nz * push, -ARENA_LIMIT, ARENA_LIMIT))
+			b.pos = Vector3(clampf(float(b.pos.x) + nx * push, -ARENA_LIMIT, ARENA_LIMIT), 0.0, clampf(float(b.pos.z) + nz * push, -ARENA_LIMIT, ARENA_LIMIT))
+
+func _resolve_attack(f: Dictionary, delta: float) -> void:
+	if String(f.move) == "" or bool(f.blocked):
+		return
+	var data: Array = _move_data(f, String(f.move))
+	var spec: Dictionary = f.spec
+	var kind: String = String(spec.get("kind", ""))
+	f.frame = int(f.frame) + 1
+	var frame: int = int(f.frame)
+	var startup: int = int(data[0])
+	var active_end: int = startup + int(data[1])
+	if f.move == "Weapon Break" and frame == startup + 1:
+		f.weapon_uses = 0
+		impact = 1.0
+		flash_at = Vector3(float(f.pos.x) + float(f.facing.x) * 1.2, 1.0, float(f.pos.z) + float(f.facing.z) * 1.2)
+	if kind == "crossup" and frame == startup + 1:
+		var prey = _nearest_enemy(f, 4.5)
+		if prey != null:
+			var px: float = float(prey.pos.x) - float(prey.facing.x) * 1.25
+			var pz: float = float(prey.pos.z) - float(prey.facing.z) * 1.25
+			f.pos = Vector3(clampf(px, -ARENA_LIMIT, ARENA_LIMIT), 0.0, clampf(pz, -ARENA_LIMIT, ARENA_LIMIT))
+			f.facing = -prey.facing
+			impact = 1.0
+			flash_at = Vector3(float(prey.pos.x), 1.3, float(prey.pos.z))
+	if f.move == "Sign Throw" and frame == startup + 1:
+		f.weapon_uses = 0
+		f.weapon = ""
+		f.weapon_node.visible = false
+		impact = 1.0
+		flash_at = Vector3(float(f.pos.x) + float(f.facing.x) * 1.4, 1.2, float(f.pos.z) + float(f.facing.z) * 1.4)
+	var active: bool = frame > startup and frame <= active_end
+	var multi: bool = kind == "rush" or (kind == "multi" and int(spec.get("hits", 1)) > 1)
+	var can_hit: bool = active and int(data[3]) > 0
+	if can_hit and multi:
+		can_hit = int(f.hits_done) < int(spec.get("hits", 1)) and (int(f.hits_done) == 0 or frame - int(f.last_hit_frame) >= int(spec.get("interval", 6)))
+	if can_hit:
+		var reach: float = _reach_for(f, String(f.move))
+		for other in fighters:
+			if other.team == f.team or other.eliminated or other.downed:
+				continue
+			if float(other.invuln) > 0.0:
+				continue
+			var offset: Vector3 = Vector3(float(other.pos.x) - float(f.pos.x), 0.0, float(other.pos.z) - float(f.pos.z))
+			var dist: float = offset.length()
+			if dist > reach:
+				continue
+			if kind != "aoe" and dist > 0.05 and offset.dot(f.facing) < 0.0:
+				continue
+			if not multi and f.hit_ids.has(other.id):
+				continue
+			if float(other.counter_stance) > 0.0 and kind in ["strike", "slip_strike", "rush", "high_evade", "roll_kick", "multi", "chain_pull"]:
+				other.counter_stance = 0.0
+				f.hit_ids[other.id] = true
+				_apply_hit(other, f, 110, true, "counter", [0, 0, 0, 110, 4], dist)
+				break
+			var base: int = int(data[3])
+			if kind == "multi" and spec.has("hit_damages"):
+				var damages: Array = spec.hit_damages
+				base = int(damages[mini(int(f.hits_done), damages.size() - 1)])
+			f.hit_ids[other.id] = true
+			f.hits_done = int(f.hits_done) + 1
+			f.last_hit_frame = frame
+			_apply_hit(f, other, base, int(data[4]) >= 4, kind, data, dist)
+			if not multi:
+				break
+	if frame >= startup + int(data[1]) + int(data[2]):
+		_start_move(f, "")
+
+func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool, kind: String, data: Array, dist: float) -> void:
+	var combo_hits: int = int(target.combo_hits)
+	var scale := 100 - combo_hits * 10 if combo_hits < 3 else maxi(30, 70 - (combo_hits - 3) * 5)
+	var base_damage := base
+	if int(attacker.bloodrush) > 0:
+		base_damage = int(round(float(base_damage) * (1.0 + 0.02 * int(attacker.bloodrush))))
+	var damage := floori(float(base_damage * scale) / 100.0)
+	if float(target.buffs.iron) > 0.0:
+		damage = floori(float(damage) * 0.85)
+	damage = maxi(1, damage)
+	var actual: int = mini(int(target.hp), damage)
+	target.hp = int(target.hp) - actual
+	# Flow & Overdrive für den Angreifer
+	var gained := 8 if heavy else 4
+	if float(attacker.buffs.adrenalin) > 0.0:
+		gained += floori(float(gained) * 0.25)
+	if int(attacker.bloodrush) > 0:
+		gained += floori(float(gained) * 0.02 * int(attacker.bloodrush))
+	if float(attacker.od_ticks) > 0.0 and attacker.char == "Kai":
+		gained += 3
+	attacker.flow = minf(100.0, float(attacker.flow) + float(gained))
+	var finisher_name: String = String(Roster.CHARACTERS[attacker.char].overdrive.finisher)
+	if String(attacker.move) != finisher_name and float(attacker.od_ticks) <= 0.0:
+		attacker.od_charge = mini(100, int(attacker.od_charge) + 12)
+	# Assists in Duos/Trios
+	if combo_hits > 0 and int(target.combo_team) == int(attacker.team) and int(target.last_attacker_id) != int(attacker.id):
+		var assister = _fighter_by_id(int(target.last_attacker_id))
+		if assister is Dictionary and not bool(assister.eliminated):
+			assister.flow = minf(100.0, float(assister.flow) + 4.0)
+	if combo_hits >= 1 and combo_hits % 2 == 0:
+		attacker.flow = minf(100.0, float(attacker.flow) + 4.0)
+	# Waffenabnutzung
+	if String(attacker.move) in ["Weapon Light", "Weapon Heavy"] and int(attacker.weapon_uses) > 0:
+		attacker.weapon_uses = int(attacker.weapon_uses) - 1
+		if int(attacker.weapon_uses) == 0:
+			attacker.weapon = ""
+			attacker.weapon_node.visible = false
+			if attacker.is_player:
+				_notice("WAFFE ZERBROCHEN")
+	# Knockback (E-Schläger Heavy) + Wandschaden
+	if String(attacker.move) == "Weapon Heavy" and String(attacker.weapon) == "bat":
+		var push_dir := Vector3(float(target.pos.x) - float(attacker.pos.x), 0.0, float(target.pos.z) - float(attacker.pos.z))
+		push_dir = push_dir.normalized() if push_dir.length() > 0.05 else attacker.facing
+		var before_x: float = float(target.pos.x)
+		var before_z: float = float(target.pos.z)
+		var dest_x := clampf(before_x + push_dir.x * 5.0, -ARENA_LIMIT, ARENA_LIMIT)
+		var dest_z := clampf(before_z + push_dir.z * 5.0, -ARENA_LIMIT, ARENA_LIMIT)
+		target.pos = Vector3(dest_x, 0.0, dest_z)
+		if absf(dest_x - (before_x + push_dir.x * 5.0)) > 0.05 or absf(dest_z - (before_z + push_dir.z * 5.0)) > 0.05:
+			var extra: int = mini(int(target.hp), 30)
+			target.hp = int(target.hp) - extra
+			actual += extra
+			target.stagger = maxf(float(target.stagger), 0.7)
+	# Chain Pull zieht das Ziel heran
+	if kind == "chain_pull" and int(target.hp) > 0:
+		var pull_dir := Vector3(float(target.pos.x) - float(attacker.pos.x), 0.0, float(target.pos.z) - float(attacker.pos.z))
+		pull_dir = pull_dir.normalized() if pull_dir.length() > 0.05 else attacker.facing
+		target.pos = Vector3(
+			clampf(float(attacker.pos.x) + pull_dir.x * 1.2, -ARENA_LIMIT, ARENA_LIMIT), 0.0,
+			clampf(float(attacker.pos.z) + pull_dir.z * 1.2, -ARENA_LIMIT, ARENA_LIMIT))
+	if kind not in ["rush", "multi"]:
+		target.stagger = maxf(float(target.stagger), 0.42 if heavy else 0.24)
+	attacker.freeze = float(data[4]) / 60.0
+	target.combo_hits = combo_hits + 1
+	target.combo_timer = 3.0
+	target.combo_team = attacker.team
+	target.last_attacker_id = attacker.id
+	target.last_hit_by = attacker.id
+	target.last_hit_frame = sim_tick
+	if attacker.is_player:
+		player_combo = int(target.combo_hits)
+		player_combo_timer = 3.0
+	impact = 1.0
+	flash_at = Vector3(float(target.pos.x), float(target.pos.y) + 1.3, float(target.pos.z))
+	if int(target.hp) <= 0:
+		_down_fighter(target, attacker, "KO")
+
+# ---------------------------------------------------------------- Bots
+
+func _tick_bot(f: Dictionary, delta: float) -> void:
+	if String(f.move) != "" or bool(f.blocked):
+		return
+	var center_dist: float = Vector2(float(f.pos.x), float(f.pos.z)).length()
+	if center_dist > maxf(1.0, storm_radius - 1.5):
+		var inward := Vector3(-float(f.pos.x), 0.0, -float(f.pos.z))
+		if inward.length() > 0.05:
+			f.wish = inward.normalized()
+			f.facing = f.wish
+		return
+	for other in fighters:
+		if other.team == f.team and other.id != f.id and other.downed and not other.eliminated:
+			var to_ally: Vector3 = Vector3(float(other.pos.x) - float(f.pos.x), 0.0, float(other.pos.z) - float(f.pos.z))
+			if to_ally.length() > 1.1:
+				f.wish = to_ally.normalized()
+				f.facing = f.wish
+			return
+	var target = _nearest_enemy(f, 60.0)
+	if String(f.weapon) == "":
+		var best_key := ""
+		var best_d := 9.0
+		for key in Roster.WEAPON_ORDER:
+			var entry: Dictionary = weapons[key]
+			if not bool(entry.available):
+				continue
+			var d: float = _flat_dist(f.pos, entry.node.position)
+			if d < best_d:
+				best_d = d
+				best_key = key
+		if best_key != "":
+			if best_d < 1.4:
+				_collect_weapon(f, best_key)
+			else:
+				f.wish = _flat_dir(f.pos, weapons[best_key].node.position)
+				f.facing = f.wish
+			return
+	for key in pods.keys():
+		var pod: Dictionary = pods[key]
+		if not bool(pod.available):
+			continue
+		var pd: float = _flat_dist(f.pos, pod.node.position)
+		if pd < 4.5 and (target == null or _flat_dist(f.pos, target.pos) > 4.5 or float(f.hp) < 550.0):
+			if pd < 1.4:
+				_activate_buff(f, key)
+			else:
+				f.wish = _flat_dir(f.pos, pod.node.position)
+				f.facing = f.wish
+			return
+	if target == null:
+		return
+	var to_target := Vector3(float(target.pos.x) - float(f.pos.x), 0.0, float(target.pos.z) - float(f.pos.z))
+	var dist: float = to_target.length()
+	var dir: Vector3 = to_target.normalized() if dist > 0.05 else f.facing
+	f.facing = dir
+	if float(f.od_ticks) <= 0.0 and int(f.od_charge) >= 100 and dist < 3.0:
+		if _try_overdrive(f):
+			return
+	var ai: Dictionary = f.ai
+	ai.timer = float(ai.timer) - delta
+	if dist > 2.05:
+		if float(ai.timer) <= 0.0 and dist > 4.2 and float(f.flow) >= 22.0:
+			ai.timer = rng.randf_range(1.6, 3.0)
+			if _try_action(f, "dash", dir):
+				return
+		f.wish = dir
+		if dist < 6.0 and float(f.flow) >= 30.0:
+			var idx := _bot_pick_special(f, dist)
+			if idx >= 0:
+				_try_special(f, idx)
+		return
+	f.wish = Vector3.ZERO
+	if float(ai.timer) > 0.0:
+		return
+	ai.timer = rng.randf_range(0.30, 0.66)
+	if rng.randf() < 0.5:
+		var idx := _bot_pick_special(f, dist)
+		if idx >= 0 and _try_special(f, idx):
+			return
+	if String(f.weapon) != "" and int(f.weapon_uses) > 0:
+		var use_heavy := rng.randf() < 0.35 and dist < _reach_for(f, "Weapon Heavy")
+		_try_action(f, "heavy" if use_heavy else "light", dir)
+		return
+	var roll := rng.randf()
+	if roll < 0.28 and dist < _reach_for(f, "Launcher"):
+		_try_action(f, "launcher", dir)
+	elif roll < 0.62:
+		_try_action(f, "heavy", dir)
+	else:
+		_try_action(f, "light", dir)
+
+func _bot_pick_special(f: Dictionary, dist: float) -> int:
+	var specs: Array = Roster.CHARACTERS[f.char].specials
+	var options: Array = []
+	for i in range(specs.size()):
+		if float(f.cds[i]) > 0.0 or float(f.flow) < float(specs[i].cost):
+			continue
+		var kind: String = specs[i].get("kind", "")
+		if kind in ["feint", "guard_step", "stance"]:
+			continue
+		if kind == "chain_pull":
+			if dist < 5.8 and dist > 2.0:
+				options.append(i)
+		elif dist < 2.3:
+			options.append(i)
+	if options.is_empty():
+		return -1
+	return int(options[rng.randi() % options.size()])
+
+# ---------------------------------------------------------------- Storm, Darstellung, HUD-Helfer
+
+func _update_storm(delta: float) -> void:
+	storm_tick += delta
+	storm_clock += delta
+	var phase_index: int = mini(storm_phase, STORM_PHASES.size() - 1)
+	var phase: Dictionary = STORM_PHASES[phase_index]
+	var prev_radius: float = START_RADIUS if phase_index == 0 else float(STORM_PHASES[phase_index - 1].radius)
+	var wait: float = float(phase.wait)
+	var shrink: float = float(phase.shrink)
+	if storm_clock >= wait + shrink:
+		if storm_phase < STORM_PHASES.size() - 1:
+			storm_clock -= wait + shrink
+			storm_phase += 1
+			phase_index = storm_phase
+			phase = STORM_PHASES[phase_index]
+			prev_radius = float(STORM_PHASES[phase_index - 1].radius)
+			wait = float(phase.wait)
+			shrink = float(phase.shrink)
+		else:
+			storm_clock = wait + shrink
+	if storm_clock <= wait:
+		storm_radius = prev_radius
+	else:
+		var t := clampf((storm_clock - wait) / maxf(shrink, 0.01), 0.0, 1.0)
+		storm_radius = lerpf(prev_radius, float(phase.radius), t)
+	if storm_tick >= 0.5:
+		storm_tick -= 0.5
+		var dps := float(phase.dps)
+		for f in fighters:
+			if f.eliminated or f.downed:
+				continue
+			var d: float = Vector2(float(f.pos.x), float(f.pos.z)).length()
+			if d > storm_radius:
+				var dmg := dps * 0.5
+				if float(f.buffs.iron) > 0.0:
+					dmg *= 0.85
+				f.hp = maxf(0.0, float(f.hp) - dmg)
+				f.last_hit_by = -1
+				f.bleed_cause = "Storm"
+				if float(f.hp) <= 0.0:
+					_down_fighter(f, null, "Storm")
+
+func storm_status_text() -> String:
+	var phase_index: int = mini(storm_phase, STORM_PHASES.size() - 1)
+	var phase: Dictionary = STORM_PHASES[phase_index]
+	var wait: float = float(phase.wait)
+	var shrink: float = float(phase.shrink)
+	if storm_clock < wait:
+		return "STORM %d  —  %.0f s bis Schrumpfung" % [phase_index + 1, ceilf(wait - storm_clock)]
+	return "STORM %d  —  schrumpft %.0f s" % [phase_index + 1, ceilf(maxf(0.0, wait + shrink - storm_clock))]
+
+func alive_fighter_count() -> int:
+	var count := 0
+	for f in fighters:
+		if not f.eliminated:
+			count += 1
+	return count
+
+func player_team_members() -> Array:
+	var members: Array = []
+	for f in fighters:
+		if f.team == player.team:
+			members.append(f)
+	return members
+
+func _notice(text: String) -> void:
+	notice = text
+	notice_timer = 2.6
+
+func _add_feed(text: String, tint: Color) -> void:
+	feed.append([text, 6.0, tint])
+	if feed.size() > 6:
+		feed.pop_front()
+
+func _update_visuals(delta: float) -> void:
+	for f in fighters:
+		var rig: Node3D = f.node
+		rig.visible = not bool(f.eliminated)
+		if not rig.visible:
+			continue
+		var target_pos := Vector3(float(f.pos.x), 0.0, float(f.pos.z))
+		if delta > 0.0:
+			var moved: float = _flat_dist(rig.position, target_pos)
+			if moved > 0.002 and f.move == "":
+				f.walk = float(f.walk) + moved * 6.0
+			rig.position = rig.position.lerp(target_pos, minf(1.0, delta * 18.0))
+		else:
+			rig.position = target_pos
+		rig.rotation.y = atan2(float(f.facing.x), float(f.facing.z))
+		rig.rotation.x = -1.15 if f.downed else 0.0
+		var swing := sin(float(f.walk)) * 0.55 if f.move == "" and not f.downed else 0.0
+		var left_leg: Node3D = rig.get_node_or_null("LeftLeg")
+		var right_leg: Node3D = rig.get_node_or_null("RightLeg")
+		if left_leg != null:
+			left_leg.rotation.x = maxf(swing, -0.2) if f.move == "" else -0.35
+		if right_leg != null:
+			right_leg.rotation.x = minf(-swing, 0.2) if f.move == "" else 0.35
+		var glove: Node3D = rig.get_node_or_null("RightGlove")
+		if glove != null:
+			glove.position.z = 0.75 if String(f.move) != "" and int(f.frame) >= 5 else 0.31
+		f.weapon_node.visible = String(f.weapon) != ""
+	# Treffer-Blitz
+	flash.visible = impact > 0.01
+	if flash.visible:
+		flash.position = flash_at
+		flash.scale = Vector3.ONE * (0.7 + impact * 0.9)
+		flash.rotation.z = elapsed * 9.0
+	# Bounty-Markierung
+	var bounty_fighter = null
+	for f in fighters:
+		if bool(f.bounty) and not f.eliminated:
+			bounty_fighter = f
+			break
+	bounty_ring.visible = bounty_fighter != null
+	if bounty_fighter != null:
+		bounty_ring.position = Vector3(float(bounty_fighter.pos.x), 0.12, float(bounty_fighter.pos.z))
+		var pulse := 0.85 + 0.15 * sin(elapsed * 6.0)
+		bounty_ring.scale = Vector3(pulse, 1.0, pulse)
+	# Storm-Ring
+	storm_ring.position = Vector3(0.0, 0.05, 0.0)
+	storm_ring.scale = Vector3(storm_radius, 1.0, storm_radius)
+	# Kamera folgt dem Spieler (oder dem Team)
+	var focus_pos := Vector3.ZERO
+	var has_focus := false
+	if not bool(player.eliminated):
+		focus_pos = Vector3(float(player.pos.x), 0.0, float(player.pos.z))
+		has_focus = true
+	else:
+		for f in fighters:
+			if f.team == player.team and not f.eliminated:
+				focus_pos = Vector3(float(f.pos.x), 0.0, float(f.pos.z))
+				has_focus = true
+				break
+	if has_focus and camera != null:
+		var desired := focus_pos + camera_heading * 12.0 + Vector3.UP * 10.0
+		camera.position = camera.position.lerp(desired, clampf(delta * 6.0, 0.0, 1.0)) if delta > 0.0 else desired
+		camera.look_at(focus_pos + Vector3.UP * 0.9, Vector3.UP)
+		if delta == 0.0:
+			camera.position = desired
+			camera.look_at(focus_pos + Vector3.UP * 0.9, Vector3.UP)

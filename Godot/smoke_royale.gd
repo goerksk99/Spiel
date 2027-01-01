@@ -1,0 +1,200 @@
+extends SceneTree
+
+# Headless-Smoketest für den Battle-Royale-Modus (royale.gd).
+# Aufruf: godot --headless --quit-after 1500 --path Godot --script smoke_royale.gd
+
+const Roster = preload("res://roster.gd")
+
+var results: Array = []
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func check(name: String, ok: bool) -> void:
+	results.append(ok)
+	if not ok:
+		printerr("FAIL: ", name)
+
+func advance(r, ticks: int, dir := Vector3.ZERO) -> void:
+	for i in range(ticks):
+		r.tick(dir, 1.0 / 60.0)
+
+func isolate(r, keep: Array) -> void:
+	for f in r.fighters:
+		if not keep.has(f) and not f.eliminated:
+			r._eliminate(f, null, "Setup")
+
+func run() -> void:
+	var r = load("res://royale.tscn").instantiate()
+	root.add_child(r)
+	r.set_physics_process(false)
+	# 1) Solo-Aufbau
+	check("solo_12", r.fighters.size() == 12 and r.team_count() == 12 and r.mode == r.Mode.SOLO)
+	var teams := {}
+	for f in r.fighters:
+		teams[f.team] = true
+	check("solo_teams", teams.size() == 12)
+	# 2) Duos / Trios
+	r.select_mode(1)
+	check("duos_6x2", r.fighters.size() == 12 and r.team_count() == 6 and r.mode == r.Mode.DUOS and r.mode_title() == "DUOS 6x2")
+	var duo_sizes := {}
+	for f in r.fighters:
+		duo_sizes[f.team] = int(duo_sizes.get(f.team, 0)) + 1
+	var duos_ok := true
+	for t in duo_sizes:
+		if int(duo_sizes[t]) != 2:
+			duos_ok = false
+	check("duos_sizes", duos_ok)
+	r.select_mode(2)
+	var trio_sizes := {}
+	for f in r.fighters:
+		trio_sizes[f.team] = int(trio_sizes.get(f.team, 0)) + 1
+	var trios_ok := trio_sizes.size() == 4
+	for t in trio_sizes:
+		if int(trio_sizes[t]) != 3:
+			trios_ok = false
+	check("trios_4x3", trios_ok and r.mode_title() == "TRIOS 4x3")
+	# 3) Charakterwahl
+	r.select_character(3)
+	check("char_select", r.player.char == "Jinx" and r.player.char == r.player_char)
+	# 4) Bewegung + Angriff + Schaden (Solo, isoliert)
+	r.select_character(0)
+	r.select_mode(0)
+	var foe = r._nearest_enemy(r.player, 100.0)
+	isolate(r, [r.player, foe])
+	r.player.pos = Vector3(0, 0, 0)
+	foe.pos = Vector3(1.5, 0, 0)
+	var hp_before: float = foe.hp
+	r.player.facing = Vector3(1, 0, 0)
+	r.queue("light")
+	advance(r, 14)
+	check("jab_hit", float(foe.hp) < hp_before and int(r.player.od_charge) > 0)
+	# Bewegung
+	r.player.pos = Vector3(-5, 0, 0)
+	var before_x: float = r.player.pos.x
+	advance(r, 30, Vector3(1, 0, 0))
+	check("movement", float(r.player.pos.x) > before_x + 1.5)
+	# 5) Spezial + Cooldown + Flow-Kosten
+	r.start_match()
+	r.player.flow = 100.0
+	var spec_ok: bool = r._try_special(r.player, 0)
+	check("special_start", spec_ok and float(r.player.flow) == 80.0 and float(r.player.cds[0]) > 0.0 and r.player.move == "Slipstream")
+	check("special_cd_block", not r._try_special(r.player, 0))
+	# 6) Waffenaufnahme + Haltbarkeit
+	r.start_match()
+	var bat_node: Node3D = r.weapons["bat"].node
+	r.player.pos = Vector3(bat_node.position.x, 0.0, bat_node.position.z)
+	check("weapon_pickup", r._try_pickup(r.player) and r.player.weapon == "bat" and int(r.player.weapon_uses) == 10 and not bool(r.weapons["bat"].available))
+	# 7) Buff-Pod
+	var pod_node: Node3D = r.pods["ghost"].node
+	r.player.pos = Vector3(pod_node.position.x, 0.0, pod_node.position.z)
+	check("pod_pickup", r._try_pickup(r.player) and float(r.player.buffs.ghost) == 20.0 and not bool(r.pods["ghost"].available))
+	# 8) Duos: Downed + Wiederbelebung
+	r.select_mode(1)
+	var mate = null
+	var enemy = null
+	var enemy_mate = null
+	for f in r.fighters:
+		if f.team == r.player.team:
+			if f.id != r.player.id:
+				mate = f
+		elif enemy == null:
+			enemy = f
+		elif enemy_mate == null and f.team == enemy.team:
+			enemy_mate = f
+	isolate(r, [r.player, mate, enemy, enemy_mate])
+	r.player.pos = Vector3(0, 0, 0)
+	enemy.pos = Vector3(1.2, 0, 0)
+	enemy.hp = 20.0
+	enemy.flow = 0.0
+	enemy_mate.pos = Vector3(-16.0, 0.0, -16.0)
+	r.player.facing = Vector3(1, 0, 0)
+	r._start_move(r.player, "Jab")
+	advance(r, 12)
+	check("enemy_downed", bool(enemy.downed) and not bool(enemy.eliminated) and float(enemy.bleed) > 20.0)
+	r._eliminate(enemy_mate, null, "Setup")
+	r._down_fighter(mate, enemy, "KO")
+	check("mate_downed", bool(mate.downed) and not bool(mate.eliminated))
+	r.player.pos = Vector3(float(mate.pos.x) + 0.5, 0.0, float(mate.pos.z))
+	advance(r, 420)
+	check("revive_ally", not bool(mate.downed) and not bool(mate.eliminated) and float(mate.hp) == 450.0)
+	# 9) Eliminierung + Blutrausch + Bounty (Solo)
+	r.select_mode(0)
+	var victim = r._nearest_enemy(r.player, 100.0)
+	isolate(r, [r.player, victim])
+	r.player.pos = Vector3(0, 0, 0)
+	victim.pos = Vector3(1.2, 0, 0)
+	victim.hp = 30.0
+	victim.flow = 0.0
+	r.player.hp = 500.0
+	r.player.facing = Vector3(1, 0, 0)
+	r._start_move(r.player, "Jab")
+	advance(r, 12)
+	check("elite_elim", bool(victim.eliminated) and int(r.player.kills) == 1 and int(r.player.bloodrush) == 1 and float(r.player.hp) == 620.0 and bool(r.player.bounty))
+	# 10) Storm: Schaden außerhalb + Schrumpfung
+	r.select_mode(0)
+	var camper = r._nearest_enemy(r.player, 100.0)
+	isolate(r, [r.player, camper])
+	camper.pos = Vector3(-10.0, 0, 0)
+	camper.ai.timer = 99.0
+	r.player.pos = Vector3(19.9, 0, 0)
+	r.player.hp = 1000.0
+	r.storm_clock = 26.0
+	var hp_storm: float = r.player.hp
+	advance(r, 40)
+	check("storm_damage", r.storm_radius < 20.0 and float(r.player.hp) < hp_storm)
+	# 11) Match-Ende: alle Gegner eliminieren
+	r.select_mode(0)
+	for f in r.fighters:
+		if f.team != r.player.team:
+			r._eliminate(f, r.player, "Test")
+	r._check_match_end()
+	check("match_end", r.match_over and int(r.winner_team) == int(r.player.team) and int(r.player.kills) == 11)
+	# 12) Bot-Kampf über längere Zeit (Trios)
+	r.select_mode(2)
+	advance(r, 2400, Vector3.ZERO)
+	var any_hit := false
+	var loot_taken := false
+	for f in r.fighters:
+		if int(f.kills) > 0 or float(f.hp) < 990.0 or int(f.od_charge) > 0 or float(f.od_ticks) > 0.0:
+			any_hit = true
+	for key in Roster.WEAPON_ORDER:
+		if not bool(r.weapons[key].available):
+			loot_taken = true
+	check("bot_sim", any_hit and loot_taken and r.fighters.size() == 12)
+	# 13) Spieler-Input via Buffer
+	r.select_mode(0)
+	var spacer = r._nearest_enemy(r.player, 100.0)
+	isolate(r, [r.player, spacer])
+	spacer.pos = Vector3(-18.0, 0, 0)
+	r.player.pos = Vector3(18.0, 0, 0)
+	r.queue("special0")
+	advance(r, 1)
+	check("input_buffer", r.player.move == String(Roster.CHARACTERS[r.player.char].specials[0].name))
+	# 14) Overdrive + Finisher
+	r.start_match()
+	spacer = r._nearest_enemy(r.player, 100.0)
+	isolate(r, [r.player, spacer])
+	spacer.pos = Vector3(-18.0, 0, 0)
+	r.player.pos = Vector3(18.0, 0, 0)
+	r.player.od_charge = 100
+	r.queue("overdrive")
+	advance(r, 1)
+	check("overdrive_on", float(r.player.od_ticks) > 0.0 and int(r.player.od_charge) == 0)
+	r.queue("overdrive")
+	advance(r, 1)
+	check("overdrive_finisher", r.player.move == String(Roster.CHARACTERS[r.player.char].overdrive.finisher))
+	var passed := 0
+	for v in results:
+		if v:
+			passed += 1
+	if passed == results.size():
+		print("Royale smoke passed (", passed, " checks)")
+		quit(0)
+	else:
+		var failed: Array = []
+		for i in range(results.size()):
+			if not results[i]:
+				failed.append(i)
+		printerr("Royale smoke failed at indices: ", failed, " of ", results.size())
+		quit(1)
