@@ -38,15 +38,22 @@ func marker(actor: Node3D, health: int, tint: Color, selected: bool) -> void:
 	if selected:
 		draw_colored_polygon(PackedVector2Array([pos+Vector2(-5,-9),pos+Vector2(5,-9),pos+Vector2(0,-3)]),Color.WHITE)
 
+func card(x: float, y: float, title: String, value: String, tint: Color, width := 118.0) -> void:
+	plate(x, y, width, 55, INK)
+	caption(x + 9, y + 20, title, 9, MUTED)
+	caption(x + 9, y + 45, value, 16, tint)
+
 func _draw() -> void:
 	if not lab or not lab.is_node_ready():
 		return
 	var right := size.x - 24
 	var floor_y := size.y - 24
-	var enemy_color := PINK if lab.dummy == lab.mora else GOLD
+	var enemy_color: Color = lab.enemy_color()
+	var info: Dictionary = lab.char_data()
 	plate(24,22,295,83,INK)
 	plate(24,22,58,4,TEAL)
-	caption(38,51,"KAI",25)
+	caption(38,51,String(lab.char_name).to_upper(),25)
+	caption(112,49,String(info.passive).to_upper(),10,MUTED)
 	caption(208,49,"%d HP" % lab.player_hp,15,TEAL)
 	meter(38,61,258,11,lab.player_hp/1000.0,TEAL)
 	caption(38,92,"FLOW",11,MUTED)
@@ -56,7 +63,7 @@ func _draw() -> void:
 	var target_x := right - 240
 	plate(target_x,22,240,64,INK)
 	plate(target_x,22,58,4,enemy_color)
-	caption(target_x+14,51,"MORA" if lab.dummy == lab.mora else "REN",22)
+	caption(target_x+14,51,String(lab.enemy_name()).to_upper(),22)
 	caption(target_x+151,50,"%d HP" % lab.hp,14,enemy_color)
 	var max_hp: int = lab.ROUND_HP[lab.round_index] if lab.mode == lab.Mode.SURVIVAL else 1000
 	meter(target_x+14,62,204,8,float(lab.hp)/max_hp,enemy_color)
@@ -69,21 +76,52 @@ func _draw() -> void:
 	if not notice.is_empty():
 		plate(24,179,340,36,INK)
 		caption(37,203,notice,16)
-	var cards := [
-		["U   VOLT UPPER","%.1f s" % (lab.volt_cooldown/60.0) if lab.volt_cooldown else ("25 Flow" if lab.flow < 25 else "Bereit"),TEAL],
-		["E   WAFFE","%d/10" % lab.weapon_uses if lab.weapon_uses > 2 else ("O  Bruch" if lab.weapon_uses else "Fäuste"),Color.WHITE],
-		["P   OVERDRIVE","%.1f s" % (lab.overdrive_ticks/60.0) if lab.overdrive_ticks else "%d%%" % lab.overdrive_charge,GOLD]
-	]
+	var specs: Array = info.specials
+	var start_x := right - 614
 	for i in range(3):
-		var x := right-372+124*i
-		plate(x,floor_y-55,121,55,INK)
-		caption(x+9,floor_y-35,cards[i][0],11,MUTED)
-		caption(x+9,floor_y-10,cards[i][1],18,cards[i][2])
-	caption(right-155,floor_y-64,"F1   Steuerung",13)
+		var spec: Dictionary = specs[i]
+		var title := "%d  %s" % [i + 1, String(spec.name).to_upper()]
+		var value := "Bereit"
+		var tint := Color.WHITE
+		if lab.special_cds[i] > 0:
+			value = "%.1f s" % (lab.special_cds[i] / 60.0)
+			tint = MUTED
+		elif lab.flow < int(spec.cost):
+			value = "%d Flow" % int(spec.cost)
+			tint = PINK
+		card(start_x + i * 124, floor_y - 55, title, value, tint)
+	var weapon_value := "Fäuste"
+	var weapon_tint := Color.WHITE
+	var weapon_title := "E  WAFFE"
+	if lab.weapon_uses > 0:
+		var bow: Dictionary = lab.active_weapon()
+		weapon_title = "E  " + String(bow.short).to_upper()
+		var durability := int(bow.durability)
+		if lab.weapon_uses <= 2:
+			weapon_value = "O  BRUCH"
+			weapon_tint = PINK
+		else:
+			weapon_value = "%d/%d" % [lab.weapon_uses, durability]
+	card(start_x + 372, floor_y - 55, weapon_title, weapon_value, weapon_tint)
+	var od: Dictionary = info.overdrive
+	var od_value := "Bereit"
+	var od_tint := GOLD
+	if lab.overdrive_ticks > 0:
+		od_value = "%.1f s" % (lab.overdrive_ticks / 60.0)
+		if lab.char_name == "Ren" and lab.parry_ready:
+			od_value = "FINISHER!"
+		elif lab.char_name == "Ren":
+			od_value = "Parry nötig"
+	else:
+		od_value = "BEREIT" if lab.overdrive_charge == 100 else "%d%%" % lab.overdrive_charge
+		if lab.overdrive_charge < 100:
+			od_tint = MUTED
+	card(start_x + 496, floor_y - 55, "P  OVERDRIVE", od_value, od_tint)
+	caption(start_x, floor_y - 64, "F1   Steuerung", 12, MUTED)
 	if lab.shrine_ticks > 0:
 		caption(28,125,"Adrenalin  %d s" % ceili(lab.shrine_ticks/60.0),14,TEAL)
 	if help:
-		plate(24,229,389,162,INK)
-		var lines := ["STEUERUNG", "WASD   Bewegung     Shift   Dash", "J   Light     K   Heavy     I   Launcher", "L   Block / Parry     U   Volt Upper", "Tab   Fixieren     Q   Ziel wechseln", "R   Neustart     F2   Zuschauen"]
+		plate(24,229,389,214,INK)
+		var lines := ["STEUERUNG", "WASD   Bewegung     Shift   Dash", "J   Light     K   Heavy     I   Launcher", "1/2/3   Specials (U = Special 2)", "L   Block / Parry     E   Aufheben", "O   Weapon Break     P   Overdrive", "Tab   Fixieren     Q   Ziel wechseln", "R   Neustart     F2   Zuschauen"]
 		for i in range(lines.size()):
 			caption(40,254+i*24,lines[i],15,TEAL if i==0 else Color.WHITE)

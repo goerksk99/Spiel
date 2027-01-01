@@ -1,19 +1,43 @@
 extends Node3D
 
+const Roster = preload("res://roster.gd")
+
 # Startup, active, recovery, damage, hit stop.
+# Waffen-Moves (Weapon Light/Heavy/Break) holen ihre Werte aus roster.gd.
 const MOVES := {
 	"Jab": [7, 3, 14, 45, 2],
 	"Cross": [9, 3, 17, 55, 2],
 	"Launcher": [18, 3, 27, 75, 4],
 	"Air Light": [8, 3, 15, 40, 2],
+	"Air Spike": [17, 4, 24, 95, 4],
 	"Heavy": [20, 4, 28, 120, 4],
 	"Dash": [0, 0, 24, 0, 0],
 	"Counter": [8, 3, 18, 135, 4],
 	"Volt Upper": [13, 4, 25, 105, 4],
-	"Bat Light": [10, 4, 17, 60, 2],
-	"Bat Heavy": [24, 4, 29, 130, 4],
+	"Weapon Light": [10, 4, 17, 60, 2],
+	"Weapon Heavy": [24, 4, 29, 130, 4],
 	"Weapon Break": [38, 4, 39, 220, 6],
 	"Redline Finish": [30, 4, 32, 180, 6],
+	# Roster-Specials
+	"Slipstream": [8, 3, 18, 85, 4],
+	"Corner Rush": [12, 18, 26, 50, 4],
+	"Chain Snare": [16, 3, 26, 65, 4],
+	"Concrete Embrace": [22, 2, 30, 145, 4],
+	"Anchor Drop": [20, 4, 26, 110, 4],
+	"Rising Heel": [14, 4, 24, 80, 4],
+	"Comet Step": [14, 4, 24, 100, 4],
+	"Orbit Break": [16, 4, 26, 90, 4],
+	"False Start": [5, 0, 12, 0, 0],
+	"Rubberneck": [10, 3, 18, 95, 4],
+	"Wrong Way": [16, 4, 26, 120, 4],
+	"Palm Reversal": [1, 1, 8, 0, 0],
+	"Fault Line": [10, 3, 18, 85, 4],
+	"Bodyguard": [2, 0, 10, 0, 0],
+	# Overdrive-Finisher
+	"Iron Cathedral": [22, 2, 32, 220, 6],
+	"Falling Constellation": [18, 18, 28, 87, 6],
+	"Broken Panel": [24, 4, 30, 200, 6],
+	"Silent Frame": [16, 4, 28, 240, 6],
 }
 const TOON = preload("res://toon.gdshader")
 var fighter: Node3D
@@ -87,6 +111,27 @@ var hit := false
 var air_ticks := 0
 var dash_direction := Vector3.LEFT
 var facing := Vector3.RIGHT
+# Roster-Erweiterung
+var char_name := "Kai"
+var enemy_char := "Mora"
+var weapon_type := ""
+var char_select := OptionButton.new()
+var enemy_select := OptionButton.new()
+var special_cds: Array = [0, 0, 0]
+var invuln_ticks := 0
+var counter_stance_ticks := 0
+var grab_bonus_ticks := 0
+var parry_ready := false
+var mark_ticks := 0
+var air_dash_ready := false
+var hits_done := 0
+var last_hit_frame := 0
+var rhythm_hits: Array = []
+var rhythm_cd := 0
+var jinx_stance := false
+var feint_sign := 1.0
+var sim_tick := 0
+var anim_move := ""
 
 func _ready() -> void:
 	build_courtyard()
@@ -140,6 +185,18 @@ func _ready() -> void:
 	selector.item_selected.connect(select_mode)
 	controls.add_child(watch)
 	watch.pressed.connect(toggle_watch)
+	var roster_bar := HBoxContainer.new()
+	overlay.add_child(roster_bar)
+	roster_bar.position = Vector2(548, 26)
+	for entry in Roster.CHARS:
+		char_select.add_item(entry)
+		enemy_select.add_item(entry)
+	char_select.select(0)
+	enemy_select.select(1)
+	char_select.item_selected.connect(select_character)
+	enemy_select.item_selected.connect(select_enemy)
+	roster_bar.add_child(char_select)
+	roster_bar.add_child(enemy_select)
 	reset_lab()
 	if "--demo" in OS.get_cmdline_user_args():
 		toggle_watch()
@@ -148,6 +205,29 @@ func select_mode(index: int) -> void:
 	mode = index as Mode
 	reset_lab()
 	selector.release_focus()
+
+func select_character(index: int) -> void:
+	char_name = Roster.CHARS[index]
+	reset_lab()
+	char_select.release_focus()
+
+func select_enemy(index: int) -> void:
+	enemy_char = Roster.CHARS[index]
+	reset_lab()
+	enemy_select.release_focus()
+
+func char_data() -> Dictionary:
+	return Roster.CHARACTERS[char_name]
+
+func enemy_name() -> String:
+	if mode == Mode.MELEE:
+		return "Ren" if dummy == ren else "Mora"
+	return enemy_char
+
+func enemy_color() -> Color:
+	if mode == Mode.MELEE:
+		return Color("#ffbc53") if dummy == ren else Color("#ff547e")
+	return Color(Roster.CHARACTERS[enemy_char].color)
 
 func toggle_watch() -> void:
 	spectating = not spectating
@@ -169,7 +249,12 @@ func demo_step(delta: float) -> void:
 	var direction := offset.normalized() if offset.length() > 1.65 else Vector3.ZERO
 	var defend := enemy_tick >= (49 if enemy_heavy else 36) and enemy_tick < (52 if enemy_heavy else 39)
 	if move.is_empty() and not defend and offset.length() < 1.95:
-		queue("light" if counter_window > 0 or volt_cooldown > 0 or flow < 25 else "Volt Upper")
+		var sp2: Dictionary = char_data().specials[1]
+		var sp2_ready: bool = int(special_cds[1]) == 0 and flow >= int(sp2.cost)
+		if counter_window > 0 or not sp2_ready:
+			queue("light")
+		else:
+			queue_special(1)
 	elif hit:
 		if move in ["Jab", "Launcher", "Volt Upper"]:
 			queue("light")
@@ -254,20 +339,28 @@ func robot(color: Color, armored: bool) -> Node3D:
 	var skin := Color("#d49c79") if not armored else Color("#897291")
 	var torso := capsule(model, Vector3(0, 1.18, 0), 0.34, 0.77, cloth)
 	torso.scale.z = 0.7
-	box(model, Vector3(0, 1.19, 0.19), Vector3(0.55, 0.20, 0.16), color)
+	box(model, Vector3(0, 1.19, 0.19), Vector3(0.55, 0.20, 0.16), color).set_meta("accent", true)
 	capsule(model, Vector3(0, 1.78, 0.03), 0.20, 0.51, skin)
 	capsule(model, Vector3(0, 1.95, -0.045), 0.21, 0.42, cloth).rotation.z = -0.27
-	box(model, Vector3(0, 1.83, 0.204), Vector3(0.32, 0.07, 0.05), color)
+	box(model, Vector3(0, 1.83, 0.204), Vector3(0.32, 0.07, 0.05), color).set_meta("accent", true)
 	for side in [-1, 1]:
 		var leg := capsule(model, Vector3(side * 0.18, 0.56, 0), 0.13, 0.8, cloth)
 		leg.rotation.z = side * 0.1
 		leg.name = "LeftLeg" if side < 0 else "RightLeg"
-		box(model, Vector3(side * 0.22, 0.14, 0.09), Vector3(0.25, 0.24, 0.43), color.darkened(0.38))
+		box(model, Vector3(side * 0.22, 0.14, 0.09), Vector3(0.25, 0.24, 0.43), color.darkened(0.38)).set_meta("accent_dark", true)
 		var arm := capsule(model, Vector3(side * 0.36, 1.23, 0.1), 0.12, 0.53, skin)
 		arm.rotation.x = -0.4
 		var fist := capsule(model, Vector3(side * 0.36, 1.24, 0.31), 0.145, 0.32, color)
 		fist.name = "LeftGlove" if side < 0 else "RightGlove"
+		fist.set_meta("accent", true)
 	return model
+
+func recolor_rig(model: Node3D, accent: Color) -> void:
+	for part in model.get_children():
+		if part.has_meta("accent"):
+			part.material_override.set_shader_parameter("ink", accent)
+		elif part.has_meta("accent_dark"):
+			part.material_override.set_shader_parameter("ink", accent.darkened(0.38))
 
 func exchange_target() -> void:
 	var previous := dummy
@@ -328,6 +421,27 @@ func reset_lab() -> void:
 	air_ticks = 0
 	buffer_ticks = 0
 	facing = Vector3.RIGHT
+	weapon_type = ""
+	special_cds = [0, 0, 0]
+	invuln_ticks = 0
+	counter_stance_ticks = 0
+	grab_bonus_ticks = 0
+	parry_ready = false
+	mark_ticks = 0
+	air_dash_ready = false
+	hits_done = 0
+	last_hit_frame = 0
+	rhythm_hits = []
+	rhythm_cd = 0
+	jinx_stance = false
+	feint_sign = 1.0
+	sim_tick = 0
+	recolor_rig(fighter, Color(char_data().color))
+	if mode == Mode.MELEE:
+		recolor_rig(mora, Color("#ff547e"))
+		recolor_rig(ren, Color("#ffbc53"))
+	else:
+		recolor_rig(mora, Color(Roster.CHARACTERS[enemy_char].color))
 	reserve = {}
 	for field in BOT_FIELDS:
 		reserve[field] = get(field)
@@ -341,7 +455,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_J: queue("light")
 		KEY_K: queue("Heavy")
 		KEY_I: queue("Launcher")
-		KEY_U: queue("Volt Upper")
+		KEY_U: queue_special(1)
+		KEY_1: queue_special(0)
+		KEY_2: queue_special(1)
+		KEY_3: queue_special(2)
 		KEY_E: queue("Interact")
 		KEY_O: queue("Weapon Break")
 		KEY_P: queue("Overdrive")
@@ -361,6 +478,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func queue(command: String) -> void:
 	buffer = command
 	buffer_ticks = 6
+
+func queue_special(index: int) -> void:
+	queue("Special:%d" % index)
 
 func _physics_process(delta: float) -> void:
 	var axes := Vector2(
@@ -387,22 +507,69 @@ func start(next: String) -> void:
 	move = next
 	frame = 0
 	hit = false
+	hits_done = 0
+	last_hit_frame = 0
+
+func buffered_special_index(cmd: String) -> int:
+	if cmd.begins_with("Special:"):
+		return int(cmd.substr(8))
+	return special_index_by_name(cmd)
+
+func try_special(index: int) -> bool:
+	var specs: Array = char_data().specials
+	if index < 0 or index >= specs.size():
+		return false
+	var spec: Dictionary = specs[index]
+	if special_cds[index] > 0:
+		return false
+	var cost := int(spec.get("cost", 0))
+	if flow < cost:
+		return false
+	flow -= cost
+	var cd_ticks: int = roundi(float(spec.get("cooldown", 8.0)) * 60.0)
+	special_cds[index] = cd_ticks
+	if String(spec.name) == "Volt Upper":
+		volt_cooldown = cd_ticks
+	var kind: String = spec.get("kind", "")
+	if kind == "guard_step":
+		var bonus := int(spec.get("guard", 24))
+		guard_meter = mini(100, guard_meter + bonus)
+		defense_notice = "BODYGUARD +%d GUARD" % bonus
+		defense_ticks = 70
+	elif kind == "stance":
+		counter_stance_ticks = int(spec.get("stance", 20))
+	elif kind in ["slip_strike", "high_evade"]:
+		invuln_ticks = int(spec.get("invuln", 0))
+	if String(spec.name) == "False Start":
+		feint_sign = -feint_sign
+	if char_name == "Jinx":
+		jinx_stance = not jinx_stance
+	start(String(spec.name))
+	return true
 
 func consume(direction: Vector3) -> bool:
-	var light_cancel := hit and move in ["Jab", "Cross", "Air Light", "Bat Light"]
+	var light_cancel := hit and move in ["Jab", "Cross", "Air Light", "Weapon Light"]
 	if move.is_empty() and buffer == "Overdrive":
+		var od: Dictionary = char_data().overdrive
 		if overdrive_ticks > 0:
+			if char_name == "Ren" and not parry_ready:
+				defense_notice = "SILENT FRAME — erst Parry"
+				defense_ticks = 70
+				return true
 			overdrive_ticks = 0
-			start("Redline Finish")
+			parry_ready = false
+			start(String(od.finisher))
 			return true
 		if overdrive_charge == 100:
 			overdrive_charge = 0
-			overdrive_ticks = 480
+			overdrive_ticks = int(od.ticks)
+			parry_ready = false
 			return true
 	if move.is_empty() and buffer == "Interact":
 		if weapon_available and fighter.position.distance_to(BAT_SPAWN) < 1.3:
 			weapon_available = false
 			weapon_uses = 10
+			weapon_type = "bat"
 			return true
 		if shrine_available and fighter.position.distance_to(SHRINE_SPAWN) < 1.3:
 			shrine_available = false
@@ -413,6 +580,9 @@ func consume(direction: Vector3) -> bool:
 		return true
 	if buffer == "Dash" and (move.is_empty() or light_cancel):
 		var cost := 25 if light_cancel else 20
+		if char_name == "Yuna" and air_dash_ready and air_ticks > 0:
+			cost = 10
+			air_dash_ready = false
 		if flow < cost:
 			return false
 		flow -= cost
@@ -420,13 +590,9 @@ func consume(direction: Vector3) -> bool:
 		combo = 0
 		start("Dash")
 		return true
-	if buffer == "Volt Upper" and (move.is_empty() or (light_cancel and move != "Air Light")):
-		if flow < 25 or volt_cooldown > 0:
-			return false
-		flow -= 25
-		volt_cooldown = 480
-		start("Volt Upper")
-		return true
+	var special_idx := buffered_special_index(buffer)
+	if special_idx >= 0 and (move.is_empty() or (light_cancel and move != "Air Light")):
+		return try_special(special_idx)
 	if move.is_empty():
 		match buffer:
 			"light":
@@ -434,8 +600,8 @@ func consume(direction: Vector3) -> bool:
 					counter_window = 0
 					start("Counter")
 				else:
-					start("Bat Light" if weapon_uses > 0 else "Jab")
-			"Heavy": start("Bat Heavy" if weapon_uses > 0 else "Heavy")
+					start("Weapon Light" if weapon_uses > 0 else "Jab")
+			"Heavy": start("Weapon Heavy" if weapon_uses > 0 else "Heavy")
 			"Launcher": start(buffer)
 			_: return false
 		return true
@@ -444,7 +610,7 @@ func consume(direction: Vector3) -> bool:
 			start("Cross")
 		elif move == "Cross" and buffer == "Launcher":
 			start("Launcher")
-		elif move in ["Launcher", "Volt Upper"] and buffer == "light" and air_ticks > 0:
+		elif move in ["Launcher", "Volt Upper", "Rising Heel"] and buffer == "light" and air_ticks > 0:
 			start("Air Light")
 		else:
 			return false
@@ -492,6 +658,26 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 		counter_window -= 1
 	if volt_cooldown > 0:
 		volt_cooldown -= 1
+	sim_tick += 1
+	for cd_index in range(special_cds.size()):
+		if special_cds[cd_index] > 0:
+			special_cds[cd_index] -= 1
+	if invuln_ticks > 0:
+		invuln_ticks -= 1
+	if counter_stance_ticks > 0:
+		counter_stance_ticks -= 1
+	if grab_bonus_ticks > 0:
+		grab_bonus_ticks -= 1
+	if mark_ticks > 0:
+		mark_ticks -= 1
+	if rhythm_cd > 0:
+		rhythm_cd -= 1
+	if rhythm_hits.size() > 0:
+		var kept: Array = []
+		for entry in rhythm_hits:
+			if sim_tick - int(entry[1]) <= 240:
+				kept.append(entry)
+		rhythm_hits = kept
 	if parry_cooldown > 0:
 		parry_cooldown -= 1
 	if defense_ticks > 0:
@@ -527,6 +713,19 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 		fighter.position += direction * delta * (2.0 if guarding else 5.5)
 	elif move == "Dash" and frame < 12:
 		fighter.position += dash_direction * delta * 20.0
+	elif not move.is_empty():
+		var step_spec := special_info(move)
+		if not step_spec.is_empty():
+			var step_kind: String = step_spec.get("kind", "")
+			var step_data: Array = move_data(move)
+			var step_end: int = int(step_data[0]) + int(step_data[1])
+			if step_kind == "feint" and frame < 8:
+				fighter.position += facing.cross(Vector3.UP) * feint_sign * (1.4 / 8.0)
+			elif step_kind in ["slip_strike", "roll_kick", "high_evade"] and frame < step_end:
+				var lunge := float(step_spec.get("lunge", 2.0))
+				fighter.position += facing * (lunge / float(maxi(step_end, 1)))
+			elif step_kind == "rush" and frame < step_end:
+				fighter.position += facing * (0.6 / float(maxi(step_end, 1)))
 	fighter.position.x = clampf(fighter.position.x, -9.0, 9.0)
 	fighter.position.z = clampf(fighter.position.z, -6.5, 6.5)
 	var separation := fighter.position - dummy.position
@@ -547,41 +746,97 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 		exchange_target()
 	if move.is_empty():
 		return
-	var data: Array = MOVES[move]
+	var data: Array = move_data(move)
+	var spec := special_info(move)
+	var kind: String = spec.get("kind", "")
 	frame += 1
-	if move == "Weapon Break" and frame == data[0] + 1:
+	if move == "Weapon Break" and frame == int(data[0]) + 1:
 		weapon_uses = 0
 		impact = 1.0
 		flash_at = fighter.position + facing * 1.2 + Vector3.UP
+	if kind == "crossup" and frame == int(data[0]) + 1 and hp > 0:
+		var to_self := fighter.position - dummy.position
+		to_self.y = 0.0
+		if to_self.length() < 4.5:
+			var side := to_self.normalized() if to_self.length() > 0.05 else -facing
+			fighter.position = dummy.position - side * 1.25
+			fighter.position.y = ground_height(fighter.position)
+			facing = side
+			impact = 1.0
+			flash_at = dummy.position + Vector3.UP * 1.24
 	var offset := dummy.position - fighter.position
 	var flat := Vector3(offset.x, 0, offset.z)
-	if not hit and hp > 0 and frame > data[0] and frame <= data[0] + data[1]:
-		if flat.length() <= reach_for(move) and flat.dot(facing) >= 0.0 and absf(offset.y) < 0.85:
+	var multi: bool = kind == "rush" or (kind == "multi" and int(spec.get("hits", 1)) > 1)
+	var active: bool = frame > int(data[0]) and frame <= int(data[0]) + int(data[1])
+	var can_hit: bool = active and hp > 0 and int(data[3]) > 0
+	if can_hit and multi:
+		can_hit = hits_done < int(spec.get("hits", 1)) and (hits_done == 0 or frame - last_hit_frame >= int(spec.get("interval", 6)))
+	elif can_hit:
+		can_hit = not hit
+	if can_hit:
+		var in_range: bool = flat.length() <= reach_for(move) and absf(offset.y) < 0.85
+		if kind != "aoe":
+			in_range = in_range and flat.dot(facing) >= 0.0
+		if in_range:
 			hit = true
+			hits_done += 1
+			last_hit_frame = frame
+			var base_damage := int(data[3])
+			if kind == "multi" and spec.has("hit_damages"):
+				var damages: Array = spec.hit_damages
+				base_damage = int(damages[mini(hits_done - 1, damages.size() - 1)])
+			if char_name == "Ren" and mark_ticks > 0:
+				base_damage = int(round(float(base_damage) * 1.15))
+			if char_name == "Jinx" and move == "Heavy" and jinx_stance:
+				base_damage = int(round(float(base_damage) * 1.1))
 			var scale := 100 - combo * 10 if combo < 3 else maxi(30, 70 - (combo - 3) * 5)
-			attack_damage = mini(hp, floori(float(data[3] * scale) / 100.0))
+			attack_damage = mini(hp, floori(float(base_damage * scale) / 100.0))
 			hp -= attack_damage
 			impact = 1.0
 			flash_at = dummy.position + Vector3.UP * 1.24
 			enemy_tick = 0
-			enemy_stagger = maxi(enemy_stagger, 14)
+			if kind not in ["rush", "multi"]:
+				enemy_stagger = maxi(enemy_stagger, 14)
 			combo += 1
-			var gained := 8 if data[4] >= 4 else 4
+			var gained := 8 if int(data[4]) >= 4 else 4
 			if shrine_ticks > 0:
 				gained += floori(float(gained) * 0.25)
 			if overdrive_ticks > 0:
-				gained += 3
-			elif move != "Redline Finish":
+				if char_name == "Kai":
+					gained += 3
+			elif move != String(char_data().overdrive.finisher):
 				overdrive_charge = mini(100, overdrive_charge + 12)
 			flow = mini(100, flow + gained)
-			if move in ["Bat Light", "Bat Heavy"]:
+			if move in ["Weapon Light", "Weapon Heavy"]:
 				weapon_uses -= 1
-			if move == "Bat Heavy":
-				knock_back_dummy()
-			freeze = data[4]
-			if move in ["Launcher", "Volt Upper"]:
-				air_ticks = 41
-	if frame >= data[0] + data[1] + data[2]:
+			if move == "Weapon Heavy" and float(active_weapon().knockback) > 0.0:
+				knock_back_dummy(float(active_weapon().knockback))
+			freeze = int(data[4])
+			if move in ["Launcher", "Volt Upper"] or bool(spec.get("launcher", false)):
+				air_ticks = 36 if move == "Rising Heel" else 41
+			if char_name == "Kai":
+				rhythm_hits.append([move, sim_tick])
+				if rhythm_cd == 0 and rhythm_hits.size() >= 3:
+					var distinct: Array = []
+					for entry in rhythm_hits:
+						if not distinct.has(entry[0]):
+							distinct.append(entry[0])
+					if distinct.size() >= 3:
+						flow = mini(100, flow + 10)
+						rhythm_cd = 360
+						rhythm_hits = []
+						defense_notice = "RHYTHMUS +10 Flow"
+						defense_ticks = 50
+			if char_name == "Yuna" and move in ["Air Light", "Air Spike"]:
+				air_dash_ready = true
+			if kind == "chain_pull":
+				var pull_dir := flat.normalized() if flat.length() > 0.05 else facing
+				var target_pos := fighter.position + pull_dir * 1.2
+				dummy.position.x = clampf(target_pos.x, -9.0, 9.0)
+				dummy.position.z = clampf(target_pos.z, -6.5, 6.5)
+			if char_name == "Mora" and kind in ["grab", "chain_pull"]:
+				grab_bonus_ticks = 0
+	if int(frame) >= int(data[0]) + int(data[1]) + int(data[2]):
 		start("")
 		combo = 0
 
@@ -615,8 +870,8 @@ func advance_round() -> void:
 	buffer_ticks = 0
 	defense_ticks = 0
 
-func knock_back_dummy() -> void:
-	var destination := dummy.position + facing * 1.2
+func knock_back_dummy(distance := 1.2) -> void:
+	var destination := dummy.position + facing * distance
 	dummy.position.x = clampf(destination.x, -9.0, 9.0)
 	dummy.position.z = clampf(destination.z, -6.5, 6.5)
 	if not is_equal_approx(dummy.position.x, destination.x) or not is_equal_approx(dummy.position.z, destination.z):
@@ -630,11 +885,63 @@ func knock_back_dummy() -> void:
 func is_duel() -> bool:
 	return mode in [Mode.DUEL, Mode.STORM, Mode.SURVIVAL, Mode.MELEE]
 
+func special_info(move_name: String) -> Dictionary:
+	for spec in char_data().specials:
+		if String(spec.name) == move_name:
+			return spec
+	var od: Dictionary = char_data().overdrive
+	if String(od.finisher) == move_name:
+		return od
+	return {}
+
+func special_index_by_name(move_name: String) -> int:
+	var specs: Array = char_data().specials
+	for index in range(specs.size()):
+		if String(specs[index].name) == move_name:
+			return index
+	return -1
+
+func active_weapon() -> Dictionary:
+	var key := weapon_type if weapon_type != "" else "bat"
+	return Roster.WEAPONS[key]
+
+func move_data(name: String) -> Array:
+	if name == "Weapon Light":
+		return active_weapon().light
+	if name == "Weapon Heavy":
+		return active_weapon().heavy
+	if name == "Weapon Break":
+		return active_weapon().finisher
+	return MOVES[name]
+
 func reach_for(attack: String) -> float:
-	if attack in ["Weapon Break", "Redline Finish"]:
+	var spec := special_info(attack)
+	if not spec.is_empty():
+		var kind: String = spec.get("kind", "")
+		if kind in ["stance", "feint", "guard_step"]:
+			return 0.0
+		var reach := float(spec.get("reach", 0.0))
+		if reach > 0.0:
+			if char_name == "Mora" and kind in ["grab", "chain_pull"] and grab_bonus_ticks > 0:
+				reach += 0.5
+			return reach
+		match kind:
+			"multi":
+				return 2.3
+			"slip_strike", "high_evade", "roll_kick":
+				return 2.1
+			"finisher":
+				return 2.6
+			_:
+				return 2.1
+	if attack in ["Weapon Break", "Weapon Light", "Weapon Heavy"]:
+		return float(active_weapon().reach)
+	if attack == "Redline Finish":
 		return 2.65
-	if attack in ["Counter", "Bat Light", "Bat Heavy"]:
+	if attack == "Counter":
 		return 2.45
+	if attack in ["Heavy", "Launcher"] and char_name == "Jinx":
+		return 2.5 if jinx_stance else 1.75
 	return 2.0
 
 func update_storm() -> void:
@@ -694,6 +1001,25 @@ func run_opponent(delta: float) -> void:
 		enemy_heavy = is_duel() and enemy_attack_count % 3 == 2
 
 func resolve_opponent_hit(toward: Vector3) -> void:
+	if counter_stance_ticks > 0:
+		counter_stance_ticks = 0
+		start("")
+		enemy_tick = 0
+		enemy_stagger = maxi(enemy_stagger, 25)
+		var counter_damage := mini(hp, 110)
+		hp -= counter_damage
+		attack_damage = counter_damage
+		impact = 1.0
+		flash_at = dummy.position + Vector3.UP * 1.24
+		flow = mini(100, flow + 8)
+		freeze = 4
+		defense_notice = "PALM REVERSAL — Konter!"
+		defense_ticks = 70
+		return
+	if invuln_ticks > 0:
+		defense_notice = "AUSGEWICHEN"
+		defense_ticks = 70
+		return
 	var front_block := guarding and toward.normalized().dot(facing) >= 0.34
 	if front_block and guard_age <= 4 and parry_cooldown == 0:
 		parry_cooldown = 24
@@ -703,9 +1029,18 @@ func resolve_opponent_hit(toward: Vector3) -> void:
 		flow = mini(100, flow + 12)
 		freeze = 4
 		defense_notice = "PARRY — J für Konter"
+		if char_name == "Ren":
+			guard_meter = mini(100, guard_meter + 6)
+			mark_ticks = 120
+			if overdrive_ticks > 0:
+				parry_ready = true
+			defense_notice = "PARRY — KLARER BLICK"
 	elif front_block:
 		guard_meter = maxi(0, guard_meter - (30 if enemy_heavy else 12))
 		defense_notice = "GEBLOCKT"
+		if char_name == "Mora" and enemy_heavy:
+			grab_bonus_ticks = 180
+			defense_notice = "GEBLOCKT — GEGENGEWICHT"
 		if guard_meter == 0:
 			stun = 36
 			guarding = false
@@ -718,6 +1053,9 @@ func resolve_opponent_hit(toward: Vector3) -> void:
 			enemy_stagger = 24
 			start("")
 			defense_notice = "PERFEKT AUSGEWICHEN"
+			if char_name == "Ren":
+				guard_meter = mini(100, guard_meter + 6)
+				mark_ticks = 120
 		else:
 			defense_notice = "AUSGEWICHEN"
 	else:
@@ -751,7 +1089,7 @@ func draw_state() -> void:
 	bat_pickup.visible = weapon_available
 	bat_equipped.visible = weapon_uses > 0
 	if bat_equipped.visible:
-		var color := Color("#ff852e") if weapon_uses <= 2 else Color("#e8cb68")
+		var color := Color("#ff852e") if weapon_uses <= 2 else Color(active_weapon().color)
 		bat_equipped.material_override.set_shader_parameter("ink", color)
 	shrine.visible = shrine_available
 	storm_ring.visible = mode in [Mode.STORM, Mode.SURVIVAL]
@@ -759,12 +1097,12 @@ func draw_state() -> void:
 	var reach := 0.31
 	var lift := 0.0
 	if not move.is_empty() and move != "Dash":
-		var data: Array = MOVES[move]
+		var data: Array = move_data(move)
 		if frame <= data[0]:
-			reach -= 0.16 * float(frame) / float(data[0])
+			reach -= 0.16 * float(frame) / float(maxi(int(data[0]), 1))
 		elif frame <= data[0] + data[1]:
 			reach = 1.15
-			lift = 0.45 if move in ["Launcher", "Volt Upper"] else 0.0
+			lift = 0.45 if (move in ["Launcher", "Volt Upper"] or bool(special_info(move).get("launcher", false))) else 0.0
 		else:
 			reach += 0.48 * maxf(0.0, 1.0 - float(frame - data[0] - data[1]) / 8.0)
 	fighter.rotation.y = atan2(facing.x, facing.z)
@@ -791,7 +1129,7 @@ func draw_state() -> void:
 	flash.visible = impact > 0.05
 	flash.position = flash_at
 	flash.rotation.y = camera.rotation.y
-	var dramatic := move in ["Weapon Break", "Redline Finish"]
+	var dramatic := move in ["Weapon Break", "Redline Finish"] or not special_info(move).is_empty()
 	flash.scale = Vector3.ONE * (1.45 - impact * 0.7) * (2.1 if dramatic else 1.0)
 	camera.fov = lerpf(camera.fov, 55.0 if overdrive_ticks > 0 else 58.0, 0.12)
 	var action := move if not move.is_empty() else ("Block" if guarding else "Neutral")

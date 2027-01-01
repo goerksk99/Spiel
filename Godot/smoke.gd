@@ -163,10 +163,107 @@ func run() -> void:
 	lab.player_hp = 0
 	advance(lab, 2400)
 	melee_ok = melee_ok and mini(lab.hp, lab.reserve.hp) == 0 and maxi(lab.hp, lab.reserve.hp) > 0
-	var results := [jab_ok, route_ok, dash_ok, whiff_ok, recovery_ok, attack_ok, parry_ok, block_ok, ramp_ok, counter_ok, duel_ok, special_ok, pickup_ok, weapon_hit_ok, break_hit_ok, break_whiff_ok, shrine_ok, od_ok, storm_ok, wall_ok, rounds_ok, demo_ok, guard_ok, dodge_ok, melee_ok]
+	# --- Roster: 5 Kämpfer mit Spezialskills, Passiven und Overdrives ---
+	lab.select_mode(lab.Mode.COMBO)
+	lab.select_enemy(1)
+	lab.select_character(2)
+	lab.queue_special(0)
+	advance(lab, 16)
+	var yuna_ok: bool = lab.hp == 920 and lab.air_ticks > 0 and lab.special_cds[0] > 0
+	lab.reset_lab()
+	lab.queue_special(2)
+	advance(lab, 17)
+	yuna_ok = yuna_ok and lab.hp == 910
+	lab.reset_lab()
+	lab.overdrive_charge = 100
+	lab.queue("Overdrive")
+	advance(lab, 1)
+	lab.queue("Overdrive")
+	advance(lab, 45)
+	var fc_ok: bool = lab.hp == 767 and lab.hits_done == 3 and lab.move == "Falling Constellation"
+	lab.select_character(2)
+	lab.air_ticks = 30
+	lab.air_dash_ready = true
+	lab.flow = 50
+	lab.queue("Dash")
+	advance(lab, 1)
+	var yuna_dash_ok: bool = lab.move == "Dash" and lab.flow == 40
+	lab.select_character(1)
+	lab.queue_special(1)
+	advance(lab, 23)
+	var mora_ok: bool = lab.hp == 855 and lab.flow == 78 and lab.special_cds[1] > 0
+	lab.reset_lab()
+	lab.dummy.position = Vector3(4.0, 0, 0)
+	lab.queue_special(0)
+	advance(lab, 17)
+	var snare_ok: bool = lab.hp == 935 and absf(lab.dummy.position.x - (lab.fighter.position.x + 1.2)) < 0.05
+	lab.reset_lab()
+	lab.overdrive_charge = 100
+	lab.queue("Overdrive")
+	advance(lab, 1)
+	var mora_od_ok: bool = lab.overdrive_ticks == 360
+	lab.queue("Overdrive")
+	advance(lab, 23)
+	mora_od_ok = mora_od_ok and lab.move == "Iron Cathedral" and lab.hp == 780
+	lab.select_character(3)
+	var jinx_reach_short: float = lab.reach_for("Heavy")
+	lab.queue_special(0)
+	advance(lab, 1)
+	var jinx_ok: bool = lab.jinx_stance and lab.flow == 85 and is_equal_approx(lab.reach_for("Heavy"), 2.5) and jinx_reach_short < 2.0
+	lab.reset_lab()
+	lab.overdrive_charge = 100
+	lab.queue("Overdrive")
+	advance(lab, 1)
+	lab.queue("Overdrive")
+	advance(lab, 25)
+	jinx_ok = jinx_ok and lab.move == "Broken Panel" and lab.hp == 800 and lab.fighter.position.x > lab.dummy.position.x
+	lab.select_character(4)
+	lab.try_special(0)
+	lab.resolve_opponent_hit(Vector3.RIGHT)
+	var ren_ok: bool = lab.hp == 890 and lab.player_hp == 1000 and lab.flow == 83
+	lab.reset_lab()
+	lab.guard_meter = 50
+	lab.try_special(2)
+	ren_ok = ren_ok and lab.guard_meter == 74 and lab.flow == 70
+	lab.reset_lab()
+	lab.overdrive_charge = 100
+	lab.queue("Overdrive")
+	advance(lab, 1)
+	lab.queue("Overdrive")
+	advance(lab, 1)
+	ren_ok = ren_ok and lab.overdrive_ticks > 0 and lab.move.is_empty()
+	lab.guarding = true
+	lab.guard_age = 0
+	lab.parry_cooldown = 0
+	lab.resolve_opponent_hit(Vector3.RIGHT)
+	ren_ok = ren_ok and lab.parry_ready and lab.mark_ticks == 120 and lab.guard_meter == 100
+	lab.queue("Overdrive")
+	advance(lab, 22)
+	ren_ok = ren_ok and lab.move == "Silent Frame" and lab.hp == 724
+	lab.select_character(0)
+	lab.flow = 30
+	lab.queue("light")
+	advance(lab, 8)
+	lab.queue("light")
+	advance(lab, 12)
+	lab.queue("Launcher")
+	advance(lab, 21)
+	var rhythm_ok: bool = lab.hp == 846 and lab.rhythm_cd > 0 and lab.combo == 3
+	lab.select_character(0)
+	lab.queue_special(2)
+	advance(lab, 35)
+	var rush_ok: bool = lab.hits_done == 3 and lab.hp == 865
+	lab.select_enemy(2)
+	var enemy_ok: bool = lab.enemy_name() == "Yuna" and lab.enemy_color().to_html(false) == "c78bff"
+	lab.select_enemy(1)
+	var results := [jab_ok, route_ok, dash_ok, whiff_ok, recovery_ok, attack_ok, parry_ok, block_ok, ramp_ok, counter_ok, duel_ok, special_ok, pickup_ok, weapon_hit_ok, break_hit_ok, break_whiff_ok, shrine_ok, od_ok, storm_ok, wall_ok, rounds_ok, demo_ok, guard_ok, dodge_ok, melee_ok, yuna_ok, fc_ok, yuna_dash_ok, mora_ok, snare_ok, mora_od_ok, jinx_ok, ren_ok, rhythm_ok, rush_ok, enemy_ok]
 	if not results.has(false):
 		print("Combat lab smoke passed")
 		quit(0)
 	else:
-		printerr("Combat lab smoke failed: ", results)
+		var failed: Array = []
+		for i in range(results.size()):
+			if not results[i]:
+				failed.append(i)
+		printerr("Combat lab smoke failed at indices: ", failed, " of ", results.size())
 		quit(1)
