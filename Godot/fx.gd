@@ -44,10 +44,10 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	var env := Environment.new()
 	# Nachthimmel mit Verlauf
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color("#060917")
-	sky_mat.sky_horizon_color = Color("#2b2048")
-	sky_mat.ground_bottom_color = Color("#080b16")
-	sky_mat.ground_horizon_color = Color("#2b2048")
+	sky_mat.sky_top_color = Color("#12224a")
+	sky_mat.sky_horizon_color = Color("#c2739a")
+	sky_mat.ground_bottom_color = Color("#0c1018")
+	sky_mat.ground_horizon_color = Color("#8a527a")
 	sky_mat.sun_angle_max = 2.0
 	sky_mat.sun_curve = 0.2
 	var sky := Sky.new()
@@ -55,8 +55,8 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#5f6cbc")
-	env.ambient_light_energy = 0.28
+	env.ambient_light_color = Color("#a892c8")
+	env.ambient_light_energy = 0.32
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 0.9
 	env.adjustment_enabled = true
@@ -79,15 +79,15 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	env.ssao_detail = 0.6
 	# Leichter Distanznebel
 	env.fog_enabled = true
-	env.fog_light_color = Color("#2f2356")
-	env.fog_density = 0.0022
-	env.fog_sky_affect = 0.2
-	env.fog_aerial_perspective = 0.3
+	env.fog_light_color = Color("#4a3560")
+	env.fog_density = 0.0024
+	env.fog_sky_affect = 0.25
+	env.fog_aerial_perspective = 0.35
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.0025
-	env.volumetric_fog_albedo = Color("#8a78c8")
-	env.volumetric_fog_emission = Color("#2a1b52")
-	env.volumetric_fog_emission_energy = 0.12
+	env.volumetric_fog_density = 0.003
+	env.volumetric_fog_albedo = Color("#e0b4d0")
+	env.volumetric_fog_emission = Color("#3a2444")
+	env.volumetric_fog_emission_energy = 0.14
 	env.volumetric_fog_length = 48.0
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
@@ -96,8 +96,8 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	var key := DirectionalLight3D.new()
 	key.name = "MoonKey"
 	key.rotation_degrees = Vector3(-52.0, 150.0, 0.0)
-	key.light_color = Color("#c9d4ff")
-	key.light_energy = 1.4
+	key.light_color = Color("#f0e4ff")
+	key.light_energy = 1.35
 	key.shadow_enabled = true
 	key.shadow_blur = 1.4
 	key.directional_shadow_max_distance = 55.0
@@ -106,8 +106,8 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	var fill := DirectionalLight3D.new()
 	fill.name = "TorchFill"
 	fill.rotation_degrees = Vector3(-28.0, -34.0, 0.0)
-	fill.light_color = Color("#ffa066")
-	fill.light_energy = 0.24
+	fill.light_color = Color("#ffb07a")
+	fill.light_energy = 0.22
 	fill.shadow_enabled = false
 	parent.add_child(fill)
 	return world_env

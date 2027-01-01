@@ -27,7 +27,7 @@ godot --path Godot
 
 F5 öffnet das Startmenü mit allen fünf Kämpfern (Kai, Mora, Yuna, Jinx, Ren), ihren Passiv-/Special-/Overdrive-Daten und den Modus-Buttons:
 
-- **Battle Royale - Kurogane Colosseum** (`Enter`): 12 Kämpfer, **Solo (12)**, **Duos (6×2)** oder **Trios (4×3)**. Charakter und Modus werden oben links im Spiel gewählt.
+- **Battle Royale - Kurogane Grove** (`Enter`): 12 Kämpfer, **Solo (12)**, **Duos (6×2)** oder **Trios (4×3)**. Charakter und Modus werden oben links im Spiel gewählt.
 - **Combat Lab** (`L`): bisherige Trainingsarena mit allen Modi und Tests.
 - **Beenden** (`Esc`).
 
@@ -41,7 +41,7 @@ In beiden Szenen führt `Esc` zurück ins Menü.
 
 ### Battle Royale (`Godot/royale.tscn`, `royale.gd`, `royale_hud.gd`)
 
-12 Kämpfer (1 Spieler + 11 KI-Bots) in der Anime-Kolosseum-Arena „Kurogane Colosseum“ (Sandsteinboden mit magischem Runenkreis, 24-segmentige Ringmauer, 12 Säulen mit Bannern, 8 Feuerbecken, 3 Tribünenränge mit Publikum, Nordtor mit Gitter und leuchtendem Siegel, Königsloge, Außenpfeiler, Mond und Sterne; Kamera in 3/4-Ansicht):
+12 Kämpfer (1 Spieler + 11 KI-Bots) in der Neo-Dōjō-Waldlichtung „Kurogane Grove“ (Konzept 02 aus den Arena-Vorschlägen): grasbewachsener Waldboden mit Erdlichtung, bemoostem Steinkreis (Ring bei 20 m) und zentralem Stein-Emblem (`Godot/art/arena/forest_albedo.png` + `forest_emission.png`, generiert mit `Tools/forest_texture.py`), zwei Baumkränze (48 Bäume: grün, türkis und rosa Sakura), **japanischer Tempel** mit Steinsockel, roten Säulen, geschwungenen Dächern und leuchtenden Fenstern im Norden, **rotes Torii-Tor** davor, zwei große Sakura-Bäume, **5 schwebende Inseln** mit Bäumen am Himmel, 6 Steinlaternen mit warmem Licht/Glow, Felsen, Büsche, 90 Grasbüschel, Teich mit Seerosen, glühende Magiekristalle am Waldrand, Glühwürmchen, Pollen und fallende Blütenblätter, rosa-purple Zwielichthimmel mit Nebel und Schatten:
 
 - **Glitch-Storm** in 5 Phasen (Wartezeit + Schrumpfung, Schaden 10 → 150 DPS außerhalb der Zone). Bots fliehen vor dem Storm.
 - **Loot**: alle 5 Waffen aus dem GDD (E-Schläger, Titan-Schlagringe, Hydraulik-Rohr, Verkehrsschild, Laternen-Pfahl) mit Haltbarkeit, Reichweite, Tempo und Sonderregeln (Schläger-Knockback + Wandschaden, Schildwurf mit `G`).

@@ -1,6 +1,6 @@
 extends Control
 
-# HUD für den Battle-Royale-Modus „Kurogane Junction“ (royale.gd).
+# HUD für den Battle-Royale-Modus "Kurogane Grove" (royale.gd).
 
 const Roster = preload("res://roster.gd")
 const INK := Color("#121624ed")
@@ -105,7 +105,7 @@ func _draw() -> void:
 			caption(258, y + 14, "%d" % int(ceilf(float(m.hp))), 11, tint)
 	# --- Match-Infos oben Mitte
 	plate(360, 16, 330, 66, INK)
-	caption(376, 40, "KUROGANE COLOSSEUM", 16, GOLD)
+	caption(376, 40, "KUROGANE GROVE", 16, GOLD)
 	caption(376, 58, "Teams: %d   Kämpfer: %d/12" % [royale._alive_team_count(), royale.alive_fighter_count()], 11, MUTED)
 	caption(376, 74, royale.storm_status_text(), 11, PINK)
 	if float(p.hp) > 0.0 and Vector2(float(p.pos.x), float(p.pos.z)).length() > royale.storm_radius:
