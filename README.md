@@ -27,7 +27,7 @@ godot --path Godot
 
 F5 öffnet das Startmenü mit allen fünf Kämpfern (Kai, Mora, Yuna, Jinx, Ren), ihren Passiv-/Special-/Overdrive-Daten und den Modus-Buttons:
 
-- **Battle Royale — Kurogane Junction** (`Enter`): 12 Kämpfer, **Solo (12)**, **Duos (6×2)** oder **Trios (4×3)**. Charakter und Modus werden oben links im Spiel gewählt.
+- **Battle Royale - Kurogane Colosseum** (`Enter`): 12 Kämpfer, **Solo (12)**, **Duos (6×2)** oder **Trios (4×3)**. Charakter und Modus werden oben links im Spiel gewählt.
 - **Combat Lab** (`L`): bisherige Trainingsarena mit allen Modi und Tests.
 - **Beenden** (`Esc`).
 
@@ -41,7 +41,7 @@ In beiden Szenen führt `Esc` zurück ins Menü.
 
 ### Battle Royale (`Godot/royale.tscn`, `royale.gd`, `royale_hud.gd`)
 
-12 Kämpfer (1 Spieler + 11 KI-Bots) auf der Arena „Kurogane Junction“:
+12 Kämpfer (1 Spieler + 11 KI-Bots) in der Anime-Kolosseum-Arena „Kurogane Colosseum“ (Sandsteinboden mit magischem Runenkreis, 24-segmentige Ringmauer, 12 Säulen mit Bannern, 8 Feuerbecken, 3 Tribünenränge mit Publikum, Nordtor mit Gitter und leuchtendem Siegel, Königsloge, Außenpfeiler, Mond und Sterne; Kamera in 3/4-Ansicht):
 
 - **Glitch-Storm** in 5 Phasen (Wartezeit + Schrumpfung, Schaden 10 → 150 DPS außerhalb der Zone). Bots fliehen vor dem Storm.
 - **Loot**: alle 5 Waffen aus dem GDD (E-Schläger, Titan-Schlagringe, Hydraulik-Rohr, Verkehrsschild, Laternen-Pfahl) mit Haltbarkeit, Reichweite, Tempo und Sonderregeln (Schläger-Knockback + Wandschaden, Schildwurf mit `G`).
@@ -81,7 +81,7 @@ godot --path Godot res://royale.tscn -- --join=192.168.1.20 --port=7777
 
 - **Cel-Shading + Anime-Outlines**: Der Toon-Shader hat Rim-Light und Neon-Puls; jedes Material bekommt per `next_pass` eine Inverted-Hull-Outline (`outline.gdshader`) für den typischen Anime-/Comic-Look.
 - **Prozedurale Anime-Rigs im Combat Lab** (`Godot/char_rig.gd`): Kai, Mora, Yuna, Jinx und Ren haben eigene Silhouetten (Stachelhaare/Stirnband, Zopf, Zwillingsschwänze, Cap/Kopfhörer, Mantel/Schal), Anime-Gesicht, Jacke, Gürtel, Stiefel, leuchtenden Fußring und Charakterfarben. Arme, Beine und Kopf hängen an Gelenk-Pivots und werden im Lauf-, Schlag- und Idle-Zyklus animiert; im Lab werden Glove-Positionen und Pivots für Guard/Reichweite mitgeführt. Das Royale nutzt stattdessen die geriggten KayKit-Modelle (siehe unten).
-- **Anime-Präsentation im Royale**: Overdrive-/Finisher-Cut-in als schräges Banner mit Namen, Fähigkeit und Speedline-Streifen; radiale Speedlines (`speedlines.gdshader`) bei Treffern, Dash und Cut-ins; Partikel-Bursts bei Treffern, Parry, Block, K.O., Loot und Overdrive; Neon-Reklamen an den Wänden und Skyline, Leuchtfugen, Mittelring, schwebende Partikel und Vignette.
+- **Anime-Präsentation im Royale**: Overdrive-/Finisher-Cut-in als schräges Banner mit Porträt, Namen, Fähigkeit und Speedline-Streifen; radiale Speedlines (`speedlines.gdshader`) bei Treffern, Dash und Cut-ins; Partikel-Bursts bei Treffern, Parry, Block, K.O., Loot und Overdrive; Kolosseum mit Runenkreis, Bannern, Feuerbecken, Tribünen-Publikum, Tor-Siegel, schwebenden Magiekristallen, flackernden Flammen, Mond/Sternen und Vignette. Die Kamera folgt in einer flacheren 3/4-Ansicht (FOV 62), damit Tribünen und Tor sichtbar bleiben.
 - **Menü**: Chromatic-Neon-Titel, gestylte Buttons (Hover/Focus), Karten mit Charakter-Porträt, Schatten und sauberem Textumbruch.
 - **Anime-Charakterporträts**: Fünf CC0-Modelle von mint.gg (`Godot/models/`, Quellen und Lizenz in `Godot/models/README.md`) wurden als transparente Bust-/Vollbild-Porträts gerendert (`Godot/art/portraits/`). Sie erscheinen auf den Menü-Karten, im Overdrive-/Finisher-Cut-in und auf dem Sieger-/Endbildschirm.
 - **Geriggte 3D-Charaktere im Battle Royale**: Die Kämpfer nutzen die **KayKit Adventurers** (CC0, `Godot/models/rigged/`, Quellen/Lizenz in `Godot/models/rigged/README.md`) mit Skelett und 76 Animationen: Kai = Barbarian, Mora = Knight, Yuna = Rogue, Jinx = Rogue Hooded, Ren = Mage. `Godot/rigged_character.gd` bindet Modell, Toon-Textur-Shader (`toon_skinned.gdshader`) mit Outline, Fußring und Waffen-Anker an die Hand-Bones (`hand.r`/`hand.l`, `BoneAttachment3D`); `_rigged_anim_info()` in `royale.gd` mappt Jab/Cross/Heavy/Launcher/Specials/Block/Dash/Hit/Downed auf passende Clips (Punch, Kick, 2H-Chop/Spin, Throw, Blocking, Dodge, Hit, Lie_Idle). Nicht benötigte Pack-Accessoires (Waffen, Schilde, Hüte, Umhänge) werden ausgeblendet. Die Porträt-PNGs bleiben für Menü/Cut-ins/Endscreen erhalten.

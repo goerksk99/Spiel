@@ -40,15 +40,15 @@ static func add_speedlines(overlay: CanvasLayer) -> ColorRect:
 static func add_environment(parent: Node3D) -> WorldEnvironment:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("#060a15")
+	env.background_color = Color("#0b1430")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#5d6fb0")
-	env.ambient_light_energy = 0.45
+	env.ambient_light_color = Color("#9a8fc8")
+	env.ambient_light_energy = 0.55
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.glow_enabled = true
-	env.glow_intensity = 0.85
-	env.glow_bloom = 0.12
-	env.glow_hdr_threshold = 0.85
+	env.glow_intensity = 0.95
+	env.glow_bloom = 0.16
+	env.glow_hdr_threshold = 0.82
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env

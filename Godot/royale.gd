@@ -127,6 +127,8 @@ var cutin_sub := ""
 var cutin_color := Color.WHITE
 var cutin_timer := 0.0
 var last_od_ticks := 0.0
+var arena_crystals: Array = []
+var arena_flames: Array = []
 
 func _ready() -> void:
 	profile = ProfileScript.new()
@@ -160,7 +162,7 @@ func _ready() -> void:
 	storm_ring.material_override = Fx.toon_material(Color("#f24592"), 1.25, 0.3)
 	camera = Camera3D.new()
 	add_child(camera)
-	camera.fov = 58.0
+	camera.fov = 62.0
 	camera.make_current()
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
@@ -702,97 +704,235 @@ func weapon_scale(key: String) -> Vector3:
 			return Vector3(1.1, 1.55, 1.1)
 	return Vector3.ONE
 
+func ring_box(radius: float, angle: float, y: float, width: float, height: float, depth: float, color: Color, emission := 0.0) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	var shape := BoxMesh.new()
+	shape.size = Vector3(width, height, depth)
+	part.mesh = shape
+	part.material_override = Fx.toon_material(color, emission)
+	add_child(part)
+	part.position = Vector3(cos(angle) * radius, y, sin(angle) * radius)
+	part.rotation.y = -angle - PI / 2.0
+	return part
+
+func ring_disc(radius: float, height: float, y: float, color: Color) -> MeshInstance3D:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = 48
+	return solid(self, mesh, Vector3(0, y, 0), color)
+
+func ring_torus(inner: float, outer: float, y: float, color: Color, emission := 0.8) -> MeshInstance3D:
+	var torus := TorusMesh.new()
+	torus.inner_radius = inner
+	torus.outer_radius = outer
+	torus.rings = 64
+	torus.ring_segments = 6
+	var part := solid(self, torus, Vector3(0, y, 0), color)
+	part.material_override = Fx.toon_material(color, emission, 0.2)
+	return part
+
 func build_arena() -> void:
-	# Bodenplatten
-	box(self, Vector3(0, -0.22, 0), Vector3(46, 0.4, 46), Color("#1b2235"))
-	for x in range(-20, 21, 4):
-		for z in range(-20, 21, 4):
-			var tone := Color("#333d58") if (int(x / 4) + int(z / 4)) % 2 == 0 else Color("#2b344b")
-			box(self, Vector3(x, -0.045, z), Vector3(3.94, 0.09, 3.94), tone)
-	# Neon-Fugen auf dem Boden
-	var line_teal := Color("#2f7f8c")
-	var line_pink := Color("#8a3558")
-	for line in range(-20, 21, 4):
-		var tint: Color = line_teal if int(line / 4) % 2 == 0 else line_pink
-		neon_box(Vector3(line, 0.006, 0), Vector3(0.045, 0.012, 41.6), tint, 0.55)
-		neon_box(Vector3(0, 0.006, line), Vector3(41.6, 0.012, 0.045), tint, 0.55)
-	# Mittelring & Emblem
-	var center_ring := TorusMesh.new()
-	center_ring.inner_radius = 4.86
-	center_ring.outer_radius = 4.98
-	center_ring.rings = 48
-	center_ring.ring_segments = 6
-	var cr := solid(self, center_ring, Vector3(0, 0.035, 0), Color("#69f6db"))
-	cr.material_override = Fx.toon_material(Color("#69f6db"), 0.9, 0.15)
-	for dir in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
-		neon_box(dir * 2.0 + Vector3.UP * 0.03, Vector3(0.18, 0.06, 1.2) if dir.x != 0 else Vector3(1.2, 0.06, 0.18), Color("#69f6db"), 1.0)
-	# Wände mit Leuchtstreifen und Pylonen
+	arena_crystals = []
+	arena_flames = []
+	# --- Kolosseum-Boden (Sandstein + innere Kampffläche)
+	ring_disc(32.0, 0.5, -0.35, Color("#241f2e"))
+	ring_disc(27.6, 0.34, -0.21, Color("#665b53"))
+	ring_disc(20.35, 0.12, -0.065, Color("#7e7064"))
+	ring_disc(10.0, 0.06, -0.02, Color("#74665a"))
+	# Magischer Runenkreis (Kampfzone Radius 20)
+	ring_torus(19.86, 20.02, 0.012, Color("#ffca65"), 1.0)
+	ring_torus(15.45, 15.58, 0.012, Color("#69f6db"), 0.65)
+	ring_torus(9.4, 9.52, 0.012, Color("#ff668a"), 0.65)
+	ring_torus(4.85, 4.98, 0.012, Color("#69f6db"), 0.8)
+	for i in range(24):
+		var a := TAU * float(i) / 24.0
+		var rune_tint: Color = Color("#69f6db") if i % 2 == 0 else Color("#ffca65")
+		ring_box(19.15, a, 0.012, 0.55, 0.02, 0.16, rune_tint, 0.85)
+		ring_box(15.0, a + 0.13, 0.012, 0.26, 0.02, 0.12, Color("#ff668a") if i % 3 == 0 else Color("#69f6db"), 0.55)
+	for i in range(12):
+		var a2 := TAU * float(i) / 12.0 + PI / 12.0
+		ring_box(12.5, a2, 0.012, 6.4, 0.02, 0.07, Color("#c9a45e"), 0.28)
+	# Schwebende Magiekristalle
+	var gem_colors := [Color("#69f6db"), Color("#ffca65"), Color("#ff668a"), Color("#c78bff")]
+	for i in range(8):
+		var ga := TAU * float(i) / 8.0 + PI / 8.0
+		var node := Node3D.new()
+		add_child(node)
+		node.position = Vector3(cos(ga) * 17.3, 1.15, sin(ga) * 17.3)
+		var gem := MeshInstance3D.new()
+		var gem_mesh := BoxMesh.new()
+		gem_mesh.size = Vector3(0.34, 0.6, 0.34)
+		gem.mesh = gem_mesh
+		var gem_col: Color = gem_colors[i % gem_colors.size()]
+		gem.material_override = Fx.toon_material(gem_col, 1.35, 0.2, gem_col.lightened(0.3))
+		gem.rotation = Vector3(0.78, PI / 4.0, 0.78)
+		node.add_child(gem)
+		var halo := TorusMesh.new()
+		halo.inner_radius = 0.44
+		halo.outer_radius = 0.49
+		halo.rings = 16
+		halo.ring_segments = 5
+		var halo_part := MeshInstance3D.new()
+		halo_part.mesh = halo
+		halo_part.material_override = Fx.toon_material(gem_col, 0.9, 0.1, gem_col, false)
+		node.add_child(halo_part)
+		arena_crystals.append({"node": node, "base_y": 1.15, "phase": float(i) * 0.8, "color": gem_col})
+	# --- Ringmauer mit 24 Segmenten, Säulen, Bannern und Leuchtstreifen
+	var wall_colors := [Color("#4a3f52"), Color("#55485c")]
+	for i in range(24):
+		var a := TAU * float(i) / 24.0
+		var col: Color = wall_colors[i % 2]
+		ring_box(28.2, a, 2.1, 7.65, 4.2, 1.15, col)
+		ring_box(28.2, a, 0.28, 7.75, 0.55, 1.55, Color("#3b3244"))
+		ring_box(28.2, a, 4.38, 7.75, 0.34, 1.65, Color("#8b7a70"))
+		var strip_col: Color = Color("#69f6db") if i % 2 == 0 else Color("#ff668a")
+		ring_box(27.55, a, 2.55, 4.6, 0.09, 0.08, strip_col, 0.85)
+		ring_box(27.55, a, 0.85, 5.0, 0.08, 0.08, Color("#ffca65"), 0.55)
+	# 12 Säulen + Banner + Flammenbecken
+	var banner_colors := [Color("#42d8cc"), Color("#ff5c86"), Color("#ffca65"), Color("#b47bff")]
+	for i in range(12):
+		var ca := TAU * float(i) / 12.0 + PI / 12.0
+		ring_box(27.65, ca, 2.75, 1.15, 5.5, 1.45, Color("#7c6a6c"))
+		ring_box(27.65, ca, 0.38, 1.5, 0.65, 1.8, Color("#5c4f5c"))
+		ring_box(27.65, ca, 5.62, 1.55, 0.28, 1.85, Color("#a39184"))
+		ring_box(27.65, ca, 5.95, 0.3, 0.36, 0.3, Color("#69f6db") if i % 2 == 0 else Color("#ffca65"), 1.15)
+		var ba := TAU * float(i) / 12.0
+		var bcol: Color = banner_colors[i % banner_colors.size()]
+		ring_box(27.35, ba, 3.15, 2.0, 2.8, 0.1, bcol)
+		ring_box(27.27, ba, 3.25, 0.62, 0.62, 0.12, Color("#fff4d8"), 0.45)
+		ring_box(27.31, ba, 4.62, 2.25, 0.16, 0.16, Color("#ffca65"), 0.8)
+		ring_box(27.35, ba, 1.62, 2.15, 0.26, 0.14, Color("#3a2f42"))
+	# 8 Feuerbecken zwischen Arena und Mauer
+	for i in range(8):
+		var fa := TAU * float(i) / 8.0 + PI / 8.0
+		ring_box(25.8, fa, 0.55, 0.9, 1.0, 0.9, Color("#5b4f58"))
+		ring_box(25.8, fa, 1.12, 1.15, 0.24, 1.15, Color("#352c3a"))
+		var flame_mesh := CylinderMesh.new()
+		flame_mesh.top_radius = 0.0
+		flame_mesh.bottom_radius = 0.36
+		flame_mesh.height = 1.05
+		flame_mesh.radial_segments = 6
+		var flame := solid(self, flame_mesh, Vector3(cos(fa) * 25.8, 1.78, sin(fa) * 25.8), Color("#ff9a3c"))
+		flame.material_override = Fx.toon_material(Color("#ff8a2e"), 1.55, 0.25, Color("#ffca65"), false)
+		var flame_inner_mesh := CylinderMesh.new()
+		flame_inner_mesh.top_radius = 0.0
+		flame_inner_mesh.bottom_radius = 0.18
+		flame_inner_mesh.height = 0.62
+		flame_inner_mesh.radial_segments = 6
+		var flame_inner := solid(self, flame_inner_mesh, Vector3(cos(fa) * 25.8, 1.72, sin(fa) * 25.8), Color("#ffe08a"))
+		flame_inner.material_override = Fx.toon_material(Color("#ffe38c"), 1.9, 0.0, Color("#ffca65"), false)
+		arena_flames.append({"node": flame, "base_y": 1.78, "phase": float(i) * 0.9})
+	# --- Tribünen (3 Ränge) mit Publikum
+	var crowd_colors := [Color("#69f6db"), Color("#ff668a"), Color("#ffca65"), Color("#c78bff"), Color("#fff0d8"), Color("#ff9a4f")]
+	var crowd_mats: Dictionary = {}
+	for c in crowd_colors:
+		crowd_mats[c] = Fx.toon_material(c, 0.55, 0.0, c, false)
+	var dot_mesh := BoxMesh.new()
+	dot_mesh.size = Vector3(0.30, 0.44, 0.30)
+	var tier_radii := [30.9, 33.7, 36.5]
+	for tier in range(3):
+		var tr: float = tier_radii[tier]
+		var top_y := 6.35 + tier * 2.1
+		var seg_w := TAU * tr / 24.0 * 1.04
+		for i in range(24):
+			var ta := TAU * float(i) / 24.0
+			var tone: Color = Color("#3f3449") if (i + tier) % 2 == 0 else Color("#473b51")
+			ring_box(tr, ta, top_y - 1.0, seg_w, 2.0, 2.75, tone)
+			ring_box(tr - 1.36, ta, top_y + 0.04, seg_w, 0.18, 0.28, Color("#7a6866"))
+			for k in range(3):
+				var da := ta + (float(k) - 1.0) * 0.075
+				var dot := MeshInstance3D.new()
+				dot.mesh = dot_mesh
+				var cc: Color = crowd_colors[(i * 5 + tier * 3 + k * 2) % crowd_colors.size()]
+				dot.material_override = crowd_mats[cc]
+				add_child(dot)
+				var rr := tr - 0.88 + float(k) * 0.32
+				dot.position = Vector3(cos(da) * rr, top_y + 0.64 + (0.07 if (i + k + tier) % 3 == 0 else 0.0), sin(da) * rr)
+				dot.rotation.y = -da
+	# Äußerer Pfeilerkranz mit Flammenschalen
+	for i in range(8):
+		var oa := TAU * float(i) / 8.0 + PI / 8.0
+		ring_box(38.2, oa, 5.6, 2.0, 11.2, 2.0, Color("#493d54"))
+		ring_box(38.2, oa, 11.35, 2.4, 0.35, 2.4, Color("#8b7a70"))
+		ring_box(38.2, oa, 12.0, 0.55, 0.9, 0.55, Color("#ffca65") if i % 2 == 0 else Color("#69f6db"), 1.2)
+	# --- Nordtor / Königsloge (Blickrichtung -z)
+	box(self, Vector3(-4.9, 4.1, -26.2), Vector3(1.8, 8.2, 1.8), Color("#8a7870"))
+	box(self, Vector3(4.9, 4.1, -26.2), Vector3(1.8, 8.2, 1.8), Color("#8a7870"))
+	box(self, Vector3(-4.9, 0.4, -26.2), Vector3(2.3, 0.8, 2.3), Color("#5f515c"))
+	box(self, Vector3(4.9, 0.4, -26.2), Vector3(2.3, 0.8, 2.3), Color("#5f515c"))
+	box(self, Vector3(0, 8.35, -26.2), Vector3(12.2, 1.6, 2.2), Color("#6b5a60"))
+	neon_box(Vector3(0, 7.45, -25.98), Vector3(9.6, 0.22, 0.18), Color("#ffca65"), 1.05)
+	neon_box(Vector3(0, 9.2, -25.95), Vector3(11.4, 0.18, 0.18), Color("#69f6db"), 0.85)
+	box(self, Vector3(0, 3.2, -27.25), Vector3(6.8, 6.4, 0.6), Color("#241c2e"))
+	# Gittertor + leuchtendes Siegel
+	for i in range(7):
+		var bx := -2.7 + float(i) * 0.9
+		neon_box(Vector3(bx, 3.2, -26.92), Vector3(0.14, 6.1, 0.12), Color("#6d5a64"), 0.15)
+	for row in range(3):
+		neon_box(Vector3(0, 1.0 + row * 2.1, -26.9), Vector3(6.4, 0.16, 0.12), Color("#8a6a4a"), 0.3)
+	var gate_ring := TorusMesh.new()
+	gate_ring.inner_radius = 1.55
+	gate_ring.outer_radius = 1.72
+	gate_ring.rings = 32
+	gate_ring.ring_segments = 6
+	var gate_sigil := solid(self, gate_ring, Vector3(0, 3.25, -26.86), Color("#ffca65"))
+	gate_sigil.rotation.x = PI / 2.0
+	gate_sigil.material_override = Fx.toon_material(Color("#ffca65"), 1.05, 0.2)
+	var gate_ring2 := TorusMesh.new()
+	gate_ring2.inner_radius = 2.35
+	gate_ring2.outer_radius = 2.46
+	gate_ring2.rings = 32
+	gate_ring2.ring_segments = 6
+	var gate_sigil2 := solid(self, gate_ring2, Vector3(0, 3.25, -26.86), Color("#69f6db"))
+	gate_sigil2.rotation.x = PI / 2.0
+	gate_sigil2.material_override = Fx.toon_material(Color("#69f6db"), 0.85, 0.2)
+	for i in range(8):
+		var sa := TAU * float(i) / 8.0
+		neon_box(Vector3(cos(sa) * 2.9, 3.25 + sin(sa) * 2.9, -26.88), Vector3(0.4, 0.16, 0.1), Color("#ff668a") if i % 2 == 0 else Color("#69f6db"), 0.9)
+	box(self, Vector3(0, 9.8, -28.4), Vector3(12.4, 2.0, 3.0), Color("#37263f"))
+	box(self, Vector3(0, 11.0, -28.4), Vector3(13.4, 0.4, 3.4), Color("#a08a70"))
+	neon_box(Vector3(0, 10.9, -26.86), Vector3(12.0, 0.16, 0.16), Color("#ff668a"), 1.0)
 	for side in [-1, 1]:
-		box(self, Vector3(side * 20.75, 1.2, 0), Vector3(0.5, 2.4, 42.5), Color("#1a2036"))
-		box(self, Vector3(0, 1.2, side * 20.75), Vector3(42.5, 2.4, 0.5), Color("#1a2036"))
-		neon_box(Vector3(side * 20.45, 0.05, 0), Vector3(0.12, 0.1, 42), Color("#42dacf"), 1.1)
-		neon_box(Vector3(0, 0.05, side * 20.45), Vector3(42, 0.1, 0.12), Color("#ff5279"), 1.1)
-		neon_box(Vector3(side * 20.46, 2.28, 0), Vector3(0.08, 0.08, 42), Color("#69f6db"), 0.8)
-		neon_box(Vector3(0, 2.28, side * 20.46), Vector3(42, 0.08, 0.08), Color("#ff668a"), 0.8)
-		for p in range(-16, 17, 8):
-			box(self, Vector3(side * 20.4, 0.9, float(p)), Vector3(0.22, 1.8, 0.9), Color("#2b3552"))
-			neon_box(Vector3(side * 20.2, 1.75, float(p)), Vector3(0.1, 0.14, 0.6), Color("#ffca65") if p % 16 == 0 else Color("#69f6db"), 0.9)
-			box(self, Vector3(float(p), 0.9, side * 20.4), Vector3(0.9, 1.8, 0.22), Color("#2b3552"))
-			neon_box(Vector3(float(p), 1.75, side * 20.2), Vector3(0.6, 0.14, 0.1), Color("#ff668a") if p % 16 == 0 else Color("#69f6db"), 0.9)
-	# Ecktürme
-	for corner in [Vector3(-20.7, 3.4, -20.7), Vector3(20.7, 3.4, 20.7), Vector3(-20.7, 3.4, 20.7), Vector3(20.7, 3.4, -20.7)]:
-		box(self, corner, Vector3(1.4, 6.8, 1.4), Color("#2b2d4f"))
-		neon_box(corner + Vector3(0, 3.5, 0), Vector3(1.7, 0.2, 1.7), Color("#ff5595"), 1.2)
-		neon_box(corner + Vector3(0, -1.2, 0), Vector3(1.5, 0.12, 1.5), Color("#69f6db"), 0.7)
-		box(self, corner + Vector3(0, 3.9, 0), Vector3(0.14, 1.0, 0.14), Color("#4a5680"))
-		neon_box(corner + Vector3(0, 4.45, 0), Vector3(0.3, 0.3, 0.3), Color("#ffca65"), 1.4)
-	# Skyline außerhalb der Arena
-	for i in range(22):
-		var angle := TAU * float(i) / 22.0 + 0.14
-		var radius := 29.0 + float((i * 7) % 5) * 1.7
-		var height := 6.5 + float((i * 13) % 11) * 0.95
-		var width := 3.2 + float((i * 5) % 4) * 0.55
-		var bx := cos(angle) * radius
-		var bz := sin(angle) * radius
-		box(self, Vector3(bx, height * 0.5, bz), Vector3(width, height, width * 0.85), Color("#10162b"))
-		box(self, Vector3(bx, height + 0.25, bz), Vector3(width * 0.9, 0.5, width * 0.75), Color("#181f3a"))
-		var accent: Color = Color("#69f6db") if i % 3 == 0 else (Color("#ff668a") if i % 3 == 1 else Color("#ffca65"))
-		neon_box(Vector3(bx, height - 0.4, bz), Vector3(width * 0.82, 0.12, width * 0.72), accent, 0.8)
-		for row in range(int(height / 2.6)):
-			var wy := 1.6 + row * 2.5
-			var window_tint: Color = Color("#2a4f6e") if (i + row) % 2 == 0 else Color("#52335e")
-			box(self, Vector3(bx, wy, bz), Vector3(width * 0.62, 0.16, width * 0.62), window_tint)
-	# Neonreklamen über der Skyline
-	var ads := [
-		["NEON", Vector3(-20.15, 1.75, -6), Color("#ff668a"), 92],
-		["BREAKERS", Vector3(20.15, 1.75, 6), Color("#69f6db"), 84],
-		["24H", Vector3(8, 4.4, -24), Color("#ffca65"), 96],
-		["VS", Vector3(-9, 4.6, -24), Color("#c78bff"), 110],
-	]
-	for ad in ads:
-		var tag := Label3D.new()
-		tag.text = String(ad[0])
-		tag.font_size = int(ad[3])
-		tag.pixel_size = 0.012
-		tag.modulate = Color(ad[2])
-		tag.outline_size = 18
-		tag.outline_modulate = Color("#0b1020")
-		tag.position = Vector3(ad[1])
-		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		add_child(tag)
-	# Hauptschild
+		neon_box(Vector3(side * 5.9, 3.2, -25.9), Vector3(0.4, 5.6, 0.16), Color("#ff668a") if side < 0 else Color("#69f6db"), 0.55)
+		box(self, Vector3(side * 7.8, 0.6, -25.6), Vector3(1.0, 1.2, 1.0), Color("#463b4d"))
+		var brazier_mesh := CylinderMesh.new()
+		brazier_mesh.top_radius = 0.0
+		brazier_mesh.bottom_radius = 0.42
+		brazier_mesh.height = 1.25
+		brazier_mesh.radial_segments = 6
+		var bf := solid(self, brazier_mesh, Vector3(side * 7.8, 1.95, -25.6), Color("#ff9a3c"))
+		bf.material_override = Fx.toon_material(Color("#ff8a2e"), 1.7, 0.25, Color("#ffca65"), false)
+		arena_flames.append({"node": bf, "base_y": 1.95, "phase": 1.2 if side < 0 else 2.8})
 	var sign_label := Label3D.new()
-	sign_label.text = "KUROGANE JUNCTION  /  GLITCH-STORM SECTOR"
-	sign_label.font_size = 46
-	sign_label.pixel_size = 0.0065
-	sign_label.modulate = Color("#ffd0e4")
-	sign_label.outline_size = 10
-	sign_label.outline_modulate = Color("#140d1e")
-	sign_label.position = Vector3(0, 2.05, -20.24)
+	sign_label.text = "KUROGANE COLOSSEUM"
+	sign_label.font_size = 36
+	sign_label.pixel_size = 0.008
+	sign_label.modulate = Color("#ffe2b8")
+	sign_label.outline_size = 12
+	sign_label.outline_modulate = Color("#221522")
+	sign_label.position = Vector3(0, 6.02, -26.82)
 	add_child(sign_label)
-	# Schwebende Neonpartikel
-	Fx.ambient_motes(self, Color("#69f6db"), 56, 8.0, 19.0)
-	Fx.ambient_motes(self, Color("#ff8ab5"), 32, 9.0, 17.0)
+	# --- Himmel: großer Vollmond, Sterne
+	var moon_mesh := SphereMesh.new()
+	moon_mesh.radius = 6.5
+	moon_mesh.height = 13.0
+	moon_mesh.radial_segments = 28
+	moon_mesh.rings = 14
+	var moon := solid(self, moon_mesh, Vector3(-15.0, 11.4, -48.0), Color("#ffe9c2"))
+	moon.material_override = Fx.toon_material(Color("#ffeccb"), 0.95, 0.0, Color("#ffeccb"), false)
+	var star_colors := [Color("#fff4dc"), Color("#9ff4ff"), Color("#ffb7d0")]
+	for i in range(28):
+		var az := -2.45 + float(i) * 0.065
+		var dist := 52.0 + float((i * 7) % 5) * 2.0
+		var sy := 8.5 + float((i * 11) % 9) * 0.9
+		var col: Color = star_colors[i % star_colors.size()]
+		var star := neon_box(Vector3(cos(az) * dist, sy, sin(az) * dist), Vector3(0.16, 0.16, 0.16), col, 1.25)
+		star.material_override = Fx.toon_material(col, 1.25, 0.0, col, false)
+	# Schwebende Partikel (Glut + Magie)
+	Fx.ambient_motes(self, Color("#ffd27a"), 46, 8.0, 19.0)
+	Fx.ambient_motes(self, Color("#78f2e6"), 34, 9.0, 17.0)
 
 func build_loot() -> void:
 	weapons = {}
@@ -2206,6 +2346,18 @@ func _update_visuals(delta: float) -> void:
 		bounty_ring.position = Vector3(float(bounty_fighter.pos.x), 0.12, float(bounty_fighter.pos.z))
 		var pulse := 0.85 + 0.15 * sin(elapsed * 6.0)
 		bounty_ring.scale = Vector3(pulse, 1.0, pulse)
+	# Kolosseum: schwebende Magiekristalle + Flammen flackern
+	for crystal in arena_crystals:
+		var cnode: Node3D = crystal.node
+		if is_instance_valid(cnode):
+			cnode.position.y = float(crystal.base_y) + sin(elapsed * 1.9 + float(crystal.phase)) * 0.22
+			cnode.rotation.y = cnode.rotation.y + delta * 0.9
+	for flame_entry in arena_flames:
+		var fnode: Node3D = flame_entry.node
+		if is_instance_valid(fnode):
+			var flicker := 1.0 + 0.14 * sin(elapsed * 9.0 + float(flame_entry.phase)) + 0.06 * sin(elapsed * 17.0 + float(flame_entry.phase) * 2.0)
+			fnode.scale = Vector3(1.0, flicker, 1.0)
+			fnode.position.y = float(flame_entry.base_y) + (flicker - 1.0) * 0.35
 	# Storm-Ring
 	storm_ring.position = Vector3(0.0, 0.05, 0.0)
 	storm_ring.scale = Vector3(storm_radius, 1.0, storm_radius)
@@ -2240,11 +2392,11 @@ func _update_visuals(delta: float) -> void:
 				has_focus = true
 				break
 	if has_focus and camera != null:
-		var desired := focus_pos + camera_heading * 12.0 + Vector3.UP * 10.0
+		var desired := focus_pos + camera_heading * 13.5 + Vector3.UP * 7.4
 		if impact > 0.01:
 			desired += Vector3(sin(elapsed * 83.0), cos(elapsed * 71.0), sin(elapsed * 59.0)) * impact * 0.22
 		camera.position = camera.position.lerp(desired, clampf(delta * 6.0, 0.0, 1.0)) if delta > 0.0 else desired
-		camera.look_at(focus_pos + Vector3.UP * 0.9, Vector3.UP)
+		camera.look_at(focus_pos + Vector3.UP * 1.5, Vector3.UP)
 		if delta == 0.0:
 			camera.position = desired
-			camera.look_at(focus_pos + Vector3.UP * 0.9, Vector3.UP)
+			camera.look_at(focus_pos + Vector3.UP * 1.5, Vector3.UP)
