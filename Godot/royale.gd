@@ -9,6 +9,7 @@ const Roster = preload("res://roster.gd")
 const TOON = preload("res://toon.gdshader")
 const RoyaleHUD = preload("res://royale_hud.gd")
 const ProfileScript = preload("res://profile.gd")
+const Fx = preload("res://fx.gd")
 
 enum Mode { SOLO, DUOS, TRIOS }
 const TEAM_SIZE := [1, 2, 3]
@@ -125,6 +126,7 @@ func _ready() -> void:
 	audio = get_node_or_null("/root/Audio")
 	if audio != null:
 		audio.start_music()
+	Fx.add_environment(self)
 	build_arena()
 	build_loot()
 	flash = Node3D.new()
@@ -133,24 +135,28 @@ func _ready() -> void:
 		var angle := TAU * index / 8.0
 		var spark := box(flash, Vector3(cos(angle), sin(angle), 0.1) * 0.42, Vector3(0.4, 0.045, 0.045), Color("#ffd577"))
 		spark.rotation.z = angle
+		spark.material_override = Fx.toon_material(Color("#ffe08a"), 1.6, 0.0)
 	var ring := TorusMesh.new()
 	ring.inner_radius = 0.76
 	ring.outer_radius = 0.86
 	ring.rings = 24
 	ring.ring_segments = 8
 	bounty_ring = solid(self, ring, Vector3.ZERO, Color("#ffca65"))
+	bounty_ring.material_override = Fx.toon_material(Color("#ffca65"), 1.2, 0.2)
 	bounty_ring.visible = false
 	var storm_shape := TorusMesh.new()
 	storm_shape.inner_radius = 0.985
 	storm_shape.outer_radius = 1.0
 	storm_shape.rings = 64
 	storm_ring = solid(self, storm_shape, Vector3.UP * 0.05, Color("#f24592"))
+	storm_ring.material_override = Fx.toon_material(Color("#f24592"), 1.25, 0.3)
 	camera = Camera3D.new()
 	add_child(camera)
-	camera.fov = 60.0
+	camera.fov = 58.0
 	camera.make_current()
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
+	Fx.add_vignette(overlay, 0.58)
 	hud.royale = self
 	overlay.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -582,10 +588,7 @@ func box(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInstan
 	var shape := BoxMesh.new()
 	shape.size = size
 	part.mesh = shape
-	var material := ShaderMaterial.new()
-	material.shader = TOON
-	material.set_shader_parameter("ink", color)
-	part.material_override = material
+	part.material_override = Fx.toon_material(color)
 	parent.add_child(part)
 	part.position = at
 	return part
@@ -593,10 +596,7 @@ func box(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInstan
 func solid(parent: Node3D, shape: PrimitiveMesh, at: Vector3, color: Color) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
 	part.mesh = shape
-	var material := ShaderMaterial.new()
-	material.shader = TOON
-	material.set_shader_parameter("ink", color)
-	part.material_override = material
+	part.material_override = Fx.toon_material(color)
 	parent.add_child(part)
 	part.position = at
 	return part
@@ -628,7 +628,26 @@ func make_rig(color: Color) -> Node3D:
 		arm.rotation.x = -0.4
 		var fist := capsule(model, Vector3(side * 0.36, 1.24, 0.31), 0.145, 0.32, color)
 		fist.name = "LeftGlove" if side < 0 else "RightGlove"
+	var visor := box(model, Vector3(0, 1.79, 0.218), Vector3(0.24, 0.05, 0.04), color.lightened(0.45))
+	visor.material_override = Fx.toon_material(color.lightened(0.55), 1.5, 0.0, color)
+	var foot := TorusMesh.new()
+	foot.inner_radius = 0.5
+	foot.outer_radius = 0.6
+	foot.rings = 20
+	foot.ring_segments = 6
+	var foot_ring := solid(model, foot, Vector3(0, 0.045, 0), color.lightened(0.15))
+	foot_ring.material_override = Fx.toon_material(color, 0.85, 0.15, color.lightened(0.3))
 	return model
+
+func neon_box(at: Vector3, size: Vector3, color: Color, emission := 1.15) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	var shape := BoxMesh.new()
+	shape.size = size
+	part.mesh = shape
+	part.material_override = Fx.toon_material(color, emission, 0.2)
+	add_child(part)
+	part.position = at
+	return part
 
 func label3d(parent: Node3D, at: Vector3, text: String, color: Color, size := 26) -> Label3D:
 	var tag := Label3D.new()
@@ -636,6 +655,8 @@ func label3d(parent: Node3D, at: Vector3, text: String, color: Color, size := 26
 	tag.font_size = size
 	tag.pixel_size = 0.007
 	tag.modulate = color
+	tag.outline_size = 8
+	tag.outline_modulate = Color("#0b1020")
 	tag.position = at
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	parent.add_child(tag)
@@ -666,29 +687,97 @@ func weapon_scale(key: String) -> Vector3:
 	return Vector3.ONE
 
 func build_arena() -> void:
-	box(self, Vector3(0, -0.22, 0), Vector3(44, 0.4, 44), Color("#263045"))
+	# Bodenplatten
+	box(self, Vector3(0, -0.22, 0), Vector3(46, 0.4, 46), Color("#1b2235"))
 	for x in range(-20, 21, 4):
 		for z in range(-20, 21, 4):
-			var tone := Color("#343d50") if (int(x / 4) + int(z / 4)) % 2 == 0 else Color("#2f384b")
+			var tone := Color("#333d58") if (int(x / 4) + int(z / 4)) % 2 == 0 else Color("#2b344b")
 			box(self, Vector3(x, -0.045, z), Vector3(3.94, 0.09, 3.94), tone)
-	for side in [-1, 1]:
-		box(self, Vector3(side * 20.75, 1.2, 0), Vector3(0.5, 2.4, 42.5), Color("#1d2238"))
-		box(self, Vector3(0, 1.2, side * 20.75), Vector3(42.5, 2.4, 0.5), Color("#1d2238"))
-		box(self, Vector3(side * 20.45, 0.05, 0), Vector3(0.12, 0.1, 42), Color("#42dacf"))
-		box(self, Vector3(0, 0.05, side * 20.45), Vector3(42, 0.1, 0.12), Color("#ff5279"))
-	for corner in [Vector3(-20.7, 3.4, -20.7), Vector3(20.7, 3.4, 20.7), Vector3(-20.7, 3.4, 20.7), Vector3(20.7, 3.4, -20.7)]:
-		box(self, corner, Vector3(1.4, 6.8, 1.4), Color("#303152"))
-		box(self, corner + Vector3(0, 3.5, 0), Vector3(1.7, 0.2, 1.7), Color("#ff5595"))
-	# Mittelmarkierung (Arena-Mitte)
+	# Neon-Fugen auf dem Boden
+	var line_teal := Color("#2f7f8c")
+	var line_pink := Color("#8a3558")
+	for line in range(-20, 21, 4):
+		var tint: Color = line_teal if int(line / 4) % 2 == 0 else line_pink
+		neon_box(Vector3(line, 0.006, 0), Vector3(0.045, 0.012, 41.6), tint, 0.55)
+		neon_box(Vector3(0, 0.006, line), Vector3(41.6, 0.012, 0.045), tint, 0.55)
+	# Mittelring & Emblem
+	var center_ring := TorusMesh.new()
+	center_ring.inner_radius = 4.86
+	center_ring.outer_radius = 4.98
+	center_ring.rings = 48
+	center_ring.ring_segments = 6
+	var cr := solid(self, center_ring, Vector3(0, 0.035, 0), Color("#69f6db"))
+	cr.material_override = Fx.toon_material(Color("#69f6db"), 0.9, 0.15)
 	for dir in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
-		box(self, dir * 2.0 + Vector3.UP * 0.03, Vector3(0.18, 0.06, 1.2) if dir.x != 0 else Vector3(1.2, 0.06, 0.18), Color("#69f6db"))
-	var sign := Label3D.new()
-	sign.text = "KUROGANE JUNCTION  /  GLITCH-STORM SECTOR"
-	sign.font_size = 64
-	sign.pixel_size = 0.007
-	sign.modulate = Color("#ffc0db")
-	sign.position = Vector3(0, 4.4, -20.3)
-	add_child(sign)
+		neon_box(dir * 2.0 + Vector3.UP * 0.03, Vector3(0.18, 0.06, 1.2) if dir.x != 0 else Vector3(1.2, 0.06, 0.18), Color("#69f6db"), 1.0)
+	# Wände mit Leuchtstreifen und Pylonen
+	for side in [-1, 1]:
+		box(self, Vector3(side * 20.75, 1.2, 0), Vector3(0.5, 2.4, 42.5), Color("#1a2036"))
+		box(self, Vector3(0, 1.2, side * 20.75), Vector3(42.5, 2.4, 0.5), Color("#1a2036"))
+		neon_box(Vector3(side * 20.45, 0.05, 0), Vector3(0.12, 0.1, 42), Color("#42dacf"), 1.1)
+		neon_box(Vector3(0, 0.05, side * 20.45), Vector3(42, 0.1, 0.12), Color("#ff5279"), 1.1)
+		neon_box(Vector3(side * 20.46, 2.28, 0), Vector3(0.08, 0.08, 42), Color("#69f6db"), 0.8)
+		neon_box(Vector3(0, 2.28, side * 20.46), Vector3(42, 0.08, 0.08), Color("#ff668a"), 0.8)
+		for p in range(-16, 17, 8):
+			box(self, Vector3(side * 20.4, 0.9, float(p)), Vector3(0.22, 1.8, 0.9), Color("#2b3552"))
+			neon_box(Vector3(side * 20.2, 1.75, float(p)), Vector3(0.1, 0.14, 0.6), Color("#ffca65") if p % 16 == 0 else Color("#69f6db"), 0.9)
+			box(self, Vector3(float(p), 0.9, side * 20.4), Vector3(0.9, 1.8, 0.22), Color("#2b3552"))
+			neon_box(Vector3(float(p), 1.75, side * 20.2), Vector3(0.6, 0.14, 0.1), Color("#ff668a") if p % 16 == 0 else Color("#69f6db"), 0.9)
+	# Ecktürme
+	for corner in [Vector3(-20.7, 3.4, -20.7), Vector3(20.7, 3.4, 20.7), Vector3(-20.7, 3.4, 20.7), Vector3(20.7, 3.4, -20.7)]:
+		box(self, corner, Vector3(1.4, 6.8, 1.4), Color("#2b2d4f"))
+		neon_box(corner + Vector3(0, 3.5, 0), Vector3(1.7, 0.2, 1.7), Color("#ff5595"), 1.2)
+		neon_box(corner + Vector3(0, -1.2, 0), Vector3(1.5, 0.12, 1.5), Color("#69f6db"), 0.7)
+		box(self, corner + Vector3(0, 3.9, 0), Vector3(0.14, 1.0, 0.14), Color("#4a5680"))
+		neon_box(corner + Vector3(0, 4.45, 0), Vector3(0.3, 0.3, 0.3), Color("#ffca65"), 1.4)
+	# Skyline außerhalb der Arena
+	for i in range(22):
+		var angle := TAU * float(i) / 22.0 + 0.14
+		var radius := 29.0 + float((i * 7) % 5) * 1.7
+		var height := 6.5 + float((i * 13) % 11) * 0.95
+		var width := 3.2 + float((i * 5) % 4) * 0.55
+		var bx := cos(angle) * radius
+		var bz := sin(angle) * radius
+		box(self, Vector3(bx, height * 0.5, bz), Vector3(width, height, width * 0.85), Color("#10162b"))
+		box(self, Vector3(bx, height + 0.25, bz), Vector3(width * 0.9, 0.5, width * 0.75), Color("#181f3a"))
+		var accent: Color = Color("#69f6db") if i % 3 == 0 else (Color("#ff668a") if i % 3 == 1 else Color("#ffca65"))
+		neon_box(Vector3(bx, height - 0.4, bz), Vector3(width * 0.82, 0.12, width * 0.72), accent, 0.8)
+		for row in range(int(height / 2.6)):
+			var wy := 1.6 + row * 2.5
+			var window_tint: Color = Color("#2a4f6e") if (i + row) % 2 == 0 else Color("#52335e")
+			box(self, Vector3(bx, wy, bz), Vector3(width * 0.62, 0.16, width * 0.62), window_tint)
+	# Neonreklamen über der Skyline
+	var ads := [
+		["九鉄", Vector3(-14, 8.2, -27), Color("#ff668a"), 150],
+		["NEON", Vector3(11, 10.4, -28), Color("#69f6db"), 120],
+		["BREAKERS", Vector3(0, 7.2, -30), Color("#ffca65"), 110],
+		["24H", Vector3(-29, 9.0, 4), Color("#c78bff"), 120],
+		["廃墟", Vector3(29, 8.4, -5), Color("#69f6db"), 130],
+	]
+	for ad in ads:
+		var tag := Label3D.new()
+		tag.text = String(ad[0])
+		tag.font_size = int(ad[3])
+		tag.pixel_size = 0.012
+		tag.modulate = Color(ad[2])
+		tag.outline_size = 18
+		tag.outline_modulate = Color("#0b1020")
+		tag.position = Vector3(ad[1])
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		add_child(tag)
+	# Hauptschild
+	var sign_label := Label3D.new()
+	sign_label.text = "KUROGANE JUNCTION  /  GLITCH-STORM SECTOR"
+	sign_label.font_size = 46
+	sign_label.pixel_size = 0.0065
+	sign_label.modulate = Color("#ffd0e4")
+	sign_label.outline_size = 10
+	sign_label.outline_modulate = Color("#140d1e")
+	sign_label.position = Vector3(0, 2.05, -20.24)
+	add_child(sign_label)
+	# Schwebende Neonpartikel
+	Fx.ambient_motes(self, Color("#69f6db"), 56, 8.0, 19.0)
+	Fx.ambient_motes(self, Color("#ff8ab5"), 32, 9.0, 17.0)
 
 func build_loot() -> void:
 	weapons = {}
@@ -998,6 +1087,8 @@ func _eliminate(f: Dictionary, attacker, cause: String) -> void:
 		return
 	var had_bounty: bool = bool(f.bounty)
 	_spawn_popup(f.pos, "K.O.!", Color("#ff668a"))
+	if _flat_dist(f.pos, player.pos) < 16.0:
+		_burst(f.pos + Vector3.UP * 1.1, Color("#ff668a"), 28, 9.5, 0.7)
 	f.eliminated = true
 	f.alive = false
 	f.downed = false
@@ -1187,6 +1278,7 @@ func _try_action(f: Dictionary, cmd: String, direction: Vector3) -> bool:
 			f.dash_dir = direction.normalized() if direction.length() > 0.05 else f.facing
 			if f.is_player:
 				_sfx("dash")
+				_burst(f.pos + Vector3.UP * 0.7, Color("#69f6db"), 9, 3.2, 0.3)
 			_start_move(f, "Dash")
 			return true
 		"throw":
@@ -1280,6 +1372,7 @@ func _try_overdrive(f: Dictionary) -> bool:
 		f.parry_ready = String(od.finisher) == "Silent Frame"
 		if f.is_player:
 			_sfx("overdrive")
+			_burst(f.pos + Vector3.UP * 1.2, Color("#ffca65"), 24, 8.5, 0.6)
 			_notice(String(od.name).to_upper() + " AKTIV")
 		return true
 	return false
@@ -1376,6 +1469,7 @@ func _try_pickup(f: Dictionary) -> bool:
 				_collect_weapon(f, key)
 				if f.is_player:
 					_sfx("pickup")
+					_burst(f.pos + Vector3.UP * 0.9, Color(Roster.WEAPONS[key].color), 12, 4.5, 0.4)
 				return true
 	for key in pods.keys():
 		var pod: Dictionary = pods[key]
@@ -1383,6 +1477,7 @@ func _try_pickup(f: Dictionary) -> bool:
 			_activate_buff(f, key)
 			if f.is_player:
 				_sfx("pickup")
+				_burst(f.pos + Vector3.UP * 0.9, buff_color(key), 12, 4.5, 0.4)
 			return true
 	return false
 
@@ -1591,6 +1686,7 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			flash_at = Vector3(float(target.pos.x), 1.35, float(target.pos.z))
 			if target.is_player or attacker.is_player or _flat_dist(target.pos, player.pos) < 8.0:
 				_sfx("parry")
+				_burst(target.pos + Vector3.UP * 1.2, Color("#69f6db"), 24, 8.5, 0.5)
 			_spawn_popup(target.pos, "PARRY!", Color("#69f6db"))
 			_add_feed("%s  PARRY!  (%s)" % [String(target.label), String(attacker.label)], Color("#69f6db"))
 			if target.is_player:
@@ -1607,6 +1703,7 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			flash_at = Vector3(float(target.pos.x) + float(target.facing.x) * 0.5, 1.25, float(target.pos.z) + float(target.facing.z) * 0.5)
 			if target.is_player or attacker.is_player or _flat_dist(target.pos, player.pos) < 8.0:
 				_sfx("block")
+				_burst(target.pos + Vector3.UP * 1.1, Color("#ffca65"), 9, 4.5, 0.3)
 			attacker.freeze = float(data[4]) / 60.0
 			if float(target.guard_meter) <= 0.0:
 				target.blocking = false
@@ -1717,6 +1814,7 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 	flash_at = Vector3(float(target.pos.x), float(target.pos.y) + 1.3, float(target.pos.z))
 	if attacker.is_player or target.is_player or _flat_dist(target.pos, player.pos) < 8.0:
 		_sfx("heavy" if heavy else "punch")
+		_burst(target.pos + Vector3.UP * 1.2, Color("#ff668a") if heavy else Color("#ffd577"), 20 if heavy else 11, 8.5 if heavy else 5.5, 0.48 if heavy else 0.36)
 	if int(target.hp) > 0 and (heavy or actual >= 80):
 		var words := ["BAM!", "POW!", "CRACK!", "SLAM!", "ZAP!", "WHAM!"]
 		_spawn_popup(target.pos, String(words[rng.randi() % words.size()]), Color("#ffd577") if not heavy else Color("#ff668a"))
@@ -1929,6 +2027,9 @@ func _notice(text: String) -> void:
 func _sfx(key: String) -> void:
 	if audio != null:
 		audio.play_sfx(key)
+
+func _burst(pos: Vector3, color: Color, count := 12, speed := 6.0, lifetime := 0.42) -> void:
+	Fx.burst(self, pos, color, count, speed, lifetime)
 
 func _spawn_popup(pos: Vector3, text: String, tint: Color) -> void:
 	var label := Label3D.new()

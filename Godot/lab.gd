@@ -1,6 +1,7 @@
 extends Node3D
 
 const Roster = preload("res://roster.gd")
+const Fx = preload("res://fx.gd")
 
 # Startup, active, recovery, damage, hit stop.
 # Waffen-Moves (Weapon Light/Heavy/Break) holen ihre Werte aus roster.gd.
@@ -150,6 +151,7 @@ func _ready() -> void:
 	audio = get_node_or_null("/root/Audio")
 	if audio != null:
 		audio.start_music()
+	Fx.add_environment(self)
 	build_courtyard()
 	fighter = robot(Color("#49f0e2"), false)
 	dummy = robot(Color("#ff547e"), true)
@@ -186,6 +188,7 @@ func _ready() -> void:
 	camera.make_current()
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
+	Fx.add_vignette(overlay, 0.55)
 	hud.lab = self
 	overlay.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -282,10 +285,7 @@ func box(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInstan
 	var shape := BoxMesh.new()
 	shape.size = size
 	part.mesh = shape
-	var material := ShaderMaterial.new()
-	material.shader = TOON
-	material.set_shader_parameter("ink", color)
-	part.material_override = material
+	part.material_override = Fx.toon_material(color)
 	parent.add_child(part)
 	part.position = at
 	return part
@@ -330,10 +330,7 @@ func ground_height(at: Vector3) -> float:
 func solid(parent: Node3D, shape: PrimitiveMesh, at: Vector3, color: Color) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
 	part.mesh = shape
-	var material := ShaderMaterial.new()
-	material.shader = TOON
-	material.set_shader_parameter("ink", color)
-	part.material_override = material
+	part.material_override = Fx.toon_material(color)
 	parent.add_child(part)
 	part.position = at
 	return part
@@ -367,6 +364,17 @@ func robot(color: Color, armored: bool) -> Node3D:
 		var fist := capsule(model, Vector3(side * 0.36, 1.24, 0.31), 0.145, 0.32, color)
 		fist.name = "LeftGlove" if side < 0 else "RightGlove"
 		fist.set_meta("accent", true)
+	var visor := box(model, Vector3(0, 1.79, 0.218), Vector3(0.24, 0.05, 0.04), color.lightened(0.45))
+	visor.material_override = Fx.toon_material(color.lightened(0.55), 1.5, 0.0, color)
+	visor.set_meta("accent", true)
+	var foot := TorusMesh.new()
+	foot.inner_radius = 0.5
+	foot.outer_radius = 0.6
+	foot.rings = 20
+	foot.ring_segments = 6
+	var foot_ring := solid(model, foot, Vector3(0, 0.045, 0), color.lightened(0.15))
+	foot_ring.material_override = Fx.toon_material(color, 0.85, 0.15, color.lightened(0.3))
+	foot_ring.set_meta("accent_dark", true)
 	return model
 
 func recolor_rig(model: Node3D, accent: Color) -> void:
@@ -382,6 +390,8 @@ func label3d(parent: Node3D, at: Vector3, text: String, color: Color, size := 28
 	tag.font_size = size
 	tag.pixel_size = 0.006
 	tag.modulate = color
+	tag.outline_size = 8
+	tag.outline_modulate = Color("#0b1020")
 	tag.position = at
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	parent.add_child(tag)
@@ -509,8 +519,12 @@ func _sfx(key: String) -> void:
 	if audio != null:
 		audio.play_sfx(key)
 
+func _burst(pos: Vector3, color: Color, count := 14, speed := 7.0, lifetime := 0.45) -> void:
+	Fx.burst(self, pos, color, count, speed, lifetime)
+
 func register_ko() -> void:
 	_sfx("ko")
+	_burst(dummy.position + Vector3.UP * 1.1, Color("#ff668a"), 26, 9.0, 0.65)
 	bloodrush = mini(5, bloodrush + 1)
 	player_hp = mini(1000, player_hp + 120)
 	defense_notice = "BLUTRAUSCH x%d  +120 HP" % bloodrush
@@ -989,6 +1003,7 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 			impact = 1.0
 			flash_at = dummy.position + Vector3.UP * 1.24
 			_sfx("heavy" if int(data[4]) >= 4 else "punch")
+			_burst(dummy.position + Vector3.UP * 1.24, Color("#ff668a") if int(data[4]) >= 4 else Color("#ffd577"), 20 if int(data[4]) >= 4 else 11, 8.5 if int(data[4]) >= 4 else 5.5, 0.48 if int(data[4]) >= 4 else 0.36)
 			enemy_tick = 0
 			if kind not in ["rush", "multi"]:
 				enemy_stagger = maxi(enemy_stagger, 14)
@@ -1268,6 +1283,7 @@ func resolve_opponent_hit(toward: Vector3) -> void:
 		flow = mini(100, flow + 12)
 		freeze = 4
 		_sfx("parry")
+		_burst(fighter.position + Vector3.UP * 1.2, Color("#69f6db"), 24, 8.5, 0.5)
 		defense_notice = "PARRY — J für Konter"
 		if char_name == "Ren":
 			guard_meter = mini(100, guard_meter + 6)
@@ -1277,6 +1293,7 @@ func resolve_opponent_hit(toward: Vector3) -> void:
 			defense_notice = "PARRY — KLARER BLICK"
 	elif front_block:
 		_sfx("block")
+		_burst(fighter.position + Vector3.UP * 1.1, Color("#ffca65"), 9, 4.5, 0.3)
 		guard_meter = maxi(0, guard_meter - (30 if enemy_heavy else 12))
 		defense_notice = "GEBLOCKT — " + special_name if special_name != "" else "GEBLOCKT"
 		if char_name == "Mora" and enemy_heavy:

@@ -183,7 +183,7 @@ func _draw() -> void:
 			draw_circle(point, 4.0 if f.is_player else 3.0, tint)
 		if bool(f.bounty):
 			draw_arc(point, 6.5, 0.0, TAU, 12, GOLD, 1.5)
-	caption(map_x + 2, map_y + map_size + 20, "R Neustart · L Block/Parry · T Relay", 10, MUTED)
+	caption(map_x + 2, map_y + map_size + 21, "R · L Block · T Relay", 10, MUTED)
 	# --- Markierungen über den Kämpfern
 	for f in royale.fighters:
 		if bool(f.eliminated):

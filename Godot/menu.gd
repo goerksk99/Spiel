@@ -10,6 +10,8 @@ const TEAL := Color("#69f6db")
 const PINK := Color("#ff668a")
 const GOLD := Color("#ffca65")
 const MUTED := Color("#becbda")
+const CARD_Y := 174.0
+const CARD_H := 342.0
 var face := SystemFont.new()
 var hover := ""
 var hover_rect := Rect2()
@@ -25,47 +27,83 @@ func _ready() -> void:
 	audio = get_node_or_null("/root/Audio")
 	if audio != null:
 		audio.start_music()
+	var theme := make_button_theme()
 	var royale_btn := Button.new()
 	royale_btn.text = "BATTLE ROYALE"
-	royale_btn.position = Vector2(80, 516)
-	royale_btn.size = Vector2(280, 54)
-	royale_btn.add_theme_font_size_override("font_size", 16)
+	royale_btn.position = Vector2(80, 522)
+	royale_btn.size = Vector2(280, 46)
+	royale_btn.add_theme_font_size_override("font_size", 15)
 	royale_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://royale.tscn"))
+	royale_btn.theme = theme
 	add_child(royale_btn)
 	menu_buttons.append(royale_btn)
 	var lab_btn := Button.new()
 	lab_btn.text = "COMBAT LAB"
-	lab_btn.position = Vector2(372, 516)
-	lab_btn.size = Vector2(200, 54)
-	lab_btn.add_theme_font_size_override("font_size", 15)
+	lab_btn.position = Vector2(372, 522)
+	lab_btn.size = Vector2(200, 46)
+	lab_btn.add_theme_font_size_override("font_size", 14)
 	lab_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://lab.tscn"))
+	lab_btn.theme = theme
 	add_child(lab_btn)
 	menu_buttons.append(lab_btn)
 	var host_btn := Button.new()
 	host_btn.text = "ONLINE HOSTEN"
-	host_btn.position = Vector2(584, 516)
-	host_btn.size = Vector2(180, 54)
-	host_btn.add_theme_font_size_override("font_size", 14)
+	host_btn.position = Vector2(584, 522)
+	host_btn.size = Vector2(180, 46)
+	host_btn.add_theme_font_size_override("font_size", 13)
 	host_btn.pressed.connect(start_host)
+	host_btn.theme = theme
 	add_child(host_btn)
 	menu_buttons.append(host_btn)
 	var join_btn := Button.new()
 	join_btn.text = "JOIN"
-	join_btn.position = Vector2(776, 516)
-	join_btn.size = Vector2(110, 54)
-	join_btn.add_theme_font_size_override("font_size", 15)
+	join_btn.position = Vector2(776, 522)
+	join_btn.size = Vector2(110, 46)
+	join_btn.add_theme_font_size_override("font_size", 14)
 	join_btn.pressed.connect(start_join)
+	join_btn.theme = theme
 	add_child(join_btn)
 	menu_buttons.append(join_btn)
 	var quit_btn := Button.new()
 	quit_btn.text = "BEENDEN"
-	quit_btn.position = Vector2(898, 516)
-	quit_btn.size = Vector2(122, 54)
-	quit_btn.add_theme_font_size_override("font_size", 14)
+	quit_btn.position = Vector2(898, 522)
+	quit_btn.size = Vector2(122, 46)
+	quit_btn.add_theme_font_size_override("font_size", 13)
 	quit_btn.pressed.connect(func() -> void: get_tree().quit())
+	quit_btn.theme = theme
 	add_child(quit_btn)
 	menu_buttons.append(quit_btn)
 	royale_btn.grab_focus()
+
+func make_box(bg: Color, border: Color, width := 2) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = bg
+	box.border_color = border
+	box.border_width_left = width
+	box.border_width_top = width
+	box.border_width_right = width
+	box.border_width_bottom = width
+	box.corner_radius_top_left = 5
+	box.corner_radius_top_right = 5
+	box.corner_radius_bottom_left = 5
+	box.corner_radius_bottom_right = 5
+	box.content_margin_left = 16.0
+	box.content_margin_right = 16.0
+	box.content_margin_top = 10.0
+	box.content_margin_bottom = 10.0
+	return box
+
+func make_button_theme() -> Theme:
+	var theme := Theme.new()
+	theme.set_stylebox("normal", "Button", make_box(Color("#121a2e"), Color("#34425c")))
+	theme.set_stylebox("hover", "Button", make_box(Color("#1b2b44"), TEAL))
+	theme.set_stylebox("pressed", "Button", make_box(Color("#0d1526"), PINK))
+	theme.set_stylebox("focus", "Button", make_box(Color(0.08, 0.13, 0.22, 0.9), GOLD))
+	theme.set_color("font_color", "Button", Color("#e8eef7"))
+	theme.set_color("font_hover_color", "Button", Color.WHITE)
+	theme.set_color("font_pressed_color", "Button", PINK)
+	theme.set_color("font_focus_color", "Button", GOLD)
+	return theme
 
 func start_host() -> void:
 	var net = get_node_or_null("/root/Net")
@@ -106,7 +144,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func card_at(index: int) -> Rect2:
 	var w: float = size.x
 	var card_w := (w - 160.0 - 4 * 14.0) / 5.0
-	return Rect2(80.0 + index * (card_w + 14.0), 190.0, card_w, 296.0)
+	return Rect2(80.0 + index * (card_w + 14.0), CARD_Y, card_w, CARD_H)
 
 func pick_char(index: int) -> void:
 	if index < 0 or index >= Roster.CHARS.size():
@@ -173,16 +211,16 @@ func _draw() -> void:
 	caption(84, 154, "Enter = Royale · L = Lab · H = Hosten · C = Join · M = Musik · Esc = Beenden", 13, MUTED)
 	# Profil (Meta-Progression & Kosmetik)
 	var stats: Dictionary = profile.stats()
-	plate(w - 438, 84, 364, 104, Color("#121a2eee"))
-	caption(w - 424, 108, "PROFIL", 14, GOLD)
-	caption(w - 424, 128, "Matches %d · Siege %d (%.0f%%) · Top 3 %d" % [int(stats.matches), int(stats.wins), profile.win_rate(), int(stats.top3)], 11, Color.WHITE)
-	caption(w - 424, 146, "K.O.s %d · Schaden %d · Beste Platzierung %d" % [int(stats.kos), int(stats.damage), int(stats.best_place)], 11, MUTED)
+	plate(w - 438, 72, 364, 96, Color("#121a2eee"))
+	caption(w - 424, 94, "PROFIL", 13, GOLD)
+	caption(w - 424, 112, "Matches %d · Siege %d (%.0f%%) · Top 3 %d" % [int(stats.matches), int(stats.wins), profile.win_rate(), int(stats.top3)], 10, Color.WHITE)
+	caption(w - 424, 129, "K.O.s %d · Schaden %d · Beste Platzierung %d" % [int(stats.kos), int(stats.damage), int(stats.best_place)], 10, MUTED)
 	var sel: String = profile.last_char()
-	caption(w - 424, 166, "GEWÄHLT: %s · %s · LV %d" % [sel.to_upper(), profile.palette_name(sel, profile.palette_index(sel)), profile.level_of(sel)], 11, TEAL)
+	caption(w - 424, 146, "GEWÄHLT: %s · %s · LV %d" % [sel.to_upper(), profile.palette_name(sel, profile.palette_index(sel)), profile.level_of(sel)], 10, TEAL)
 	if host_status != "":
-		caption(w - 424, 183, host_status, 10, PINK)
+		caption(w - 424, 162, host_status, 9, PINK)
 	elif get_node_or_null("/root/Net") != null and get_node("/root/Net").is_host:
-		caption(w - 424, 183, "HOST AKTIV — PORT 7777", 10, GOLD)
+		caption(w - 424, 162, "HOST AKTIV — PORT 7777", 9, GOLD)
 	# Kämpfer-Karten
 	var card_w := (w - 160.0 - 4 * 14.0) / 5.0
 	for i in range(Roster.CHARS.size()):
@@ -190,8 +228,9 @@ func _draw() -> void:
 		var data: Dictionary = Roster.CHARACTERS[key]
 		var tint: Color = profile.color(key)
 		var x := 80.0 + i * (card_w + 14.0)
-		var y := 190.0
-		var rect := Rect2(x, y, card_w, 296.0)
+		var y := CARD_Y
+		var rect := Rect2(x, y, card_w, CARD_H)
+		draw_rect(Rect2(rect.position + Vector2(5, 7), rect.size), Color(0, 0, 0, 0.28))
 		draw_rect(rect, Color("#141a2e"))
 		draw_rect(Rect2(x, y, card_w, 5), tint)
 		draw_rect(Rect2(x, y, 14, 5), Color.WHITE)
@@ -199,34 +238,38 @@ func _draw() -> void:
 			draw_rect(rect, Color(tint.r, tint.g, tint.b, 0.10))
 			draw_rect(rect, tint, false, 2.0)
 		if key == sel:
+			draw_rect(rect.grow(3.0), Color(GOLD.r, GOLD.g, GOLD.b, 0.16))
 			draw_rect(rect, GOLD, false, 2.0)
-			caption(x + 14, y + 293, "GEWÄHLT — KLICK = PALETTE", 9, GOLD)
-		caption(x + 14, y + 36, String(data.name).to_upper(), 26, tint)
-		caption(x + card_w - 62, y + 36, "LV %d" % profile.level_of(key), 11, GOLD)
-		caption(x + 14, y + 55, String(data.title), 12, Color.WHITE)
-		caption(x + 14, y + 72, String(data.role), 11, MUTED)
-		caption(x + 14, y + 88, "PALETTE: " + profile.palette_name(key, profile.palette_index(key)), 9, tint)
-		caption(x + 14, y + 100, "PASSIV: " + String(data.passive).to_upper(), 11, GOLD)
-		var py := y + 116.0
+			caption(x + 14, y + 331, "GEWÄHLT — KLICK = PALETTE", 8, GOLD)
+		caption(x + 14, y + 30, String(data.name).to_upper(), 23, tint)
+		caption(x + card_w - 62, y + 30, "LV %d" % profile.level_of(key), 10, GOLD)
+		caption(x + 14, y + 47, String(data.title), 10, Color.WHITE)
+		caption(x + 14, y + 62, String(data.role), 9, MUTED)
+		caption(x + 14, y + 77, "PALETTE: " + profile.palette_name(key, profile.palette_index(key)), 8, tint)
+		caption(x + 14, y + 94, "PASSIV: " + String(data.passive).to_upper(), 9, GOLD)
+		var py := y + 108.0
 		for line in wrap_text(String(data.passive_desc), 30):
-			caption(x + 14, py, String(line), 10, MUTED)
-			py += 13.0
-		py = y + 160.0
-		caption(x + 14, py, "SPECIALS", 11, tint)
-		py += 16.0
+			caption(x + 14, py, String(line), 8, MUTED)
+			py += 10.0
+		py = y + 164.0
+		caption(x + 14, py, "SPECIALS", 9, tint)
+		py += 13.0
 		for spec in data.specials:
-			caption(x + 14, py, "• %s  (%d Flow)" % [String(spec.name), int(spec.cost)], 11, Color.WHITE)
-			py += 14.0
-			for line in wrap_text(String(spec.desc), 34):
-				caption(x + 24, py, String(line), 9, MUTED)
-				py += 11.5
-			py += 3.0
-		caption(x + 14, y + 280, "OVERDRIVE: " + String(data.overdrive.name).to_upper(), 10, GOLD)
+			caption(x + 14, py, "• %s (%d Flow)" % [String(spec.name), int(spec.cost)], 9, Color.WHITE)
+			py += 11.5
+			for line in wrap_text(String(spec.desc), 31):
+				caption(x + 24, py, String(line), 8, MUTED)
+				py += 9.5
+			py += 2.0
+		caption(x + 14, y + 313, "OVERDRIVE: " + String(data.overdrive.name).to_upper(), 8, GOLD)
 	# Modus-Infos
-	plate(80, 498, w - 160, 0.1, Color(0, 0, 0, 0))
-	caption(80, 498, "BATTLE ROYALE: Solo (12) · Duos (6x2) · Trios (4x3) — Glitch-Storm, Loot-Waffen, Map-Buffs, Wiederbelebung, Blutrausch & Bounty-Jackpot", 12, MUTED)
-	caption(80, 600, "Royale: WASD · Shift Dash · J/K/I Light/Heavy/Launcher · 1/2/3 Specials · L Block/Parry · T Relay · E/G/P · R · Esc Menü", 12, MUTED)
-	caption(80, 622, "Lab: WASD · J/K/I · 1/2/3 Specials · L Block/Parry · E Aufheben · O Weapon Break · P Overdrive · F1 Hilfe · F2 Zuschauen · T Modus · R Reset", 12, MUTED)
+	caption(80, 586, "BATTLE ROYALE: Solo (12) · Duos (6x2) · Trios (4x3) — Glitch-Storm, Loot-Waffen, Map-Buffs, Wiederbelebung, Blutrausch & Bounty-Jackpot", 10, MUTED)
+	# Fußleiste mit Steuerungshinweisen
+	plate(64, 592, w - 128, 82, Color(0.035, 0.055, 0.105, 0.82))
+	draw_rect(Rect2(80, 592, 180, 2), TEAL)
+	draw_rect(Rect2(w - 260, 592, 180, 2), PINK)
+	caption(80, 607, "Royale: WASD · Shift Dash · J/K/I Light/Heavy/Launcher · 1/2/3 Specials · L Block/Parry · T Relay · E/G/P · R · Esc Menü", 10, MUTED)
+	caption(80, 625, "Lab: WASD · J/K/I · 1/2/3 Specials · L Block/Parry · E Aufheben · O Weapon Break · P Overdrive · F1 Hilfe · F2 Zuschauen · T Modus · R Reset", 10, MUTED)
 	# Loot-Legende
-	caption(80, 646, "Waffen: " + "  ·  ".join(Roster.WEAPON_ORDER.map(func(k: String) -> String: return String(Roster.WEAPONS[k].short))) + "     Buffs: Adrenalin · Ghost Steps · Iron Skin · Magnet-Aura", 12, GOLD)
-	caption(80, 670, "Klick auf eine Karte: Kämpfer wählen · erneut klicken: Neon-Palette · Tasten 1-5 Schnellwahl", 11, MUTED)
+	caption(80, 645, "Waffen: " + "  ·  ".join(Roster.WEAPON_ORDER.map(func(k: String) -> String: return String(Roster.WEAPONS[k].short))) + "     Buffs: Adrenalin · Ghost Steps · Iron Skin · Magnet-Aura", 10, GOLD)
+	caption(80, 663, "Klick auf eine Karte: Kämpfer wählen · erneut klicken: Neon-Palette · Tasten 1-5 Schnellwahl", 9, MUTED)
