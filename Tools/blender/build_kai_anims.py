@@ -33,6 +33,8 @@ SHORT = {
     "l_lo": "J_Bip_L_LowerArm", "r_lo": "J_Bip_R_LowerArm",
     "l_leg": "J_Bip_L_UpperLeg", "r_leg": "J_Bip_R_UpperLeg",
     "l_knee": "J_Bip_L_LowerLeg", "r_knee": "J_Bip_R_LowerLeg",
+    "l_foot": "J_Bip_L_Foot", "r_foot": "J_Bip_R_Foot",
+    "l_toe": "J_Bip_L_ToeBase", "r_toe": "J_Bip_R_ToeBase",
 }
 HAIR_BONES = [f"J_Sec_Hair{s}_{i:02d}" for s in (1, 2, 3) for i in range(1, 18)]
 STRING_BONES = ["J_Sec_L_HoodString1_01", "J_Sec_L_HoodString2_01",
@@ -248,10 +250,169 @@ def bake_action(name):
     return act
 
 
+# ---------------------------------------------------------------- UAL-Retargeting (CC0 Mocap-Qualitaet)
+# Quaternius Universal Animation Library (CC0): echte Jog-/Idle-/Punch-/Kick-Clips
+# werden per Knochen-Mapping + Armature-Space-Delta auf das VRoid-Skelett uebertragen.
+UAL_GLB = os.environ.get("NB_UAL_GLB", os.path.expandvars(
+    r"%LOCALAPPDATA%\Temp\ual\quaternius\universal-animation-library\Unreal-Godot\UAL1.glb"))
+UAL_CLIPS = {
+    "Idle": ("Idle_Loop", "loop"),
+    "Run": ("Jog_Fwd_Loop", "loop"),
+    "Hit": ("Hit_Chest", "loop"),
+    "Jab": ("Punch_Jab", "fit"),
+    "Cross": ("Punch_Cross", "fit"),
+    "Kick": ("Kick", "fit"),
+}
+UAL_MAP = {
+    "J_Bip_C_Hips": "pelvis", "J_Bip_C_Spine": "spine_01", "J_Bip_C_Chest": "spine_02",
+    "J_Bip_C_UpperChest": "spine_03", "J_Bip_C_Neck": "neck_01", "J_Bip_C_Head": "Head",
+    "J_Bip_L_Shoulder": "clavicle_l", "J_Bip_L_UpperArm": "upperarm_l",
+    "J_Bip_L_LowerArm": "lowerarm_l", "J_Bip_L_Hand": "hand_l",
+    "J_Bip_R_Shoulder": "clavicle_r", "J_Bip_R_UpperArm": "upperarm_r",
+    "J_Bip_R_LowerArm": "lowerarm_r", "J_Bip_R_Hand": "hand_r",
+    "J_Bip_L_UpperLeg": "thigh_l", "J_Bip_L_LowerLeg": "calf_l",
+    "J_Bip_L_Foot": "foot_l", "J_Bip_L_ToeBase": "ball_l",
+    "J_Bip_R_UpperLeg": "thigh_r", "J_Bip_R_LowerLeg": "calf_r",
+    "J_Bip_R_Foot": "foot_r", "J_Bip_R_ToeBase": "ball_r",
+}
+
+ual_arm = None
+ual_objs = []
+if os.path.exists(UAL_GLB):
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=UAL_GLB)
+    ual_objs = [o for o in bpy.data.objects if o not in before]
+    for o in ual_objs:
+        if o.type == 'ARMATURE':
+            ual_arm = o
+    if ual_arm is not None:
+        ual_arm.animation_data_create()
+    # UAL-Actions umbenennen, damit sie nicht mit unseren Clip-Namen kollidieren (z.B. "Kick")
+    for a in list(bpy.data.actions):
+        if not a.name.startswith("__ual_"):
+            a.name = "__ual_" + a.name
+    print("UAL LOADED", ual_arm is not None, len(ual_objs))
+else:
+    print("UAL NOT FOUND", UAL_GLB)
+
+TARGET_REST_Q = {bn: arm.data.bones[bn].matrix_local.to_quaternion() for bn in UAL_MAP if arm.data.bones.get(bn)}
+ual_rest_q = {}
+ual_rest_pos = {}
+if ual_arm is not None:
+    for src in UAL_MAP.values():
+        b = ual_arm.data.bones.get(src)
+        if b is not None:
+            ual_rest_q[src] = b.matrix_local.to_quaternion()
+            ual_rest_pos[src] = b.matrix_local.translation.copy()
+hips_scale = 1.0
+if ual_arm is not None and "pelvis" in ual_rest_pos:
+    hips_scale = arm.data.bones["J_Bip_C_Hips"].matrix_local.translation.z / max(0.01, ual_rest_pos["pelvis"].z)
+
+
+def sample_ual(action, frame_f):
+    ual_arm.animation_data.action = action
+    try:
+        if len(action.slots) > 0 and ual_arm.animation_data.action_slot != action.slots[0]:
+            ual_arm.animation_data.action_slot = action.slots[0]
+    except Exception:
+        pass
+    base = int(math.floor(frame_f))
+    scene.frame_set(base, subframe=frame_f - base)
+    bpy.context.view_layer.update()
+
+
+def bake_retarget(clip_name, src_name, mode):
+    src_act = bpy.data.actions.get("__ual_" + src_name) or bpy.data.actions.get(src_name)
+    if src_act is None:
+        print("MISSING UAL ACTION", src_name)
+        return None
+    f0, f1 = src_act.frame_range
+    if mode == "loop":
+        out_frames = max(12, int(round((f1 - f0) / 24.0 * 60.0)))
+    else:
+        out_frames = DURATIONS[clip_name]
+    act = bpy.data.actions.new(clip_name)
+    arm.animation_data.action = act
+    lag = Quaternion((1, 0, 0, 0))
+    last_lag = Quaternion((1, 0, 0, 0))
+    for f in range(out_frames + 1):
+        if mode == "loop":
+            u = (f % out_frames) / float(out_frames)
+        else:
+            u = f / float(out_frames)
+        sample_ual(src_act, f0 + u * (f1 - f0))
+        # Absolute Armature-Space-Deltas aller Quell-Bones einsammeln
+        G = {}
+        hips_src = None
+        for tgt, src in UAL_MAP.items():
+            spb = ual_arm.pose.bones.get(src)
+            if spb is None or src not in ual_rest_q:
+                continue
+            G[tgt] = spb.matrix.to_quaternion() @ ual_rest_q[src].inverted()
+            if tgt == "J_Bip_C_Hips":
+                hips_src = spb
+        for tgt in G.keys():
+            tb = arm.data.bones.get(tgt)
+            tpb = arm.pose.bones.get(tgt)
+            if tb is None or tpb is None:
+                continue
+            gp = Quaternion((1, 0, 0, 0))
+            if tb.parent is not None and tb.parent.name in G:
+                gp = G[tb.parent.name]
+            g_rel = gp.inverted() @ G[tgt]
+            B = TARGET_REST_Q[tgt]
+            tpb.rotation_mode = 'QUATERNION'
+            tpb.rotation_quaternion = B.inverted() @ g_rel @ B
+            tpb.keyframe_insert("rotation_quaternion", frame=f, group=tgt)
+            if tgt == "J_Bip_C_Hips" and hips_src is not None:
+                delta = (hips_src.matrix.translation - ual_rest_pos[UAL_MAP[tgt]]) * hips_scale
+                tpb.location = B.inverted() @ delta
+                tpb.keyframe_insert("location", frame=f, group=tgt)
+        head_delta = G.get("J_Bip_C_Head", Quaternion((1, 0, 0, 0)))
+        # Sekundaerbewegung Haare / Hoodie-Baender (Blender-Achsen: Z oben)
+        if head_delta is None:
+            head_delta = Quaternion((1, 0, 0, 0))
+        target_lag = Quaternion((1, 0, 0, 0)).slerp(head_delta.inverted(), 0.45)
+        lag = lag.slerp(target_lag, 0.4)
+        flutter = Quaternion((0, 0, 1), math.radians(1.6 * math.sin(f * 0.45)))
+        hair_d = lag @ flutter
+        string_d = Quaternion((1, 0, 0, 0)).slerp(head_delta.inverted(), 0.3) @ Quaternion((1, 0, 0), math.radians(1.2 * math.sin(f * 0.4 + 1.0)))
+        for bn in HAIR_BONES + STRING_BONES:
+            tpb2 = arm.pose.bones.get(bn)
+            if tpb2 is None or bn not in REST:
+                continue
+            B2 = REST[bn]
+            d = hair_d if bn in HAIR_BONES else string_d
+            tpb2.rotation_mode = 'QUATERNION'
+            tpb2.rotation_quaternion = B2.inverted() @ d @ B2
+            tpb2.keyframe_insert("rotation_quaternion", frame=f, group=bn)
+    print("RETARGETED", clip_name, "<-", src_name, out_frames, "frames")
+    return act
+
+
+use_ual = ual_arm is not None
 actions = []
 for clip_name in DURATIONS:
-    actions.append(bake_action(clip_name))
+    if use_ual and clip_name in UAL_CLIPS:
+        src_name, mode = UAL_CLIPS[clip_name]
+        retargeted = bake_retarget(clip_name, src_name, mode)
+        actions.append(retargeted if retargeted is not None else bake_action(clip_name))
+    else:
+        actions.append(bake_action(clip_name))
     print("BAKED", clip_name, DURATIONS[clip_name])
+
+# UAL-Hilfsobjekte und -Actions wieder entfernen, damit nur Kais Clips exportiert werden
+if use_ual:
+    ual_action_names = [a.name for a in bpy.data.actions if a not in actions]
+    for o in ual_objs:
+        try:
+            bpy.data.objects.remove(o, do_unlink=True)
+        except Exception:
+            pass
+    for nm in ual_action_names:
+        a = bpy.data.actions.get(nm)
+        if a is not None:
+            bpy.data.actions.remove(a)
 # Alle Actions als NLA-Strips sichern (fuer Export)
 arm.animation_data.action = None
 for act in actions:
