@@ -74,7 +74,7 @@ var storm_ticks := 0
 var storm_radius := 8.5
 var warning_ring: MeshInstance3D
 var camera: Camera3D
-var hud: Label
+var hud := preload("res://combat_hud.gd").new()
 var move := ""
 var frame := 0
 var freeze := 0
@@ -127,19 +127,9 @@ func _ready() -> void:
 	camera.make_current()
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
-	hud = Label.new()
-	hud.position = Vector2(28, 22)
-	hud.add_theme_font_size_override("font_size", 19)
-	var panel := StyleBoxFlat.new()
-	panel.bg_color = Color("#101424dd")
-	panel.border_color = Color("#47c8c0")
-	panel.border_width_left = 3
-	panel.content_margin_left = 15
-	panel.content_margin_right = 20
-	panel.content_margin_top = 10
-	panel.content_margin_bottom = 10
-	hud.add_theme_stylebox_override("normal", panel)
+	hud.lab = self
 	overlay.add_child(hud)
+	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var controls := HBoxContainer.new()
 	overlay.add_child(controls)
 	controls.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
@@ -356,6 +346,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_O: queue("Weapon Break")
 		KEY_P: queue("Overdrive")
 		KEY_SHIFT: queue("Dash")
+		KEY_F1: hud.help = not hud.help
 		KEY_F2: toggle_watch()
 		KEY_Q:
 			if mode == Mode.MELEE and reserve.hp > 0 and move.is_empty() and freeze == 0:
@@ -817,24 +808,9 @@ func draw_state() -> void:
 		feedback = "  ·  " + defense_notice
 	elif impact > 0.05:
 		feedback = "  ·  Treffer −%d" % attack_damage
-	hud.text = """NEON BREAKERS   /   TRAINING
-KAI %04d HP    FLOW %03d    GUARD %03d    ZIEL %04d HP
-%s  ·  F%02d  ·  Kombo %d%s
-
-WASD  ·  J Light  ·  I Launcher  ·  K Heavy  ·  Shift Dash
-L Block  ·  Tab %s  ·  T %s  ·  R Reset
-U Volt Upper  ·  %s
-E Aufheben  ·  Schläger %s  ·  O Waffenbruch%s
-P Overdrive  ·  %s""" % [
-		player_hp, flow, guard_meter, hp, action, frame, combo, feedback,
-		"Fixiert" if locked else "Kamera ← →", ["Kombo", "Abwehr", "Duell", "Sturmduell", "Survival %d/4" % (round_index + 1), "Free-for-All"][int(mode)],
-		"bereit (25 Flow)" if volt_cooldown == 0 else "%.1f s" % (float(volt_cooldown) / 60.0),
-		"%d/10" % weapon_uses if weapon_uses > 0 else "—",
-		"  ·  Adrenalin %.0f s" % ceilf(float(shrine_ticks) / 60.0) if shrine_ticks > 0 else "",
-		"aktiv %.1f s" % (float(overdrive_ticks) / 60.0) if overdrive_ticks > 0 else "%d%%" % overdrive_charge
-	]
-
-	if mode == Mode.MELEE:
-		hud.text += "\nQ Zielwechsel  ·  %s  ·  Zweiter Gegner %d HP" % ["Mora" if dummy == mora else "Ren", reserve.hp]
-		if player_hp <= 0 and mini(hp, reserve.hp) == 0:
-			hud.text += "\nSieg: %s" % ("Mora" if (dummy == mora) == (hp > 0) else "Ren")
+	hud.notice = feedback.trim_prefix("  ·  ")
+	if mode == Mode.MELEE and player_hp <= 0 and mini(hp, reserve.hp) == 0:
+		hud.notice = "Sieg: %s" % ("Mora" if (dummy == mora) == (hp > 0) else "Ren")
+	if mode == Mode.SURVIVAL and hud.notice.is_empty():
+		hud.notice = "Runde %d / 4" % (round_index + 1)
+	hud.queue_redraw()
