@@ -18,6 +18,7 @@ const PORTRAITS := {
 }
 var royale
 var face := SystemFont.new()
+var panel_cache: Dictionary = {}
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -28,7 +29,20 @@ func caption(x: float, y: float, value: String, height: int, tint := Color.WHITE
 	draw_string(face, Vector2(x, y), value, HORIZONTAL_ALIGNMENT_LEFT, -1, height, tint)
 
 func plate(x: float, y: float, w: float, h: float, tint: Color) -> void:
-	draw_colored_polygon(PackedVector2Array([Vector2(x, y), Vector2(x + w, y), Vector2(x + w - 9, y + h), Vector2(x, y + h)]), tint)
+	var key := tint.to_html()
+	if not panel_cache.has(key):
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = tint
+		sb.set_corner_radius_all(9)
+		sb.border_width_left = 1
+		sb.border_width_top = 1
+		sb.border_width_right = 1
+		sb.border_width_bottom = 1
+		sb.border_color = Color(0.65, 0.85, 1.0, 0.10)
+		sb.shadow_size = 5
+		sb.shadow_color = Color(0.0, 0.0, 0.0, 0.28)
+		panel_cache[key] = sb
+	draw_style_box(panel_cache[key], Rect2(x, y, w, h))
 
 func meter(x: float, y: float, w: float, h: float, ratio: float, tint: Color) -> void:
 	draw_rect(Rect2(x, y, w, h), TRACK)
@@ -50,6 +64,10 @@ func _draw() -> void:
 	var floor_y := size.y - 24
 	var p: Dictionary = royale.player
 	var info: Dictionary = Roster.CHARACTERS[p.char]
+	# --- Low-HP-Warnung (roter Rand pulsiert)
+	if float(p.hp) > 0.0 and float(p.hp) < 300.0 and not bool(p.eliminated):
+		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.008)
+		draw_rect(Rect2(0.0, 0.0, size.x, size.y), Color(1.0, 0.12, 0.25, 0.16 + 0.20 * pulse), false, 26.0)
 	# --- Eigener Status
 	plate(24, 22, 320, 104, INK)
 	plate(24, 22, 58, 4, teal_of(p))
@@ -190,7 +208,7 @@ func _draw() -> void:
 			draw_circle(point, 4.0 if f.is_player else 3.0, tint)
 		if bool(f.bounty):
 			draw_arc(point, 6.5, 0.0, TAU, 12, GOLD, 1.5)
-	caption(map_x + 2, map_y + map_size + 21, "R · L Block · T Relay", 10, MUTED)
+	caption(map_x + 2, map_y + map_size + 21, "WASD · RMB Kamera · Rad Zoom · L Block · T Relay", 10, MUTED)
 	# --- Markierungen über den Kämpfern
 	for f in royale.fighters:
 		if bool(f.eliminated):

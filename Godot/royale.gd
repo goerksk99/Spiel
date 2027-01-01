@@ -89,6 +89,7 @@ var notice_timer := 0.0
 var feed: Array = []
 var camera: Camera3D
 var camera_heading := Vector3(0, 0, 1)
+var cam_distance := 13.5
 var hud = RoyaleHUD.new()
 var mode_select := OptionButton.new()
 var char_select := OptionButton.new()
@@ -130,6 +131,7 @@ var cutin_timer := 0.0
 var last_od_ticks := 0.0
 var arena_crystals: Array = []
 var arena_flames: Array = []
+var slowmo_timer := 0.0
 
 func _ready() -> void:
 	profile = ProfileScript.new()
@@ -267,6 +269,27 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_leave_net()
 			get_tree().change_scene_to_file("res://menu.tscn")
 
+# MMO-/Fortnite-Bewegung: W läuft immer von der Kamera weg, S zur Kamera,
+# A/D seitlich – relativ zur aktuellen Kamera-Blickrichtung.
+func _camera_relative(axes: Vector2) -> Vector3:
+	if axes.length() < 0.05:
+		return Vector3.ZERO
+	var forward := Vector3(-camera_heading.x, 0.0, -camera_heading.z).normalized()
+	var right := forward.cross(Vector3.UP).normalized()
+	return (forward * (-axes.y) + right * axes.x).normalized()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		var motion: InputEventMouseMotion = event
+		if (motion.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
+			camera_heading = camera_heading.rotated(Vector3.UP, -motion.relative.x * 0.005).normalized()
+	elif event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			cam_distance = clampf(cam_distance - 0.8, 8.5, 19.0)
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			cam_distance = clampf(cam_distance + 0.8, 8.5, 19.0)
+
 func _physics_process(delta: float) -> void:
 	if net_mode == "client":
 		_net_client_frame(delta)
@@ -278,7 +301,7 @@ func _physics_process(delta: float) -> void:
 	var orbit := float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT))
 	if orbit != 0.0:
 		camera_heading = camera_heading.rotated(Vector3.UP, -orbit * delta * 2.4).normalized()
-	var direction := camera_heading.cross(Vector3.UP) * axes.x - camera_heading * axes.y
+	var direction := _camera_relative(axes)
 	tick(direction, delta, Input.is_physical_key_pressed(KEY_L))
 
 # ---------------------------------------------------------------- Netzwerk (Host / Client / Dedicated)
@@ -436,7 +459,7 @@ func _net_client_frame(delta: float) -> void:
 	var orbit := float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT))
 	if orbit != 0.0:
 		camera_heading = camera_heading.rotated(Vector3.UP, -orbit * delta * 2.4).normalized()
-	var direction := camera_heading.cross(Vector3.UP) * axes.x - camera_heading * axes.y
+	var direction := _camera_relative(axes)
 	if net != null and net.is_connected_to_host():
 		var payload := {"dir": [direction.x, direction.z], "block": Input.is_physical_key_pressed(KEY_L), "cmds": net_pending_cmds}
 		net_pending_cmds = []
@@ -825,6 +848,7 @@ func build_arena() -> void:
 		var flame_inner := solid(self, flame_inner_mesh, Vector3(cos(fa) * 25.8, 1.72, sin(fa) * 25.8), Color("#ffe08a"))
 		flame_inner.material_override = Fx.toon_material(Color("#ffe38c"), 1.9, 0.0, Color("#ffca65"), false)
 		arena_flames.append({"node": flame, "base_y": 1.78, "phase": float(i) * 0.9})
+		Fx.embers(self, Vector3(cos(fa) * 25.8, 2.25, sin(fa) * 25.8), Color("#ffc266"), 14)
 	# --- Tribünen (3 Ränge) mit Publikum
 	var crowd_colors := [Color("#69f6db"), Color("#ff668a"), Color("#ffca65"), Color("#c78bff"), Color("#fff0d8"), Color("#ff9a4f")]
 	var crowd_mats: Dictionary = {}
@@ -906,6 +930,7 @@ func build_arena() -> void:
 		var bf := solid(self, brazier_mesh, Vector3(side * 7.8, 1.95, -25.6), Color("#ff9a3c"))
 		bf.material_override = Fx.toon_material(Color("#ff8a2e"), 1.7, 0.25, Color("#ffca65"), false)
 		arena_flames.append({"node": bf, "base_y": 1.95, "phase": 1.2 if side < 0 else 2.8})
+		Fx.embers(self, Vector3(side * 7.8, 2.5, -25.6), Color("#ffc266"), 16)
 	var sign_label := Label3D.new()
 	sign_label.text = "KUROGANE COLOSSEUM"
 	sign_label.font_size = 36
@@ -989,10 +1014,12 @@ func start_match() -> void:
 	impact = 0.0
 	sim_tick = 0
 	camera_heading = Vector3(0, 0, 1)
+	cam_distance = 13.5
 	profile_recorded = false
 	last_rewards = {}
 	cutin_timer = 0.0
 	last_od_ticks = 0.0
+	slowmo_timer = 0.0
 	for entry in popups:
 		if is_instance_valid(entry.node):
 			entry.node.queue_free()
@@ -1069,6 +1096,10 @@ func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vect
 # ---------------------------------------------------------------- Simulation
 
 func tick(direction: Vector3, delta: float, block := false) -> void:
+	if slowmo_timer > 0.0:
+		slowmo_timer = maxf(0.0, slowmo_timer - delta)
+		if DisplayServer.get_name() != "headless":
+			delta *= 0.38
 	if match_over:
 		impact = maxf(0.0, impact - delta * 5.5)
 		_update_visuals(delta)
@@ -1445,6 +1476,10 @@ func _try_action(f: Dictionary, cmd: String, direction: Vector3) -> bool:
 			if f.is_player:
 				_sfx("dash")
 				_burst(f.pos + Vector3.UP * 0.7, Color("#69f6db"), 9, 3.2, 0.3)
+			if f.is_player or _flat_dist(f.pos, player.pos) < 16.0:
+				for g in range(3):
+					var ghost_pos: Vector3 = f.pos + f.dash_dir * (0.9 + float(g) * 0.95)
+					Fx.ghost_afterimage(self, ghost_pos, Color(f.color), Vector3(0.72, 1.8, 0.72), 0.2 + float(g) * 0.04)
 			_start_move(f, "Dash")
 			return true
 		"throw":
@@ -1544,6 +1579,7 @@ func _try_overdrive(f: Dictionary) -> bool:
 			_show_cutin(String(od.name), Color(Roster.CHARACTERS[String(f.char)].color))
 			_sfx("overdrive")
 			_burst(f.pos + Vector3.UP * 1.2, Color("#ffca65"), 24, 8.5, 0.6)
+			Fx.shockwave(self, Vector3(float(f.pos.x), 0.07, float(f.pos.z)), Color(f.color), 0.8, 3.8, 0.55)
 			_notice(String(od.name).to_upper() + " AKTIV")
 		return true
 	return false
@@ -2007,6 +2043,12 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			arc_span = 310.0
 			arc_tilt = 0.0
 		Fx.slash_arc(self, Vector3(float(attacker.pos.x), 1.15, float(attacker.pos.z)) + attacker.facing * 0.55, attacker.facing, arc_color, arc_radius, arc_span, arc_tilt, 0.26 if (heavy or is_finisher) else 0.18)
+		if heavy or is_finisher or kind == "aoe":
+			Fx.shockwave(self, Vector3(float(target.pos.x), 0.07, float(target.pos.z)), arc_color, 0.5, 2.6 if is_finisher else 2.0, 0.42 if is_finisher else 0.32)
+		if is_finisher and (attacker.is_player or target.is_player):
+			slowmo_timer = maxf(slowmo_timer, 0.55)
+	if kind == "chain_pull":
+		Fx.beam(self, Vector3(float(attacker.pos.x), 1.2, float(attacker.pos.z)), Vector3(float(target.pos.x), 1.1, float(target.pos.z)), Color(attacker.color), 0.055, 0.24)
 	if int(target.hp) > 0 and (heavy or actual >= 80):
 		var words := ["BAM!", "POW!", "CRACK!", "SLAM!", "ZAP!", "WHAM!"]
 		_spawn_popup(target.pos, String(words[rng.randi() % words.size()]), Color("#ffd577") if not heavy else Color("#ff668a"))
@@ -2428,7 +2470,7 @@ func _update_visuals(delta: float) -> void:
 				has_focus = true
 				break
 	if has_focus and camera != null:
-		var desired := focus_pos + camera_heading * 13.5 + Vector3.UP * 7.4
+		var desired := focus_pos + camera_heading * cam_distance + Vector3.UP * (cam_distance * 0.55)
 		if impact > 0.01:
 			desired += Vector3(sin(elapsed * 83.0), cos(elapsed * 71.0), sin(elapsed * 59.0)) * impact * 0.22
 		camera.position = camera.position.lerp(desired, clampf(delta * 6.0, 0.0, 1.0)) if delta > 0.0 else desired

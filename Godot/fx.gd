@@ -7,6 +7,8 @@ const VIGNETTE = preload("res://vignette.gdshader")
 const OUTLINE = preload("res://outline.gdshader")
 const SPEEDLINES = preload("res://speedlines.gdshader")
 const SLASH = preload("res://slash.gdshader")
+const RING = preload("res://ring.gdshader")
+const GHOST = preload("res://ghost.gdshader")
 static var _outline_material: ShaderMaterial = null
 
 static func outline_material() -> ShaderMaterial:
@@ -186,6 +188,112 @@ static func slash_arc(parent: Node3D, pos: Vector3, facing: Vector3, color: Colo
 		if is_instance_valid(node):
 			node.queue_free()
 	)
+
+static func shockwave(parent: Node3D, pos: Vector3, color: Color, start_radius := 0.5, end_radius := 2.4, lifetime := 0.36) -> void:
+	if parent == null or not parent.is_inside_tree():
+		return
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.0, 2.0)
+	var mat := ShaderMaterial.new()
+	mat.shader = RING
+	mat.set_shader_parameter("color", color)
+	mat.set_shader_parameter("fade", 1.0)
+	var node := MeshInstance3D.new()
+	node.mesh = quad
+	node.material_override = mat
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(node)
+	node.position = Vector3(pos.x, 0.07, pos.z)
+	node.rotation.x = -PI / 2.0
+	node.scale = Vector3.ONE * start_radius
+	var tween := node.create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(node, "scale", Vector3.ONE * end_radius, lifetime).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+	tween.tween_method(func(v: float) -> void: mat.set_shader_parameter("fade", v), 1.0, 0.0, lifetime).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.chain().tween_callback(func() -> void:
+		if is_instance_valid(node):
+			node.queue_free()
+	)
+
+static func ghost_afterimage(parent: Node3D, pos: Vector3, color: Color, size := Vector3(0.72, 1.8, 0.72), lifetime := 0.28) -> void:
+	if parent == null or not parent.is_inside_tree():
+		return
+	var shape := CapsuleMesh.new()
+	shape.radius = size.x * 0.5
+	shape.height = size.y
+	shape.radial_segments = 10
+	shape.rings = 4
+	var mat := ShaderMaterial.new()
+	mat.shader = GHOST
+	mat.set_shader_parameter("color", color)
+	mat.set_shader_parameter("fade", 1.0)
+	var node := MeshInstance3D.new()
+	node.mesh = shape
+	node.material_override = mat
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(node)
+	node.position = pos + Vector3(0, size.y * 0.5, 0)
+	var tween := node.create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(node, "scale", Vector3(1.06, 1.04, 1.06), lifetime)
+	tween.tween_method(func(v: float) -> void: mat.set_shader_parameter("fade", v), 1.0, 0.0, lifetime).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.chain().tween_callback(func() -> void:
+		if is_instance_valid(node):
+			node.queue_free()
+	)
+
+static func beam(parent: Node3D, from: Vector3, to: Vector3, color: Color, radius := 0.06, lifetime := 0.22) -> void:
+	if parent == null or not parent.is_inside_tree():
+		return
+	var delta := to - from
+	var length := delta.length()
+	if length < 0.05:
+		return
+	var axis := delta / length
+	var helper := Vector3.RIGHT if absf(axis.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
+	var bx := axis.cross(helper).normalized()
+	var bz := bx.cross(axis).normalized()
+	var shape := CylinderMesh.new()
+	shape.top_radius = radius
+	shape.bottom_radius = radius
+	shape.height = length
+	shape.radial_segments = 8
+	shape.rings = 1
+	var mat := ShaderMaterial.new()
+	mat.shader = GHOST
+	mat.set_shader_parameter("color", color)
+	mat.set_shader_parameter("fade", 1.0)
+	var node := MeshInstance3D.new()
+	node.mesh = shape
+	node.material_override = mat
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(node)
+	node.transform = Transform3D(Basis(bx, axis, bz), (from + to) * 0.5)
+	var tween := node.create_tween()
+	tween.tween_method(func(v: float) -> void: mat.set_shader_parameter("fade", v), 1.0, 0.0, lifetime).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.tween_callback(func() -> void:
+		if is_instance_valid(node):
+			node.queue_free()
+	)
+
+static func embers(parent: Node3D, pos: Vector3, color: Color, amount := 16) -> CPUParticles3D:
+	var particles := CPUParticles3D.new()
+	particles.amount = amount
+	particles.lifetime = 2.4
+	particles.preprocess = 1.2
+	particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	particles.emission_sphere_radius = 0.28
+	particles.direction = Vector3.UP
+	particles.spread = 22.0
+	particles.initial_velocity_min = 0.7
+	particles.initial_velocity_max = 1.9
+	particles.gravity = Vector3(0.0, 0.9, 0.0)
+	particles.scale_amount_min = 0.25
+	particles.scale_amount_max = 0.65
+	particles.mesh = make_spark_mesh(color)
+	parent.add_child(particles)
+	particles.position = pos
+	return particles
 
 static func make_spark_mesh(color: Color) -> BoxMesh:
 	var mesh := BoxMesh.new()

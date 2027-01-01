@@ -284,7 +284,7 @@ func _draw() -> void:
 	plate(64, 592, w - 128, 82, Color(0.035, 0.055, 0.105, 0.82))
 	draw_rect(Rect2(80, 592, 180, 2), TEAL)
 	draw_rect(Rect2(w - 260, 592, 180, 2), PINK)
-	caption(80, 607, "Royale: WASD · Shift Dash · J/K/I Light/Heavy/Launcher · 1/2/3 Specials · L Block/Parry · T Relay · E/G/P · R · Esc Menü", 10, MUTED)
+	caption(80, 607, "Royale: WASD kamera-relativ · RMB+Ziehen Kamera · Rad Zoom · Shift Dash · J/K/I · 1/2/3 · L Block/Parry · T Relay · E/G/P · R · Esc", 10, MUTED)
 	caption(80, 625, "Lab: WASD · J/K/I · 1/2/3 Specials · L Block/Parry · E Aufheben · O Weapon Break · P Overdrive · F1 Hilfe · F2 Zuschauen · T Modus · R Reset", 10, MUTED)
 	# Loot-Legende
 	caption(80, 645, "Waffen: " + "  ·  ".join(Roster.WEAPON_ORDER.map(func(k: String) -> String: return String(Roster.WEAPONS[k].short))) + "     Buffs: Adrenalin · Ghost Steps · Iron Skin · Magnet-Aura", 10, GOLD)

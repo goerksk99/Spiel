@@ -76,6 +76,14 @@ func run() -> void:
 	r.queue("light")
 	advance(r, 14)
 	check("jab_hit", float(foe.hp) < hp_before and int(r.player.od_charge) > 0)
+	# MMO-/Fortnite-Bewegung relativ zur Kamera
+	r.camera_heading = Vector3(0, 0, 1)
+	var mmo_fwd: Vector3 = r._camera_relative(Vector2(0, -1))
+	var mmo_right: Vector3 = r._camera_relative(Vector2(1, 0))
+	r.camera_heading = Vector3(1, 0, 0)
+	var mmo_fwd2: Vector3 = r._camera_relative(Vector2(0, -1))
+	var mmo_right2: Vector3 = r._camera_relative(Vector2(1, 0))
+	check("mmo_movement", mmo_fwd.distance_to(Vector3(0, 0, -1)) < 0.01 and mmo_right.distance_to(Vector3(1, 0, 0)) < 0.01 and mmo_fwd2.distance_to(Vector3(-1, 0, 0)) < 0.01 and mmo_right2.distance_to(Vector3(0, 0, -1)) < 0.01)
 	# Bewegung
 	r.player.pos = Vector3(-5, 0, 0)
 	var before_x: float = r.player.pos.x
