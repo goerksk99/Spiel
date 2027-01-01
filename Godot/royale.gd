@@ -89,7 +89,8 @@ var notice_timer := 0.0
 var feed: Array = []
 var camera: Camera3D
 var camera_heading := Vector3(0, 0, 1)
-var cam_distance := 13.5
+var cam_distance := 6.6
+var cam_look := Vector3(0, 1.15, 0)
 var hud = RoyaleHUD.new()
 var mode_select := OptionButton.new()
 var char_select := OptionButton.new()
@@ -165,7 +166,7 @@ func _ready() -> void:
 	storm_ring.material_override = Fx.toon_material(Color("#f24592"), 1.25, 0.3)
 	camera = Camera3D.new()
 	add_child(camera)
-	camera.fov = 62.0
+	camera.fov = 50.0
 	camera.make_current()
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
@@ -286,9 +287,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-			cam_distance = clampf(cam_distance - 0.8, 8.5, 19.0)
+			cam_distance = clampf(cam_distance - 0.5, 4.6, 11.0)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			cam_distance = clampf(cam_distance + 0.8, 8.5, 19.0)
+			cam_distance = clampf(cam_distance + 0.5, 4.6, 11.0)
 
 func _physics_process(delta: float) -> void:
 	if net_mode == "client":
@@ -1014,7 +1015,8 @@ func start_match() -> void:
 	impact = 0.0
 	sim_tick = 0
 	camera_heading = Vector3(0, 0, 1)
-	cam_distance = 13.5
+	cam_distance = 6.6
+	cam_look = Vector3(0, 1.15, 0)
 	profile_recorded = false
 	last_rewards = {}
 	cutin_timer = 0.0
@@ -2470,13 +2472,20 @@ func _update_visuals(delta: float) -> void:
 				has_focus = true
 				break
 	if has_focus and camera != null:
-		var desired := focus_pos + camera_heading * cam_distance + Vector3.UP * (cam_distance * 0.55)
+		# Action-Kamera wie im Dungeon-Brawler: nah, schräg hinter der Schulter,
+		# Blick leicht nach vorn in den Kampf.
+		var forward := Vector3(-camera_heading.x, 0.0, -camera_heading.z).normalized()
+		var side := forward.cross(Vector3.UP).normalized()
+		var desired := focus_pos + camera_heading * cam_distance + Vector3.UP * (cam_distance * 0.46) + side * 0.9
 		if impact > 0.01:
 			desired += Vector3(sin(elapsed * 83.0), cos(elapsed * 71.0), sin(elapsed * 59.0)) * impact * 0.22
-		camera.position = camera.position.lerp(desired, clampf(delta * 6.0, 0.0, 1.0)) if delta > 0.0 else desired
-		var target_fov := 62.0 - impact * 2.5 - (2.0 if cutin_timer > 0.0 else 0.0)
-		camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 9.0, 0.0, 1.0)) if delta > 0.0 else target_fov
-		camera.look_at(focus_pos + Vector3.UP * 1.5, Vector3.UP)
-		if delta == 0.0:
+		var look_target := focus_pos + forward * (cam_distance * 0.28) + Vector3.UP * 1.15 + side * 0.3
+		if delta > 0.0:
+			camera.position = camera.position.lerp(desired, clampf(delta * 7.0, 0.0, 1.0))
+			cam_look = cam_look.lerp(look_target, clampf(delta * 8.0, 0.0, 1.0))
+		else:
 			camera.position = desired
-			camera.look_at(focus_pos + Vector3.UP * 1.5, Vector3.UP)
+			cam_look = look_target
+		var target_fov := 50.0 - impact * 3.0 - (2.5 if cutin_timer > 0.0 else 0.0) - (1.5 if player_combo >= 3 else 0.0)
+		camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 9.0, 0.0, 1.0)) if delta > 0.0 else target_fov
+		camera.look_at(cam_look, Vector3.UP)
