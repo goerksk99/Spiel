@@ -893,7 +893,7 @@ func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vect
 	var forward := -pos
 	forward.y = 0.0
 	forward = forward.normalized() if forward.length() > 0.01 else Vector3(0, 0, 1)
-	var glove: Node3D = rig.get_node("RightGlove")
+	var glove: Node3D = rig.find_child("RightGlove", true, false)
 	var wnode := box(glove, Vector3(0, 0.27, 0.06), Vector3(0.10, 0.78, 0.10), Color("#e8cb68"))
 	wnode.rotation.x = 0.58
 	wnode.visible = false
@@ -2095,8 +2095,9 @@ func _update_visuals(delta: float) -> void:
 		if not rig.visible:
 			continue
 		var target_pos := Vector3(float(f.pos.x), 0.0, float(f.pos.z))
+		var moved := 0.0
 		if delta > 0.0:
-			var moved: float = _flat_dist(rig.position, target_pos)
+			moved = _flat_dist(rig.position, target_pos)
 			if moved > 0.002 and f.move == "":
 				f.walk = float(f.walk) + moved * 6.0
 			rig.position = rig.position.lerp(target_pos, minf(1.0, delta * 18.0))
@@ -2104,16 +2105,35 @@ func _update_visuals(delta: float) -> void:
 			rig.position = target_pos
 		rig.rotation.y = atan2(float(f.facing.x), float(f.facing.z))
 		rig.rotation.x = -1.15 if f.downed else 0.0
-		var swing := sin(float(f.walk)) * 0.55 if f.move == "" and not f.downed else 0.0
-		var left_leg: Node3D = rig.get_node_or_null("LeftLeg")
-		var right_leg: Node3D = rig.get_node_or_null("RightLeg")
+		var walking: bool = f.move == "" and not f.downed and moved > 0.002
+		var hit_pose: bool = String(f.move) != "" and not bool(f.downed)
+		rig.rotation.z = sin(float(f.walk)) * 0.035 if walking else 0.0
+		var swing := sin(float(f.walk)) * 0.55 if walking else 0.0
+		var left_leg: Node3D = rig.find_child("LeftLeg", true, false)
+		var right_leg: Node3D = rig.find_child("RightLeg", true, false)
 		if left_leg != null:
-			left_leg.rotation.x = maxf(swing, -0.2) if f.move == "" else -0.35
+			left_leg.rotation.x = swing if f.move == "" else -0.35
 		if right_leg != null:
-			right_leg.rotation.x = minf(-swing, 0.2) if f.move == "" else 0.35
-		var glove: Node3D = rig.get_node_or_null("RightGlove")
+			right_leg.rotation.x = -swing if f.move == "" else 0.35
+		var left_arm: Node3D = rig.find_child("LeftArm", true, false)
+		var right_arm: Node3D = rig.find_child("RightArm", true, false)
+		if left_arm != null:
+			left_arm.rotation.x = 0.25 if hit_pose else -swing * 0.9
+		if right_arm != null:
+			right_arm.rotation.x = (-0.95 if int(f.frame) >= 4 else -0.25) if hit_pose else swing * 0.9
+		var head_node: Node3D = rig.find_child("Head", true, false)
+		if head_node != null and not bool(f.downed):
+			head_node.rotation.x = 0.06 * sin(elapsed * 2.0 + float(f.id)) + (0.12 if hit_pose else 0.0)
+			head_node.rotation.z = -swing * 0.16
+		var glove: Node3D = rig.find_child("RightGlove", true, false)
 		if glove != null:
-			glove.position.z = 0.75 if String(f.move) != "" and int(f.frame) >= 5 else 0.31
+			glove.position.z = 0.78 if hit_pose and int(f.frame) >= 5 else 0.30
+		var foot: Node3D = rig.find_child("FootRing", true, false)
+		if foot != null:
+			var od_active: bool = float(f.od_ticks) > 0.0
+			foot.material_override.set_shader_parameter("emission", (1.7 + 0.55 * sin(elapsed * 10.0 + float(f.id))) if od_active else 0.85)
+			var ring_scale := (1.07 + 0.05 * sin(elapsed * 9.0 + float(f.id))) if od_active else 1.0
+			foot.scale = Vector3(ring_scale, 1.0, ring_scale)
 		f.weapon_node.visible = String(f.weapon) != ""
 	# Treffer-Blitz
 	flash.visible = impact > 0.01

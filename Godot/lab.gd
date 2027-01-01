@@ -159,7 +159,7 @@ func _ready() -> void:
 	dummy = robot(Color("#ff547e"), true, "Mora")
 	mora = dummy
 	ren = robot(Color("#ffbc53"), false, "Jinx")
-	glove = fighter.get_node("RightGlove")
+	glove = fighter.find_child("RightGlove", true, false)
 	flash = Node3D.new()
 	add_child(flash)
 	for index in range(10):
@@ -352,7 +352,7 @@ func robot(color: Color, armored: bool, char_key := "Kai") -> Node3D:
 	return model
 
 func recolor_rig(model: Node3D, accent: Color) -> void:
-	for part in model.get_children():
+	for part in model.find_children("*", "MeshInstance3D", true, false):
 		if part.has_meta("accent"):
 			part.material_override.set_shader_parameter("ink", accent)
 		elif part.has_meta("accent_dark"):
@@ -915,7 +915,7 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 		dummy.position.y = ground_height(dummy.position) + sin(PI * float(air_ticks) / 42.0) * 1.4
 		run_opponent(delta)
 		dummy.rotation.y = atan2(enemy_facing.x, enemy_facing.z)
-		dummy.get_node("RightGlove").position.z = 0.9 if enemy_tick in range(39, 44) else 0.31
+		dummy.find_child("RightGlove", true, false).position.z = 0.9 if enemy_tick in range(39, 44) else 0.30
 		exchange_target()
 	if move.is_empty():
 		return
@@ -1346,8 +1346,17 @@ func draw_state() -> void:
 		else:
 			reach += 0.48 * maxf(0.0, 1.0 - float(frame - data[0] - data[1]) / 8.0)
 	fighter.rotation.y = atan2(facing.x, facing.z)
-	fighter.get_node("LeftLeg").rotation.x = sin(gait) * stride
-	fighter.get_node("RightLeg").rotation.x = -sin(gait) * stride
+	fighter.find_child("LeftLeg", true, false).rotation.x = sin(gait) * stride
+	fighter.find_child("RightLeg", true, false).rotation.x = -sin(gait) * stride
+	var f_arm_r: Node3D = fighter.find_child("RightArm", true, false)
+	var f_arm_l: Node3D = fighter.find_child("LeftArm", true, false)
+	if f_arm_r != null:
+		f_arm_r.rotation.x = (-0.95 if move != "" and frame >= 4 else (0.25 if move != "" else sin(gait) * stride * 0.9))
+	if f_arm_l != null:
+		f_arm_l.rotation.x = 0.25 if move != "" else -sin(gait) * stride * 0.9
+	var f_head: Node3D = fighter.find_child("Head", true, false)
+	if f_head != null:
+		f_head.rotation.x = 0.05 * sin(sim_tick * 0.035) + (0.1 if move != "" else 0.0)
 	dummy.rotation.y = atan2(fighter.position.x - dummy.position.x, fighter.position.z - dummy.position.z)
 	var windup_start := 18 if is_duel() else 75
 	var impact_tick := (52 if enemy_heavy else 39) if is_duel() else 105
@@ -1355,7 +1364,7 @@ func draw_state() -> void:
 	if is_duel() and enemy_tick > 0:
 		dummy.rotation.y = atan2(enemy_facing.x, enemy_facing.z)
 	dummy.rotation.x = -impact * 0.18 + (0.20 if windup else 0.0)
-	dummy.get_node("RightGlove").position.z = 0.12 if windup else (0.87 if enemy_tick >= impact_tick and enemy_tick < impact_tick + 5 else 0.31)
+	dummy.find_child("RightGlove", true, false).position.z = 0.12 if windup else (0.87 if enemy_tick >= impact_tick and enemy_tick < impact_tick + 5 else 0.30)
 	warning_ring.visible = windup
 	if windup:
 		var color := Color("#ff5077") if enemy_heavy else Color("#ff9a4f")
@@ -1364,10 +1373,9 @@ func draw_state() -> void:
 		warning_ring.material_override.set_shader_parameter("ink", color)
 	warning_ring.position = Vector3(dummy.position.x, 0.04, dummy.position.z)
 	warning_ring.scale = Vector3.ONE * (1.0 + float(maxi(enemy_tick - windup_start, 0)) * 0.012)
-	glove.position = Vector3(0.30, 1.25 + lift + (0.32 if guarding else 0.0), reach if move != "Cross" else 0.31)
-	var left: Node3D = fighter.get_node("LeftGlove")
-	left.position.z = reach if move == "Cross" else 0.31
-	left.position.y = 1.56 if guarding else 1.24
+	glove.position = Vector3(-0.03, -0.09 + lift + (0.32 if guarding else 0.0), (reach if move != "Cross" else 0.31) - 0.02)
+	var left: Node3D = fighter.find_child("LeftGlove", true, false)
+	left.position = Vector3(0.03, 0.22 if guarding else -0.10, (reach if move == "Cross" else 0.30) - 0.02)
 	flash.visible = impact > 0.05
 	flash.position = flash_at
 	flash.rotation.y = camera.rotation.y
