@@ -8,6 +8,8 @@ const MOVES := {
 	"Air Light": [8, 3, 15, 40, 2],
 	"Heavy": [20, 4, 28, 120, 4],
 	"Dash": [0, 0, 24, 0, 0],
+	"Counter": [8, 3, 18, 135, 4],
+	"Volt Upper": [13, 4, 25, 105, 4],
 }
 const TOON = preload("res://toon.gdshader")
 var fighter: Node3D
@@ -17,8 +19,17 @@ var flash: Node3D
 var locked := true
 var impact := 0.0
 var camera_heading := Vector3.RIGHT
+var gait := 0.0
+var stride := 0.0
 var attack_damage := 0
-var drill := false
+enum Mode { COMBO, DEFENSE, DUEL }
+var mode := Mode.COMBO
+var counter_window := 0
+var volt_cooldown := 0
+var enemy_stagger := 0
+var enemy_heavy := false
+var enemy_attack_count := 0
+var enemy_facing := Vector3.LEFT
 var enemy_tick := 0
 var player_hp := 1000
 var stun := 0
@@ -177,16 +188,24 @@ func reset_lab() -> void:
 	fighter.position = Vector3(-1.25, 0, 0)
 	locked = true
 	camera_heading = Vector3.RIGHT
+	gait = 0.0
+	stride = 0.0
 	impact = 0.0
 	attack_damage = 0
 	player_hp = 1000
 	enemy_tick = 0
+	counter_window = 0
+	volt_cooldown = 0
+	enemy_stagger = 0
+	enemy_heavy = false
+	enemy_attack_count = 0
+	enemy_facing = Vector3.LEFT
 	stun = 0
 	guarding = false
 	guard_age = 0
 	parry_cooldown = 0
 	defense_ticks = 0
-	dummy.position = Vector3(0.4, 0, 0)
+	dummy.position = Vector3(3.8 if mode == Mode.DUEL else 0.4, 0, 0)
 	start("")
 	freeze = 0
 	flow = 100
@@ -205,12 +224,13 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_J: queue("light")
 		KEY_K: queue("Heavy")
 		KEY_I: queue("Launcher")
+		KEY_U: queue("Volt Upper")
 		KEY_SHIFT: queue("Dash")
 		KEY_R: reset_lab()
 		KEY_TAB: locked = not locked
 		KEY_T:
-			drill = not drill
-			enemy_tick = 0
+			mode = ((int(mode) + 1) % Mode.size()) as Mode
+			reset_lab()
 
 func queue(command: String) -> void:
 	buffer = command
@@ -221,8 +241,16 @@ func _physics_process(delta: float) -> void:
 		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
 	).normalized()
+	if not locked:
+		var orbit := float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT))
+		camera_heading = camera_heading.rotated(Vector3.UP, -orbit * delta * 2.4)
+	var before := fighter.position
 	var direction := camera_heading.cross(Vector3.UP) * axes.x - camera_heading * axes.y
 	simulate(direction, delta, Input.is_physical_key_pressed(KEY_L))
+	var travel := Vector2(fighter.position.x - before.x, fighter.position.z - before.z).length()
+	if freeze == 0:
+		gait += travel * 7.0
+		stride = move_toward(stride, 0.65 if travel > 0.003 and move.is_empty() else 0.0, delta * 6.0)
 	draw_state()
 	update_camera(delta)
 
@@ -242,9 +270,21 @@ func consume(direction: Vector3) -> bool:
 		combo = 0
 		start("Dash")
 		return true
+	if buffer == "Volt Upper" and (move.is_empty() or (light_cancel and move != "Air Light")):
+		if flow < 25 or volt_cooldown > 0:
+			return false
+		flow -= 25
+		volt_cooldown = 480
+		start("Volt Upper")
+		return true
 	if move.is_empty():
 		match buffer:
-			"light": start("Jab")
+			"light":
+				if counter_window > 0:
+					counter_window = 0
+					start("Counter")
+				else:
+					start("Jab")
 			"Heavy", "Launcher": start(buffer)
 			_: return false
 		return true
@@ -253,7 +293,7 @@ func consume(direction: Vector3) -> bool:
 			start("Cross")
 		elif move == "Cross" and buffer == "Launcher":
 			start("Launcher")
-		elif move == "Launcher" and buffer == "light" and air_ticks > 0:
+		elif move in ["Launcher", "Volt Upper"] and buffer == "light" and air_ticks > 0:
 			start("Air Light")
 		else:
 			return false
@@ -264,6 +304,10 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 	if freeze > 0:
 		freeze -= 1
 		return
+	if counter_window > 0:
+		counter_window -= 1
+	if volt_cooldown > 0:
+		volt_cooldown -= 1
 	if parry_cooldown > 0:
 		parry_cooldown -= 1
 	if defense_ticks > 0:
@@ -301,7 +345,7 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 		var outward := separation.normalized() if separation.length_squared() > 0.0001 else -facing
 		fighter.position.x = dummy.position.x + outward.x * 0.72
 		fighter.position.z = dummy.position.z + outward.z * 0.72
-	run_defense_drill()
+	run_opponent(delta)
 	if move.is_empty():
 		return
 	var data: Array = MOVES[move]
@@ -309,51 +353,79 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 	var offset := dummy.position - fighter.position
 	var flat := Vector3(offset.x, 0, offset.z)
 	if not hit and hp > 0 and frame > data[0] and frame <= data[0] + data[1]:
-		if flat.length() <= 2.0 and flat.dot(facing) >= 0.0 and absf(offset.y) < 0.85:
+		if flat.length() <= (2.45 if move == "Counter" else 2.0) and flat.dot(facing) >= 0.0 and absf(offset.y) < 0.85:
 			hit = true
 			var scale := 100 - combo * 10 if combo < 3 else maxi(30, 70 - (combo - 3) * 5)
 			attack_damage = mini(hp, floori(float(data[3] * scale) / 100.0))
 			hp -= attack_damage
 			impact = 1.0
 			enemy_tick = 0
+			enemy_stagger = maxi(enemy_stagger, 14)
 			combo += 1
 			flow = mini(100, flow + (8 if data[4] == 4 else 4))
 			freeze = data[4]
-			if move == "Launcher":
+			if move in ["Launcher", "Volt Upper"]:
 				air_ticks = 41
 	if frame >= data[0] + data[1] + data[2]:
 		start("")
 		combo = 0
 
-func run_defense_drill() -> void:
+func run_opponent(delta: float) -> void:
+	if mode == Mode.COMBO or hp == 0 or player_hp == 0 or air_ticks > 0:
+		enemy_tick = 0
+		return
+	if enemy_stagger > 0:
+		enemy_stagger -= 1
+		return
 	var toward := dummy.position - fighter.position
-	if not drill or hp == 0 or player_hp == 0 or air_ticks > 0:
+	var flat := Vector3(toward.x, 0, toward.z)
+	var windup_start := 75
+	var impact_tick := 105
+	var recovery_end := 157
+	if mode == Mode.DUEL:
+		windup_start = 18
+		impact_tick = 52 if enemy_heavy else 39
+		recovery_end = impact_tick + (47 if enemy_heavy else 31)
+		if enemy_tick < windup_start and flat.length() > 1.86:
+			enemy_tick = 0
+			dummy.position -= flat.normalized() * minf(delta * 3.7, flat.length() - 1.85)
+			return
+	elif enemy_tick < windup_start and toward.length() > 2.45:
 		enemy_tick = 0
 		return
-	if enemy_tick < 75 and toward.length() > 2.45:
-		enemy_tick = 0
-		return
+	if enemy_tick < windup_start and flat.length_squared() > 0.01:
+		enemy_facing = -flat.normalized()
 	enemy_tick += 1
-	if enemy_tick == 105 and toward.length() <= 2.45:
-		var front_block := guarding and toward.normalized().dot(facing) >= 0.34
-		if front_block and guard_age <= 4 and parry_cooldown == 0:
-			parry_cooldown = 24
-			flow = mini(100, flow + 12)
-			freeze = 4
-			impact = 1.0
-			defense_notice = "PARRY"
-		elif front_block:
-			defense_notice = "GEBLOCKT"
-		elif move == "Dash" and frame >= 4 and frame <= 11:
-			defense_notice = "AUSGEWICHEN"
-		else:
-			player_hp = maxi(0, player_hp - 95)
-			start("")
-			stun = 21
-			defense_notice = "GETROFFEN"
-		defense_ticks = 70
-	if enemy_tick >= 157:
+	if enemy_tick == impact_tick:
+		var in_arc := mode == Mode.DEFENSE or enemy_facing.dot(-flat.normalized()) > (0.5 if enemy_heavy else 0.72)
+		if in_arc and flat.length() <= 2.45 and absf(toward.y) < 0.85:
+			resolve_opponent_hit(toward)
+	if enemy_tick >= recovery_end:
 		enemy_tick = 0
+		enemy_attack_count += 1
+		enemy_heavy = mode == Mode.DUEL and enemy_attack_count % 3 == 2
+
+func resolve_opponent_hit(toward: Vector3) -> void:
+	var front_block := guarding and toward.normalized().dot(facing) >= 0.34
+	if front_block and guard_age <= 4 and parry_cooldown == 0:
+		parry_cooldown = 24
+		counter_window = 13
+		enemy_stagger = 25
+		enemy_tick = 0
+		flow = mini(100, flow + 12)
+		freeze = 4
+		defense_notice = "PARRY — J für Konter"
+	elif front_block:
+		defense_notice = "GEBLOCKT"
+	elif move == "Dash" and frame >= 4 and frame <= 11:
+		defense_notice = "AUSGEWICHEN"
+	else:
+		player_hp = maxi(0, player_hp - (155 if enemy_heavy else 95))
+		start("")
+		stun = 29 if enemy_heavy else 21
+		combo = 0
+		defense_notice = "GETROFFEN"
+	defense_ticks = 70
 
 func update_camera(delta: float) -> void:
 	var direction := dummy.position - fighter.position
@@ -382,17 +454,26 @@ func draw_state() -> void:
 			reach -= 0.16 * float(frame) / float(data[0])
 		elif frame <= data[0] + data[1]:
 			reach = 1.15
-			lift = 0.45 if move == "Launcher" else 0.0
+			lift = 0.45 if move in ["Launcher", "Volt Upper"] else 0.0
 		else:
 			reach += 0.48 * maxf(0.0, 1.0 - float(frame - data[0] - data[1]) / 8.0)
 	fighter.rotation.y = atan2(facing.x, facing.z)
+	fighter.get_node("LeftLeg").rotation.x = sin(gait) * stride
+	fighter.get_node("RightLeg").rotation.x = -sin(gait) * stride
 	dummy.rotation.y = atan2(fighter.position.x - dummy.position.x, fighter.position.z - dummy.position.z)
-	var windup := enemy_tick >= 75 and enemy_tick < 105
+	var windup_start := 18 if mode == Mode.DUEL else 75
+	var impact_tick := (52 if enemy_heavy else 39) if mode == Mode.DUEL else 105
+	var windup := enemy_tick >= windup_start and enemy_tick < impact_tick
+	if mode == Mode.DUEL and enemy_tick > 0:
+		dummy.rotation.y = atan2(enemy_facing.x, enemy_facing.z)
 	dummy.rotation.x = -impact * 0.18 + (0.20 if windup else 0.0)
-	dummy.get_node("RightGlove").position.z = 0.12 if windup else (0.87 if enemy_tick in range(105, 110) else 0.31)
+	dummy.get_node("RightGlove").position.z = 0.12 if windup else (0.87 if enemy_tick >= impact_tick and enemy_tick < impact_tick + 5 else 0.31)
 	warning_ring.visible = windup
+	if windup:
+		var color := Color("#ff5077") if enemy_heavy else Color("#ff9a4f")
+		warning_ring.material_override.set_shader_parameter("ink", color)
 	warning_ring.position = Vector3(dummy.position.x, 0.04, dummy.position.z)
-	warning_ring.scale = Vector3.ONE * (1.0 + float(maxi(enemy_tick - 75, 0)) * 0.012)
+	warning_ring.scale = Vector3.ONE * (1.0 + float(maxi(enemy_tick - windup_start, 0)) * 0.012)
 	glove.position = Vector3(0.30, 1.25 + lift + (0.32 if guarding else 0.0), reach if move != "Cross" else 0.31)
 	var left: Node3D = fighter.get_node("LeftGlove")
 	left.position.z = reach if move == "Cross" else 0.31
@@ -405,16 +486,20 @@ func draw_state() -> void:
 	var feedback := ""
 	if player_hp == 0:
 		feedback = "  ·  K.O. — R zum Neustart"
+	elif hp == 0:
+		feedback = "  ·  SIEG — R zum Neustart"
 	elif defense_ticks > 0:
 		feedback = "  ·  " + defense_notice
 	elif impact > 0.05:
 		feedback = "  ·  Treffer −%d" % attack_damage
 	hud.text = """NEON BREAKERS   /   TRAINING
-KAI %04d HP    FLOW %03d    DUMMY %04d HP
+KAI %04d HP    FLOW %03d    MORA %04d HP
 %s  ·  F%02d  ·  Kombo %d%s
 
 WASD  ·  J Light  ·  I Launcher  ·  K Heavy  ·  Shift Dash
-L Block  ·  Tab %s  ·  T Gegenangriff %s  ·  R Reset""" % [
+L Block  ·  Tab %s  ·  T %s  ·  R Reset
+U Volt Upper  ·  %s""" % [
 		player_hp, flow, hp, action, frame, combo, feedback,
-		"Fixiert" if locked else "Freies Zielen", "an" if drill else "aus"
+		"Fixiert" if locked else "Kamera ← →", ["Kombo", "Abwehr", "Duell"][int(mode)],
+		"bereit (25 Flow)" if volt_cooldown == 0 else "%.1f s" % (float(volt_cooldown) / 60.0)
 	]

@@ -32,3 +32,5 @@ godot --headless --path Godot --script smoke.gd
 ```
 
 Die Trainingsarena verwendet eine perspektivische Schulterkamera. Tab schaltet die Zielerfassung um. Mit T aktivierst du den Gegenangriff des Dummys. Der orange Bodenring kündigt den Schlag an. Halte L zum Blocken oder drücke L erst in den letzten vier Simulationsframes vor dem Treffer für einen Parry. Die Rampe links vom Start führt auf das Podest.
+
+Mit T wechselst du zwischen **Kombo**, **Abwehr** und **Duell**. Im Duell läuft Mora heran und wechselt zwischen schnellen Schlägen und langsamer angekündigten schweren Angriffen. Weiche seitlich aus, sobald Mora den Angriff angesetzt hat. Nach einem Parry hast du zwölf Simulationsframes für J als Konter. In der freien Kameraansicht kannst du mit den Pfeiltasten links und rechts um Kai kreisen. U startet Volt Upper für 25 Flow. Nach einem bestätigten Bodentreffer lässt sich das Special auch als Komboanschluss nutzen.
