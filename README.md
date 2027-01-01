@@ -56,6 +56,24 @@ Steuerung Royale: `WASD` bewegen, `Shift` Dash, `J` Light, `K` Heavy, `I` Launch
 
 KI-Bots nutzen Specials, blocken/parrien gelegentlich und führen Relays aus; die Blockwahrscheinlichkeit ist über `bot_block_chance` einstellbar.
 
+### Online-Multiplayer & Dedicated Server (`Godot/net.gd`, `royale.gd`)
+
+- **Host-authoritativ über ENet** (Port `7777`, bis zu 12 Kämpfer): Der Host simuliert das Match, Clients senden ihre Eingaben (Richtung, Block, Aktionen) und erhalten ca. 20×/s kompakte Zustands-Snapshots (Kämpfer, Loot, Pods, Storm, Feed, Match-Ende). Clients laufen ohne eigene Simulation; Kamera/HUD nutzen den bestätigten Zustand.
+- **Im Menü**: `ONLINE HOSTEN` (`H`) startet einen Host und öffnet das Royale; `JOIN` (`C`) verbindet sich mit `127.0.0.1:7777`. Nicht verbundene Slots bleiben KI-Bots; verbindet sich ein Client, übernimmt er den nächsten freien Kämpfer-Slot (im Duos-Modus z. B. Slot 1 als Teamkollege des Hosts, im Trios-Modus die weiteren Team-Slots), beim Trennen wird der Kämpfer wieder Bot. `Esc` trennt die Verbindung und kehrt ins Menü zurück.
+- **Dedicated Server (headless)**: startet das Match mit KI für nicht besetzte Slots, erste Clients übernehmen Slot 0, 1, …:
+
+```sh
+godot --headless --path Godot res://royale.tscn -- --dedicated --mode=trios --port=7777
+```
+
+- **Client mit eigener IP** (auch ohne Menü):
+
+```sh
+godot --path Godot res://royale.tscn -- --join=192.168.1.20 --port=7777
+```
+
+- Host ohne Dedicated-Modus per Kommandozeile: `-- --host --mode=duos --port=7777`. Der Modus wird vom Host vorgegeben und per Snapshot an die Clients übertragen. Kein Client-Prediction/Rollback — gedacht für LAN/lokale Verbindungen und als netzwerkfähige Grundlage für den späteren UE5-Dedicated-Server.
+
 ### Audio (`Godot/audio.gd`, Autoload)
 
 - Prozedurale Audio-Engine ohne externe Asset-Dateien: erzeugt einen nahtlosen Synthwave-Loop (Am–F–C–G, Bass, Arpeggio, Pad, Hi-Hat) und Arcade-SFX (Punch, Heavy, Block, Parry, K.O., Pickup, Dash, Overdrive) als `AudioStreamWAV` zur Laufzeit.
@@ -76,7 +94,7 @@ godot --headless --path Godot --script smoke.gd
 godot --headless --path Godot --script smoke_royale.gd
 ```
 
-`smoke.gd` prüft die bisherigen 25 Labor-Checks plus Roster-, Waffen-, Buff-, Blutrausch- und Gegner-Special-Tests (44 Checks). `smoke_royale.gd` prüft Aufbau (Solo/Duos/Trios), Bewegung, Angriffe, Specials, Loot, Pods, Downed/Revive inkl. Rettungsfortschritt, Block/Parry/Guard-Break/Mora-Gegengewicht, Tag-Relay, K.O./Blutrausch/Bounty/Drop, Storm, Match-Ende, Overdrive, Profil/Persistenz/Paletten und einen längeren Bot-Kampf (40 Checks).
+`smoke.gd` prüft die bisherigen 25 Labor-Checks plus Roster-, Waffen-, Buff-, Blutrausch- und Gegner-Special-Tests (44 Checks). `smoke_royale.gd` prüft Aufbau (Solo/Duos/Trios), Bewegung, Angriffe, Specials, Loot, Pods, Downed/Revive inkl. Rettungsfortschritt, Block/Parry/Guard-Break/Mora-Gegengewicht, Tag-Relay, K.O./Blutrausch/Bounty/Drop, Storm, Match-Ende, Overdrive, Profil/Persistenz/Paletten, Snapshot-Roundtrip, Remote-Steuerung und einen längeren Bot-Kampf (42 Checks). Host/Client und Dedicated-Server wurden zusätzlich als zwei getrennte Headless-Prozesse über ENet verifiziert (Slot-Zuweisung, erster Snapshot, Verlassen → Bot).
 
 Im Combat-Labor wählst du oben deinen Kämpfer (Kai, Mora, Yuna, Jinx, Ren) und den Gegner; alle 18 Specials, Waffen über `E` an den fünf Loot-Spots, Map-Buffs an den Pods sowie Overdrive-Finisher sind verfügbar. In den Duell-Modi nutzt der Gegner-Bot jetzt jeden dritten Angriff ein Charakter-Special seines gewählten Kämpfers (z. B. Moras Chain Snare/Concrete Embrace, Yunas Comet Step, Jinx' Rubberneck); Command-Grabs sind nicht blockbar, der Warnring färbt sich in der Kämpferfarbe.
 

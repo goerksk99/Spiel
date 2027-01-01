@@ -108,6 +108,16 @@ var profile = null
 var profile_recorded := false
 var last_rewards: Dictionary = {}
 var audio = null
+# Netzwerk (Host autoritativ / Client mit Snapshots / Dedicated Server)
+var net = null
+var net_mode := ""
+var net_dedicated := false
+var net_peer_slots: Dictionary = {}
+var net_controlled: Dictionary = {}
+var net_next_slot := 1
+var remote_inputs: Dictionary = {}
+var net_pending_cmds: Array = []
+var net_first_snapshot_logged := false
 
 func _ready() -> void:
 	profile = ProfileScript.new()
@@ -161,6 +171,11 @@ func _ready() -> void:
 	restart_btn.pressed.connect(start_match)
 	bar.add_child(restart_btn)
 	rng.seed = 1337
+	_setup_net()
+	if net_mode == "client":
+		mode_select.disabled = true
+		char_select.disabled = true
+		restart_btn.disabled = true
 	start_match()
 
 func select_mode(index: int) -> void:
@@ -189,9 +204,33 @@ func mode_title() -> String:
 func queue(command: String) -> void:
 	player_buffer = command
 	player_buffer_ticks = 8
+	if not player.is_empty():
+		player.buffer = command
+		player.buffer_ticks = 8
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
+		return
+	if net_mode == "client":
+		var cmd := ""
+		match event.physical_keycode:
+			KEY_J: cmd = "light"
+			KEY_K: cmd = "heavy"
+			KEY_I: cmd = "launcher"
+			KEY_1: cmd = "special0"
+			KEY_2: cmd = "special1"
+			KEY_3: cmd = "special2"
+			KEY_SHIFT: cmd = "dash"
+			KEY_E: cmd = "interact"
+			KEY_G: cmd = "throw"
+			KEY_P: cmd = "overdrive"
+			KEY_T: cmd = "relay"
+			KEY_ESCAPE:
+				_leave_net()
+				get_tree().change_scene_to_file("res://menu.tscn")
+				return
+		if cmd != "":
+			net_pending_cmds.append(cmd)
 		return
 	match event.physical_keycode:
 		KEY_J: queue("light")
@@ -206,9 +245,14 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_P: queue("overdrive")
 		KEY_T: queue("relay")
 		KEY_R: start_match()
-		KEY_ESCAPE: get_tree().change_scene_to_file("res://menu.tscn")
+		KEY_ESCAPE:
+			_leave_net()
+			get_tree().change_scene_to_file("res://menu.tscn")
 
 func _physics_process(delta: float) -> void:
+	if net_mode == "client":
+		_net_client_frame(delta)
+		return
 	var axes := Vector2(
 		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
@@ -218,6 +262,318 @@ func _physics_process(delta: float) -> void:
 		camera_heading = camera_heading.rotated(Vector3.UP, -orbit * delta * 2.4).normalized()
 	var direction := camera_heading.cross(Vector3.UP) * axes.x - camera_heading * axes.y
 	tick(direction, delta, Input.is_physical_key_pressed(KEY_L))
+
+# ---------------------------------------------------------------- Netzwerk (Host / Client / Dedicated)
+
+func _setup_net() -> void:
+	net = get_node_or_null("/root/Net")
+	if net == null:
+		return
+	if not net.peer_joined.is_connected(_on_net_peer_joined):
+		net.peer_joined.connect(_on_net_peer_joined)
+	if not net.peer_left.is_connected(_on_net_peer_left):
+		net.peer_left.connect(_on_net_peer_left)
+	if not net.input_received.is_connected(_on_net_input):
+		net.input_received.connect(_on_net_input)
+	if not net.snapshot_received.is_connected(_on_net_snapshot):
+		net.snapshot_received.connect(_on_net_snapshot)
+	if not net.slot_assigned.is_connected(_on_net_slot_assigned):
+		net.slot_assigned.connect(_on_net_slot_assigned)
+	if not net.server_closed.is_connected(_on_net_server_closed):
+		net.server_closed.connect(_on_net_server_closed)
+	if not net.connection_failed.is_connected(_on_net_connection_failed):
+		net.connection_failed.connect(_on_net_connection_failed)
+	var args := OS.get_cmdline_user_args()
+	var join_addr := ""
+	var port := 7777
+	var want_host := false
+	var want_dedicated := false
+	var mode_arg := ""
+	for arg in args:
+		if arg == "--dedicated":
+			want_dedicated = true
+			want_host = true
+		elif arg == "--host":
+			want_host = true
+		elif arg.begins_with("--join="):
+			join_addr = arg.substr(7)
+		elif arg.begins_with("--port="):
+			port = int(arg.substr(7))
+		elif arg.begins_with("--mode="):
+			mode_arg = arg.substr(7)
+	if mode_arg != "":
+		var wanted := mode_arg.to_lower()
+		if wanted.begins_with("duo"):
+			mode = Mode.DUOS
+		elif wanted.begins_with("tri"):
+			mode = Mode.TRIOS
+		else:
+			mode = Mode.SOLO
+		mode_select.select(int(mode))
+	if join_addr != "":
+		if net.join_game(join_addr, port):
+			net_mode = "client"
+		else:
+			_notice("VERBINDUNG FEHLGESCHLAGEN")
+	elif want_host and not net.is_host:
+		if net.host_game(port):
+			net_mode = "host"
+			net_dedicated = want_dedicated
+		else:
+			_notice("HOST FEHLGESCHLAGEN — Port %d belegt?" % port)
+	elif net.is_host:
+		net_mode = "host"
+		net_dedicated = want_dedicated
+	elif net.is_client:
+		net_mode = "client"
+	if net_mode == "host":
+		net_next_slot = 0 if net_dedicated else 1
+		for id in net.peer_ids:
+			_assign_net_slot(int(id))
+		print("NET: Host auf Port %d (dedicated=%s, Modus=%s)" % [net.port, str(net_dedicated), mode_title()])
+
+func _leave_net() -> void:
+	if net != null and net_mode != "":
+		net.close()
+	net_mode = ""
+
+func _assign_net_slot(peer_id: int) -> void:
+	if net_mode != "host" or net_peer_slots.has(peer_id):
+		return
+	var used: Array = net_peer_slots.values()
+	var slot := net_next_slot
+	while slot < 12 and (used.has(slot) or (slot == 0 and not net_dedicated)):
+		slot += 1
+	if slot >= 12:
+		return
+	net_peer_slots[peer_id] = slot
+	net_controlled[slot] = peer_id
+	if net != null:
+		net.receive_slot.rpc_id(peer_id, slot)
+	print("NET: Peer %d steuert Slot %d" % [peer_id, slot])
+
+func _on_net_peer_joined(peer_id: int) -> void:
+	if net_mode != "host":
+		return
+	_assign_net_slot(peer_id)
+	if net != null:
+		net.push_snapshot.rpc(_encode_snapshot())
+
+func _on_net_peer_left(peer_id: int) -> void:
+	var slot: int = int(net_peer_slots.get(peer_id, -1))
+	if slot >= 0:
+		net_peer_slots.erase(peer_id)
+		net_controlled.erase(slot)
+		remote_inputs.erase(slot)
+		print("NET: Peer %d verlassen (Slot %d wird Bot)" % [peer_id, slot])
+
+func _on_net_input(peer_id: int, payload: Dictionary) -> void:
+	if net_mode != "host":
+		return
+	var slot: int = int(net_peer_slots.get(peer_id, -1))
+	if slot < 0:
+		return
+	var dir_arr: Array = payload.get("dir", [0.0, 0.0])
+	var dir := Vector3(float(dir_arr[0]), 0.0, float(dir_arr[1]))
+	if dir.length() > 1.0:
+		dir = dir.normalized()
+	remote_inputs[slot] = {"dir": dir, "block": bool(payload.get("block", false))}
+	var cmds: Array = payload.get("cmds", [])
+	if not cmds.is_empty():
+		for f in fighters:
+			if int(f.id) == slot and not bool(f.eliminated) and not bool(f.downed):
+				f.buffer = String(cmds[cmds.size() - 1])
+				f.buffer_ticks = 8
+				break
+
+func _on_net_snapshot(snapshot: Array) -> void:
+	if net_mode == "client":
+		if not net_first_snapshot_logged:
+			net_first_snapshot_logged = true
+			print("NET: Erster Snapshot empfangen (%d Kämpfer, Tick %d)" % [int(snapshot[17].size()) if snapshot.size() > 17 else 0, int(snapshot[0]) if snapshot.size() > 0 else 0])
+		_apply_snapshot(snapshot)
+
+func _on_net_slot_assigned(fighter_id: int) -> void:
+	if net_mode == "client" and fighter_id >= 0 and fighter_id < fighters.size():
+		player = fighters[fighter_id]
+		player_char = String(player.char)
+		print("NET: Client steuert Slot %d (%s)" % [fighter_id, String(player.label)])
+		_notice("ONLINE — DU STEUERST %s (SLOT %d)" % [String(player.label), fighter_id + 1])
+
+func _on_net_server_closed() -> void:
+	if net_mode == "client":
+		net_mode = ""
+		get_tree().change_scene_to_file("res://menu.tscn")
+
+func _on_net_connection_failed() -> void:
+	if net_mode == "client":
+		net_mode = ""
+		get_tree().change_scene_to_file("res://menu.tscn")
+
+func _net_client_frame(delta: float) -> void:
+	var axes := Vector2(
+		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
+		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
+	).normalized()
+	var orbit := float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT))
+	if orbit != 0.0:
+		camera_heading = camera_heading.rotated(Vector3.UP, -orbit * delta * 2.4).normalized()
+	var direction := camera_heading.cross(Vector3.UP) * axes.x - camera_heading * axes.y
+	if net != null and net.is_connected_to_host():
+		var payload := {"dir": [direction.x, direction.z], "block": Input.is_physical_key_pressed(KEY_L), "cmds": net_pending_cmds}
+		net_pending_cmds = []
+		net.send_input.rpc_id(1, payload)
+	_update_visuals(delta)
+	hud.queue_redraw()
+
+func _encode_snapshot() -> Array:
+	var fdata: Array = []
+	for f in fighters:
+		fdata.append([
+			int(f.id), int(f.team), String(f.char), String(f.label),
+			float(f.pos.x), float(f.pos.z), float(f.facing.x), float(f.facing.z),
+			float(f.hp), float(f.flow), bool(f.alive), bool(f.downed), bool(f.eliminated),
+			float(f.bleed), float(f.revive_meter), float(f.invuln),
+			String(f.move), int(f.frame), String(f.weapon), int(f.weapon_uses),
+			int(f.kills), int(f.bloodrush), bool(f.bounty), int(f.damage_dealt),
+			float(f.buffs.adrenalin), float(f.buffs.ghost), float(f.buffs.iron), float(f.buffs.magnet),
+			float(f.cds[0]), float(f.cds[1]), float(f.cds[2]),
+			int(f.od_charge), float(f.od_ticks),
+			bool(f.blocking), float(f.guard_meter), float(f.stagger), float(f.freeze),
+			bool(f.parry_ready), float(f.relay_window), int(f.relay_open_by), bool(f.relay_used),
+			float(f.counter_stance), float(f.mark), String(f.bleed_cause),
+			int(f.combo_hits), float(f.combo_timer), int(f.combo_team),
+			String(f.spec_name), float(f.dash_dir.x), float(f.dash_dir.z), bool(f.blocked),
+		])
+	var wdata: Array = []
+	for key in Roster.WEAPON_ORDER:
+		var entry: Dictionary = weapons[key]
+		wdata.append([bool(entry.available), float(entry.node.position.x), float(entry.node.position.z)])
+	var pdata: Array = []
+	for key in pods.keys():
+		var pod: Dictionary = pods[key]
+		pdata.append([bool(pod.available), float(pod.node.position.x), float(pod.node.position.z)])
+	var feed_data: Array = []
+	for entry in feed:
+		var tint: Color = entry[2]
+		feed_data.append([String(entry[0]), float(entry[1]), tint.to_html(true)])
+	return [
+		sim_tick, elapsed, int(mode), storm_phase, storm_clock, storm_radius,
+		match_over, winner_team, player_place, notice, notice_timer,
+		player_combo, player_combo_timer, impact, float(flash_at.x), float(flash_at.y), float(flash_at.z),
+		fdata, wdata, pdata, feed_data, last_rewards.duplicate(),
+	]
+
+func _apply_snapshot(snap: Array) -> void:
+	if snap.size() < 22:
+		return
+	sim_tick = int(snap[0])
+	elapsed = float(snap[1])
+	mode = int(snap[2]) as Mode
+	storm_phase = int(snap[3])
+	storm_clock = float(snap[4])
+	storm_radius = float(snap[5])
+	match_over = bool(snap[6])
+	winner_team = int(snap[7])
+	player_place = int(snap[8])
+	notice = String(snap[9])
+	notice_timer = float(snap[10])
+	player_combo = int(snap[11])
+	player_combo_timer = float(snap[12])
+	impact = float(snap[13])
+	flash_at = Vector3(float(snap[14]), float(snap[15]), float(snap[16]))
+	var fdata: Array = snap[17]
+	for i in range(mini(fdata.size(), fighters.size())):
+		var d: Array = fdata[i]
+		if d.size() < 51:
+			continue
+		var f: Dictionary = fighters[i]
+		f.id = int(d[0])
+		f.team = int(d[1])
+		f.char = String(d[2])
+		f.label = String(d[3])
+		f.pos = Vector3(float(d[4]), 0.0, float(d[5]))
+		var face := Vector3(float(d[6]), 0.0, float(d[7]))
+		if face.length() > 0.01:
+			f.facing = face.normalized()
+		f.hp = float(d[8])
+		f.flow = float(d[9])
+		f.alive = bool(d[10])
+		f.downed = bool(d[11])
+		f.eliminated = bool(d[12])
+		f.bleed = float(d[13])
+		f.revive_meter = float(d[14])
+		f.invuln = float(d[15])
+		f.move = String(d[16])
+		f.frame = int(d[17])
+		f.weapon = String(d[18])
+		f.weapon_uses = int(d[19])
+		f.kills = int(d[20])
+		f.bloodrush = int(d[21])
+		f.bounty = bool(d[22])
+		f.damage_dealt = int(d[23])
+		f.buffs.adrenalin = float(d[24])
+		f.buffs.ghost = float(d[25])
+		f.buffs.iron = float(d[26])
+		f.buffs.magnet = float(d[27])
+		f.cds[0] = float(d[28])
+		f.cds[1] = float(d[29])
+		f.cds[2] = float(d[30])
+		f.od_charge = int(d[31])
+		f.od_ticks = float(d[32])
+		f.blocking = bool(d[33])
+		f.guard_meter = float(d[34])
+		f.stagger = float(d[35])
+		f.freeze = float(d[36])
+		f.parry_ready = bool(d[37])
+		f.relay_window = float(d[38])
+		f.relay_open_by = int(d[39])
+		f.relay_used = bool(d[40])
+		f.counter_stance = float(d[41])
+		f.mark = float(d[42])
+		f.bleed_cause = String(d[43])
+		f.combo_hits = int(d[44])
+		f.combo_timer = float(d[45])
+		f.combo_team = int(d[46])
+		f.spec_name = String(d[47])
+		f.dash_dir = Vector3(float(d[48]), 0.0, float(d[49]))
+		f.blocked = bool(d[50])
+		f.hit_ids = {}
+		f.wish = Vector3.ZERO
+	var wdata: Array = snap[18]
+	for i in range(mini(wdata.size(), Roster.WEAPON_ORDER.size())):
+		var key: String = Roster.WEAPON_ORDER[i]
+		var entry2: Dictionary = weapons[key]
+		var wd: Array = wdata[i]
+		entry2.available = bool(wd[0])
+		entry2.node.visible = bool(wd[0])
+		entry2.node.position = Vector3(float(wd[1]), 0.1, float(wd[2]))
+	var pdata: Array = snap[19]
+	var pod_keys: Array = pods.keys()
+	for i in range(mini(pdata.size(), pod_keys.size())):
+		var key2: String = pod_keys[i]
+		var pod2: Dictionary = pods[key2]
+		var pd: Array = pdata[i]
+		pod2.available = bool(pd[0])
+		pod2.node.visible = bool(pd[0])
+		pod2.node.position = Vector3(float(pd[1]), float(pod2.node.position.y), float(pd[2]))
+	var feed_data: Array = snap[20]
+	var rebuilt: Array = []
+	for item in feed_data:
+		rebuilt.append([String(item[0]), float(item[1]), Color(String(item[2]))])
+	feed = rebuilt
+	last_rewards = snap[21].duplicate() if snap[21] is Dictionary else {}
+	if net_mode == "client":
+		var my_slot: int = int(net.my_slot) if net != null else -1
+		for f2 in fighters:
+			f2.is_player = int(f2.id) == my_slot
+		if my_slot >= 0 and my_slot < fighters.size():
+			player = fighters[my_slot]
+		else:
+			player = fighters[0]
+		player_char = String(player.char)
+		# Client zeigt nur den vom Host bestätigten Zustand, ohne eigene Simulation.
+		# Treffer-Feedback-Blitz läuft lokal über impact/flash_at aus dem Snapshot.
 
 # ---------------------------------------------------------------- Aufbau
 
@@ -452,6 +808,7 @@ func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vect
 		"walk": 0.0, "parry_ready": false, "rescue_bonus": 0.0, "rescue_damage": 0.0,
 		"blocking": false, "guard_meter": 100.0, "guard_age": 0.0, "guard_rest": 0.0, "parry_cd": 0.0,
 		"relay_window": 0.0, "relay_open_by": -1, "relay_used": false, "grab_bonus": 0,
+		"buffer": "", "buffer_ticks": 0,
 	}
 	fighters.append(f)
 	return f
@@ -484,11 +841,20 @@ func tick(direction: Vector3, delta: float, block := false) -> void:
 			_tick_downed(f, delta)
 			continue
 		_tick_fighter_timers(f, delta)
-	if not player.eliminated and not player.downed:
+	if not player.eliminated and not player.downed and not net_dedicated and not net_controlled.has(int(player.id)):
 		player.wish = direction
-		_tick_player_input(delta, block)
+		_tick_player_input(player, delta, block)
 	for f in fighters:
-		if f.eliminated or f.downed or f.is_player:
+		if f.eliminated or f.downed:
+			continue
+		if net_controlled.has(int(f.id)):
+			var inp: Dictionary = remote_inputs.get(int(f.id), {})
+			f.wish = inp.get("dir", Vector3.ZERO)
+			_tick_player_input(f, delta, bool(inp.get("block", false)))
+			continue
+		if f.is_player:
+			if net_dedicated:
+				_tick_bot(f, delta)
 			continue
 		_tick_bot(f, delta)
 	for f in fighters:
@@ -502,6 +868,8 @@ func tick(direction: Vector3, delta: float, block := false) -> void:
 		_resolve_attack(f, delta)
 	_check_team_wipes()
 	_check_match_end()
+	if net_mode == "host" and net != null and not net_peer_slots.is_empty() and sim_tick % 3 == 0:
+		net.push_snapshot.rpc(_encode_snapshot())
 	_update_visuals(delta)
 	hud.queue_redraw()
 
@@ -743,12 +1111,11 @@ func _record_profile(place: int) -> void:
 
 # ---------------------------------------------------------------- Spieler & Aktionen
 
-func _tick_player_input(delta: float, block := false) -> void:
-	if player_buffer_ticks > 0:
-		player_buffer_ticks -= 1
-		if player_buffer_ticks <= 0:
-			player_buffer = ""
-	var f: Dictionary = player
+func _tick_player_input(f: Dictionary, delta: float, block := false) -> void:
+	if int(f.buffer_ticks) > 0:
+		f.buffer_ticks = int(f.buffer_ticks) - 1
+		if int(f.buffer_ticks) <= 0:
+			f.buffer = ""
 	if bool(f.blocked):
 		f.blocking = false
 		return
@@ -771,10 +1138,10 @@ func _tick_player_input(delta: float, block := false) -> void:
 	else:
 		f.blocking = false
 	if f.move == "":
-		if player_buffer != "":
-			if _try_action(f, player_buffer, f.wish):
-				player_buffer = ""
-				player_buffer_ticks = 0
+		if String(f.buffer) != "":
+			if _try_action(f, String(f.buffer), f.wish):
+				f.buffer = ""
+				f.buffer_ticks = 0
 				return
 		if f.wish.length() > 0.05:
 			f.facing = f.wish.normalized()
@@ -785,15 +1152,15 @@ func _tick_player_input(delta: float, block := false) -> void:
 				toward.y = 0.0
 				if toward.length() > 0.05:
 					f.facing = toward.normalized()
-	elif player_buffer != "":
-		if f.move in ["Jab", "Cross"] and player_buffer == "light":
+	elif String(f.buffer) != "":
+		if f.move in ["Jab", "Cross"] and String(f.buffer) == "light":
 			_start_move(f, "Cross")
-			player_buffer = ""
-			player_buffer_ticks = 0
-		elif f.move == "Cross" and player_buffer == "launcher":
+			f.buffer = ""
+			f.buffer_ticks = 0
+		elif f.move == "Cross" and String(f.buffer) == "launcher":
 			_start_move(f, "Launcher")
-			player_buffer = ""
-			player_buffer_ticks = 0
+			f.buffer = ""
+			f.buffer_ticks = 0
 
 func _try_action(f: Dictionary, cmd: String, direction: Vector3) -> bool:
 	match cmd:

@@ -17,6 +17,7 @@ var menu_buttons: Array = []
 var profile = ProfileScript.new()
 var hover_card := -1
 var audio = null
+var host_status := ""
 
 func _ready() -> void:
 	face.font_names = PackedStringArray(["DejaVu Sans"])
@@ -25,30 +26,62 @@ func _ready() -> void:
 	if audio != null:
 		audio.start_music()
 	var royale_btn := Button.new()
-	royale_btn.text = "BATTLE ROYALE  —  KUROGANE JUNCTION  (12 Kämpfer)"
+	royale_btn.text = "BATTLE ROYALE"
 	royale_btn.position = Vector2(80, 516)
-	royale_btn.size = Vector2(470, 54)
-	royale_btn.add_theme_font_size_override("font_size", 17)
+	royale_btn.size = Vector2(280, 54)
+	royale_btn.add_theme_font_size_override("font_size", 16)
 	royale_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://royale.tscn"))
 	add_child(royale_btn)
 	menu_buttons.append(royale_btn)
 	var lab_btn := Button.new()
-	lab_btn.text = "COMBAT LAB  —  TRAINING & TESTS"
-	lab_btn.position = Vector2(570, 516)
-	lab_btn.size = Vector2(250, 54)
+	lab_btn.text = "COMBAT LAB"
+	lab_btn.position = Vector2(372, 516)
+	lab_btn.size = Vector2(200, 54)
 	lab_btn.add_theme_font_size_override("font_size", 15)
 	lab_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://lab.tscn"))
 	add_child(lab_btn)
 	menu_buttons.append(lab_btn)
+	var host_btn := Button.new()
+	host_btn.text = "ONLINE HOSTEN"
+	host_btn.position = Vector2(584, 516)
+	host_btn.size = Vector2(180, 54)
+	host_btn.add_theme_font_size_override("font_size", 14)
+	host_btn.pressed.connect(start_host)
+	add_child(host_btn)
+	menu_buttons.append(host_btn)
+	var join_btn := Button.new()
+	join_btn.text = "JOIN"
+	join_btn.position = Vector2(776, 516)
+	join_btn.size = Vector2(110, 54)
+	join_btn.add_theme_font_size_override("font_size", 15)
+	join_btn.pressed.connect(start_join)
+	add_child(join_btn)
+	menu_buttons.append(join_btn)
 	var quit_btn := Button.new()
 	quit_btn.text = "BEENDEN"
-	quit_btn.position = Vector2(840, 516)
-	quit_btn.size = Vector2(180, 54)
-	quit_btn.add_theme_font_size_override("font_size", 15)
+	quit_btn.position = Vector2(898, 516)
+	quit_btn.size = Vector2(122, 54)
+	quit_btn.add_theme_font_size_override("font_size", 14)
 	quit_btn.pressed.connect(func() -> void: get_tree().quit())
 	add_child(quit_btn)
 	menu_buttons.append(quit_btn)
 	royale_btn.grab_focus()
+
+func start_host() -> void:
+	var net = get_node_or_null("/root/Net")
+	if net == null or not net.host_game(7777):
+		host_status = "HOST FEHLER — Port 7777 belegt?"
+		queue_redraw()
+		return
+	get_tree().change_scene_to_file("res://royale.tscn")
+
+func start_join() -> void:
+	var net = get_node_or_null("/root/Net")
+	if net == null or not net.join_game("127.0.0.1", 7777):
+		host_status = "JOIN FEHLER — Host nicht erreichbar?"
+		queue_redraw()
+		return
+	get_tree().change_scene_to_file("res://royale.tscn")
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
@@ -61,6 +94,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_M:
 			if audio != null:
 				audio.toggle_music()
+		KEY_H:
+			start_host()
+		KEY_C:
+			start_join()
 		KEY_ESCAPE:
 			get_tree().quit()
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
@@ -133,15 +170,19 @@ func _draw() -> void:
 	draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(330, 0), Vector2(120, 170), Vector2(0, 170)]), PackedColorArray([teal_tone, teal_tone, teal_tone, teal_tone]))
 	caption(80, 92, "NEON BREAKERS", 64, Color.WHITE)
 	caption(84, 128, "12-KÄMPFER-ANIME-MELEE-BATTLE-ROYALE  ·  GODOT-PROTOTYP", 16, TEAL)
-	caption(84, 154, "Wähle unten deinen Modus.  Enter = Battle Royale   L = Combat Lab   M = Musik   Esc = Beenden", 13, MUTED)
+	caption(84, 154, "Enter = Royale · L = Lab · H = Hosten · C = Join · M = Musik · Esc = Beenden", 13, MUTED)
 	# Profil (Meta-Progression & Kosmetik)
 	var stats: Dictionary = profile.stats()
-	plate(w - 438, 84, 364, 92, Color("#121a2eee"))
+	plate(w - 438, 84, 364, 104, Color("#121a2eee"))
 	caption(w - 424, 108, "PROFIL", 14, GOLD)
 	caption(w - 424, 128, "Matches %d · Siege %d (%.0f%%) · Top 3 %d" % [int(stats.matches), int(stats.wins), profile.win_rate(), int(stats.top3)], 11, Color.WHITE)
 	caption(w - 424, 146, "K.O.s %d · Schaden %d · Beste Platzierung %d" % [int(stats.kos), int(stats.damage), int(stats.best_place)], 11, MUTED)
 	var sel: String = profile.last_char()
 	caption(w - 424, 166, "GEWÄHLT: %s · %s · LV %d" % [sel.to_upper(), profile.palette_name(sel, profile.palette_index(sel)), profile.level_of(sel)], 11, TEAL)
+	if host_status != "":
+		caption(w - 424, 183, host_status, 10, PINK)
+	elif get_node_or_null("/root/Net") != null and get_node("/root/Net").is_host:
+		caption(w - 424, 183, "HOST AKTIV — PORT 7777", 10, GOLD)
 	# Kämpfer-Karten
 	var card_w := (w - 160.0 - 4 * 14.0) / 5.0
 	for i in range(Roster.CHARS.size()):

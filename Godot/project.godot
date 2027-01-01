@@ -1,6 +1,7 @@
 config_version=5
 [autoload]
 Audio="*res://audio.gd"
+Net="*res://net.gd"
 [application]
 config/name="NEON BREAKERS"
 run/main_scene="res://menu.tscn"

@@ -367,6 +367,37 @@ func run() -> void:
 	var prof2 = ProfileScript.new(test_path, false)
 	check("profile_reload", int(prof2.data.matches) == 2 and int(prof2.data.wins) == 2 and int(prof2.data.kos) == 9 and prof2.palette_index("Kai") == 1)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
+	# 16) Netzwerk: Snapshot-Roundtrip + Remote-Steuerung auf dem Host
+	r.start_match()
+	r.profile.save_enabled = false
+	r.player.pos = Vector3(2.0, 0.0, -3.0)
+	r.player.hp = 777.0
+	r.storm_radius = 12.5
+	r.notice = "NET TEST"
+	r.notice_timer = 2.0
+	r.feed = [["TEST", 4.0, Color("#ff668a")]]
+	r.weapons["bat"].available = false
+	var snap: Array = r._encode_snapshot()
+	var r2 = load("res://royale.tscn").instantiate()
+	root.add_child(r2)
+	r2.set_physics_process(false)
+	r2.profile.save_enabled = false
+	r2._apply_snapshot(snap)
+	check("net_snapshot", is_equal_approx(float(r2.player.pos.x), 2.0) and is_equal_approx(float(r2.player.pos.z), -3.0) and float(r2.player.hp) == 777.0 and is_equal_approx(float(r2.storm_radius), 12.5) and r2.notice == "NET TEST" and r2.feed.size() == 1 and not bool(r2.weapons["bat"].available))
+	r2.queue_free()
+	# Simulierter Client an Slot 1 steuert den Kämpfer auf dem Host
+	r.start_match()
+	var remote_f = r._fighter_by_id(1)
+	remote_f.pos = Vector3(0.0, 0.0, 6.0)
+	r.net_mode = "host"
+	r.net_controlled[1] = 2
+	r.remote_inputs[1] = {"dir": Vector3(1, 0, 0), "block": false}
+	var rx_before: float = remote_f.pos.x
+	advance(r, 20)
+	check("net_remote_input", float(remote_f.pos.x) > rx_before + 1.0)
+	r.net_mode = ""
+	r.net_controlled.clear()
+	r.remote_inputs.clear()
 	var passed := 0
 	for v in results:
 		if v:
