@@ -256,7 +256,74 @@ func run() -> void:
 	lab.select_enemy(2)
 	var enemy_ok: bool = lab.enemy_name() == "Yuna" and lab.enemy_color().to_html(false) == "c78bff"
 	lab.select_enemy(1)
-	var results := [jab_ok, route_ok, dash_ok, whiff_ok, recovery_ok, attack_ok, parry_ok, block_ok, ramp_ok, counter_ok, duel_ok, special_ok, pickup_ok, weapon_hit_ok, break_hit_ok, break_whiff_ok, shrine_ok, od_ok, storm_ok, wall_ok, rounds_ok, demo_ok, guard_ok, dodge_ok, melee_ok, yuna_ok, fc_ok, yuna_dash_ok, mora_ok, snare_ok, mora_od_ok, jinx_ok, ren_ok, rhythm_ok, rush_ok, enemy_ok]
+	# --- Waffen: alle 5 lootbar, eigene Werte ---
+	lab.select_character(0)
+	lab.fighter.position = lab.pickups["knuckles"].position
+	lab.queue("Interact")
+	advance(lab, 1)
+	var knuckles_ok: bool = lab.weapon_type == "knuckles" and lab.weapon_uses == 14 and not lab.pickup_available["knuckles"]
+	lab.fighter.position = Vector3(-1.25, 0, 0)
+	lab.queue("light")
+	advance(lab, 10)
+	knuckles_ok = knuckles_ok and lab.hp == 950 and lab.weapon_uses == 13
+	lab.reset_lab()
+	lab.fighter.position = lab.pickups["lamp"].position
+	lab.queue("Interact")
+	advance(lab, 1)
+	var lamp_ok: bool = lab.weapon_type == "lamp" and lab.weapon_uses == 6 and is_equal_approx(lab.current_speed(), 4.84)
+	lab.fighter.position = Vector3(-1.25, 0, 0)
+	lab.queue("Heavy")
+	advance(lab, 29)
+	lamp_ok = lamp_ok and lab.hp == 835 and lab.weapon_uses == 5
+	lab.reset_lab()
+	lab.fighter.position = lab.pickups["sign"].position
+	lab.queue("Interact")
+	advance(lab, 1)
+	var throw_ok: bool = lab.weapon_type == "sign" and lab.weapon_uses == 10
+	lab.fighter.position = Vector3(-6.0, 0, -1.0)
+	lab.dummy.position = Vector3(0.5, 0, -1.0)
+	lab.queue("Throw")
+	advance(lab, 11)
+	throw_ok = throw_ok and lab.hp == 910 and lab.weapon_uses == 0 and lab.weapon_type == ""
+	# --- Map-Buffs: Ghost Steps, Iron Skin, Magnet-Aura ---
+	lab.reset_lab()
+	lab.fighter.position = lab.pods["ghost"].position
+	lab.queue("Interact")
+	advance(lab, 1)
+	var ghost_ok: bool = lab.buff_ticks["ghost"] == 1200 and not lab.pod_available["ghost"]
+	lab.flow = 50
+	lab.queue("Dash")
+	advance(lab, 1)
+	ghost_ok = ghost_ok and lab.flow == 40 and not lab.ghost_ready and lab.ghost_cd_ticks == 300
+	lab.reset_lab()
+	lab.fighter.position = lab.pods["iron"].position
+	lab.queue("Interact")
+	advance(lab, 1)
+	var iron_ok: bool = lab.buff_ticks["iron"] == 900
+	lab.player_hp = 1000
+	lab.resolve_opponent_hit(Vector3.RIGHT)
+	iron_ok = iron_ok and lab.player_hp == 920
+	lab.reset_lab()
+	lab.fighter.position = lab.pods["magnet"].position
+	lab.queue("Interact")
+	advance(lab, 1)
+	var magnet_ok: bool = lab.buff_ticks["magnet"] == 1800 and not lab.pod_available["magnet"]
+	lab.fighter.position = Vector3(-3.5, 0, 3.0)
+	advance(lab, 20)
+	magnet_ok = magnet_ok and lab.weapon_type == "pipe" and lab.weapon_uses == 8 and not lab.pickup_available["pipe"]
+	# --- Blutrausch: KO heilt 120 HP, Stapel erhoehen Schaden ---
+	lab.reset_lab()
+	lab.player_hp = 700
+	lab.hp = 30
+	lab.queue("light")
+	advance(lab, 8)
+	var blood_ok: bool = lab.hp == 0 and lab.bloodrush == 1 and lab.player_hp == 820
+	lab.reset_lab()
+	lab.bloodrush = 5
+	lab.queue("light")
+	advance(lab, 8)
+	blood_ok = blood_ok and lab.hp == 950
+	var results := [jab_ok, route_ok, dash_ok, whiff_ok, recovery_ok, attack_ok, parry_ok, block_ok, ramp_ok, counter_ok, duel_ok, special_ok, pickup_ok, weapon_hit_ok, break_hit_ok, break_whiff_ok, shrine_ok, od_ok, storm_ok, wall_ok, rounds_ok, demo_ok, guard_ok, dodge_ok, melee_ok, yuna_ok, fc_ok, yuna_dash_ok, mora_ok, snare_ok, mora_od_ok, jinx_ok, ren_ok, rhythm_ok, rush_ok, enemy_ok, knuckles_ok, lamp_ok, throw_ok, ghost_ok, iron_ok, magnet_ok, blood_ok]
 	if not results.has(false):
 		print("Combat lab smoke passed")
 		quit(0)

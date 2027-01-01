@@ -33,6 +33,7 @@ const MOVES := {
 	"Palm Reversal": [1, 1, 8, 0, 0],
 	"Fault Line": [10, 3, 18, 85, 4],
 	"Bodyguard": [2, 0, 10, 0, 0],
+	"Sign Throw": [10, 4, 18, 90, 4],
 	# Overdrive-Finisher
 	"Iron Cathedral": [22, 2, 32, 220, 6],
 	"Falling Constellation": [18, 18, 28, 87, 6],
@@ -132,6 +133,17 @@ var jinx_stance := false
 var feint_sign := 1.0
 var sim_tick := 0
 var anim_move := ""
+# Waffen, Map-Buffs & Blutrausch
+var pickups: Dictionary = {}
+var pickup_home: Dictionary = {}
+var pickup_available: Dictionary = {}
+var pods: Dictionary = {}
+var pod_home: Dictionary = {}
+var pod_available: Dictionary = {}
+var buff_ticks: Dictionary = {"ghost": 0, "iron": 0, "magnet": 0}
+var ghost_ready := true
+var ghost_cd_ticks := 0
+var bloodrush := 0
 
 func _ready() -> void:
 	build_courtyard()
@@ -153,14 +165,12 @@ func _ready() -> void:
 	ring.rings = 24
 	ring.ring_segments = 8
 	warning_ring = solid(self, ring, Vector3.ZERO, Color("#ff9a4f"))
-	bat_pickup = Node3D.new()
-	add_child(bat_pickup)
-	bat_pickup.position = BAT_SPAWN
-	box(bat_pickup, Vector3.ZERO, Vector3(0.9, 0.09, 0.12), Color("#e8cb68"))
-	box(bat_pickup, Vector3.DOWN * 0.055, Vector3(1.3, 0.08, 0.6), Color("#427078"))
+	build_pickups()
 	bat_equipped = box(glove, Vector3(0, 0.27, 0.06), Vector3(0.10, 0.78, 0.10), Color("#e8cb68"))
 	bat_equipped.rotation.x = 0.58
 	shrine = box(self, SHRINE_SPAWN + Vector3.UP * 0.45, Vector3(0.55, 0.9, 0.55), Color("#62e2b9"))
+	label3d(self, SHRINE_SPAWN + Vector3.UP * 1.2, "ADRENALIN", Color("#62e2b9"), 26)
+	build_pods()
 	var storm_shape := TorusMesh.new()
 	storm_shape.inner_radius = 0.985
 	storm_shape.outer_radius = 1.0
@@ -362,6 +372,147 @@ func recolor_rig(model: Node3D, accent: Color) -> void:
 		elif part.has_meta("accent_dark"):
 			part.material_override.set_shader_parameter("ink", accent.darkened(0.38))
 
+func label3d(parent: Node3D, at: Vector3, text: String, color: Color, size := 28) -> Label3D:
+	var tag := Label3D.new()
+	tag.text = text
+	tag.font_size = size
+	tag.pixel_size = 0.006
+	tag.modulate = color
+	tag.position = at
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	parent.add_child(tag)
+	return tag
+
+func build_pickups() -> void:
+	pickups = {}
+	pickup_home = {}
+	pickup_available = {}
+	for index in range(Roster.WEAPON_SPOTS.size()):
+		var spot: Array = Roster.WEAPON_SPOTS[index]
+		var key: String = spot[0]
+		var pos := Vector3(float(spot[1]), float(spot[2]), float(spot[3]))
+		var data: Dictionary = Roster.WEAPONS[key]
+		var tint := Color(data.color)
+		var node := Node3D.new()
+		add_child(node)
+		node.position = pos
+		var length := 0.9 if key != "lamp" else 1.6
+		box(node, Vector3.ZERO, Vector3(length, 0.09, 0.12), tint)
+		box(node, Vector3.DOWN * 0.055, Vector3(1.3, 0.08, 0.6), Color("#427078"))
+		label3d(node, Vector3.UP * 0.55, String(data.short).to_upper(), tint, 26)
+		pickups[key] = node
+		pickup_home[key] = pos
+		pickup_available[key] = true
+	bat_pickup = pickups["bat"]
+	weapon_available = true
+
+func build_pods() -> void:
+	pods = {}
+	pod_home = {}
+	pod_available = {}
+	for spot in Roster.POD_SPOTS:
+		var key: String = spot[0]
+		var pos := Vector3(float(spot[1]), float(spot[2]), float(spot[3]))
+		var tint := buff_color(key)
+		var node := Node3D.new()
+		add_child(node)
+		node.position = pos
+		box(node, Vector3.UP * 0.35, Vector3(0.5, 0.7, 0.5), tint)
+		box(node, Vector3.UP * 0.04, Vector3(0.9, 0.08, 0.9), Color("#2c3346"))
+		label3d(node, Vector3.UP * 1.05, String(Roster.BUFFS[key].name).to_upper(), tint, 24)
+		pods[key] = node
+		pod_home[key] = pos
+		pod_available[key] = true
+
+func buff_color(key: String) -> Color:
+	match key:
+		"ghost":
+			return Color("#8ef0ff")
+		"iron":
+			return Color("#c9d4e6")
+		"magnet":
+			return Color("#ff9ad5")
+	return Color("#62e2b9")
+
+func weapon_scale(key: String) -> Vector3:
+	match key:
+		"knuckles":
+			return Vector3(1.7, 0.34, 1.6)
+		"pipe":
+			return Vector3(0.85, 0.95, 0.85)
+		"sign":
+			return Vector3(1.25, 0.85, 2.4)
+		"lamp":
+			return Vector3(1.1, 1.55, 1.1)
+	return Vector3.ONE
+
+func collect_weapon(key: String) -> void:
+	pickup_available[key] = false
+	pickups[key].visible = false
+	if key == "bat":
+		weapon_available = false
+	weapon_type = key
+	weapon_uses = int(Roster.WEAPONS[key].durability)
+	defense_notice = String(Roster.WEAPONS[key].short).to_upper() + " AUFGEHOBEN"
+	defense_ticks = 70
+
+func activate_buff(key: String) -> void:
+	pod_available[key] = false
+	pods[key].visible = false
+	buff_ticks[key] = roundi(float(Roster.BUFFS[key].duration) * 60.0)
+	if key == "ghost":
+		ghost_ready = true
+	defense_notice = String(Roster.BUFFS[key].name).to_upper() + " AKTIV"
+	defense_ticks = 70
+
+func try_interact() -> bool:
+	for key in Roster.WEAPON_ORDER:
+		if not bool(pickup_available.get(key, false)):
+			continue
+		if fighter.position.distance_to(pickups[key].position) < 1.3:
+			collect_weapon(key)
+			return true
+	if shrine_available and fighter.position.distance_to(SHRINE_SPAWN) < 1.3:
+		shrine_available = false
+		shrine_ticks = 1200
+		defense_notice = "ADRENALIN 20 s"
+		defense_ticks = 90
+		return true
+	for key in pods.keys():
+		if bool(pod_available[key]) and fighter.position.distance_to(pods[key].position) < 1.3:
+			activate_buff(key)
+			return true
+	return false
+
+func update_magnet(delta: float) -> void:
+	var chest := fighter.position + Vector3.UP * 0.9
+	for key in Roster.WEAPON_ORDER:
+		if not bool(pickup_available.get(key, false)):
+			continue
+		if fighter.position.distance_to(pickups[key].position) < 6.0:
+			pickups[key].position = pickups[key].position.move_toward(chest, delta * 4.5)
+			if chest.distance_to(pickups[key].position) < 0.8 and weapon_uses == 0:
+				collect_weapon(key)
+	for key in pods.keys():
+		if not bool(pod_available[key]):
+			continue
+		if fighter.position.distance_to(pods[key].position) < 6.0:
+			pods[key].position = pods[key].position.move_toward(chest, delta * 4.5)
+			if chest.distance_to(pods[key].position) < 0.8:
+				activate_buff(key)
+
+func register_ko() -> void:
+	bloodrush = mini(5, bloodrush + 1)
+	player_hp = mini(1000, player_hp + 120)
+	defense_notice = "BLUTRAUSCH x%d  +120 HP" % bloodrush
+	defense_ticks = 110
+
+func current_speed() -> float:
+	var speed := 5.5
+	if weapon_type == "lamp" and weapon_uses > 0:
+		speed *= float(active_weapon().speed)
+	return speed
+
 func exchange_target() -> void:
 	var previous := dummy
 	dummy = rival
@@ -395,6 +546,18 @@ func reset_lab() -> void:
 	wall_splat_ticks = 0
 	weapon_uses = 0
 	weapon_available = true
+	for key in pickups.keys():
+		pickup_available[key] = true
+		pickups[key].position = pickup_home[key]
+		pickups[key].visible = true
+	for key in pods.keys():
+		pod_available[key] = true
+		pods[key].position = pod_home[key]
+		pods[key].visible = true
+	buff_ticks = {"ghost": 0, "iron": 0, "magnet": 0}
+	ghost_ready = true
+	ghost_cd_ticks = 0
+	bloodrush = 0
 	shrine_available = true
 	shrine_ticks = 0
 	overdrive_charge = 0
@@ -460,6 +623,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_2: queue_special(1)
 		KEY_3: queue_special(2)
 		KEY_E: queue("Interact")
+		KEY_G: queue("Throw")
 		KEY_O: queue("Weapon Break")
 		KEY_P: queue("Overdrive")
 		KEY_SHIFT: queue("Dash")
@@ -566,15 +730,10 @@ func consume(direction: Vector3) -> bool:
 			parry_ready = false
 			return true
 	if move.is_empty() and buffer == "Interact":
-		if weapon_available and fighter.position.distance_to(BAT_SPAWN) < 1.3:
-			weapon_available = false
-			weapon_uses = 10
-			weapon_type = "bat"
-			return true
-		if shrine_available and fighter.position.distance_to(SHRINE_SPAWN) < 1.3:
-			shrine_available = false
-			shrine_ticks = 1200
-			return true
+		return true if try_interact() else false
+	if move.is_empty() and buffer == "Throw" and weapon_type == "sign" and weapon_uses > 0:
+		start("Sign Throw")
+		return true
 	if move.is_empty() and buffer == "Weapon Break" and weapon_uses in [1, 2]:
 		start("Weapon Break")
 		return true
@@ -583,6 +742,10 @@ func consume(direction: Vector3) -> bool:
 		if char_name == "Yuna" and air_dash_ready and air_ticks > 0:
 			cost = 10
 			air_dash_ready = false
+		if ghost_ready and int(buff_ticks.get("ghost", 0)) > 0:
+			cost = maxi(0, cost - 10)
+			ghost_ready = false
+			ghost_cd_ticks = 300
 		if flow < cost:
 			return false
 		flow -= cost
@@ -678,6 +841,13 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 			if sim_tick - int(entry[1]) <= 240:
 				kept.append(entry)
 		rhythm_hits = kept
+	for buff_key in buff_ticks.keys():
+		if int(buff_ticks[buff_key]) > 0:
+			buff_ticks[buff_key] = int(buff_ticks[buff_key]) - 1
+	if ghost_cd_ticks > 0:
+		ghost_cd_ticks -= 1
+		if ghost_cd_ticks == 0:
+			ghost_ready = true
 	if parry_cooldown > 0:
 		parry_cooldown -= 1
 	if defense_ticks > 0:
@@ -710,7 +880,7 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 	dummy.position.y = ground_height(dummy.position) + sin(PI * float(air_ticks) / 42.0) * 1.4
 	fighter.position.y = dummy.position.y if move == "Air Light" else ground_height(fighter.position)
 	if move.is_empty() and stun == 0 and player_hp > 0:
-		fighter.position += direction * delta * (2.0 if guarding else 5.5)
+		fighter.position += direction * delta * (2.0 if guarding else current_speed())
 	elif move == "Dash" and frame < 12:
 		fighter.position += dash_direction * delta * 20.0
 	elif not move.is_empty():
@@ -734,6 +904,8 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 		var outward := separation.normalized() if separation.length_squared() > 0.0001 else -facing
 		fighter.position.x = dummy.position.x + outward.x * 0.72
 		fighter.position.z = dummy.position.z + outward.z * 0.72
+	if int(buff_ticks.get("magnet", 0)) > 0:
+		update_magnet(delta)
 	run_opponent(delta)
 	if mode == Mode.MELEE and reserve.hp > 0 and player_hp > 0:
 		exchange_target()
@@ -764,6 +936,11 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 			facing = side
 			impact = 1.0
 			flash_at = dummy.position + Vector3.UP * 1.24
+	if move == "Sign Throw" and frame == int(data[0]) + 1:
+		weapon_uses = 0
+		weapon_type = ""
+		impact = 1.0
+		flash_at = fighter.position + facing * 1.4 + Vector3.UP * 1.2
 	var offset := dummy.position - fighter.position
 	var flat := Vector3(offset.x, 0, offset.z)
 	var multi: bool = kind == "rush" or (kind == "multi" and int(spec.get("hits", 1)) > 1)
@@ -789,9 +966,13 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 				base_damage = int(round(float(base_damage) * 1.15))
 			if char_name == "Jinx" and move == "Heavy" and jinx_stance:
 				base_damage = int(round(float(base_damage) * 1.1))
+			if bloodrush > 0:
+				base_damage = int(round(float(base_damage) * (1.0 + 0.02 * bloodrush)))
 			var scale := 100 - combo * 10 if combo < 3 else maxi(30, 70 - (combo - 3) * 5)
 			attack_damage = mini(hp, floori(float(base_damage * scale) / 100.0))
 			hp -= attack_damage
+			if hp == 0:
+				register_ko()
 			impact = 1.0
 			flash_at = dummy.position + Vector3.UP * 1.24
 			enemy_tick = 0
@@ -806,6 +987,8 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 					gained += 3
 			elif move != String(char_data().overdrive.finisher):
 				overdrive_charge = mini(100, overdrive_charge + 12)
+			if bloodrush > 0:
+				gained += floori(float(gained) * 0.02 * bloodrush)
 			flow = mini(100, flow + gained)
 			if move in ["Weapon Light", "Weapon Heavy"]:
 				weapon_uses -= 1
@@ -879,6 +1062,8 @@ func knock_back_dummy(distance := 1.2) -> void:
 		enemy_stagger = maxi(enemy_stagger, wall_splat_ticks)
 		var collision_damage := mini(hp, 30)
 		hp -= collision_damage
+		if hp == 0:
+			register_ko()
 		attack_damage += collision_damage
 		flash_at = dummy.position + Vector3.UP * 1.24
 
@@ -936,6 +1121,8 @@ func reach_for(attack: String) -> float:
 				return 2.1
 	if attack in ["Weapon Break", "Weapon Light", "Weapon Heavy"]:
 		return float(active_weapon().reach)
+	if attack == "Sign Throw":
+		return 8.0
 	if attack == "Redline Finish":
 		return 2.65
 	if attack == "Counter":
@@ -952,7 +1139,7 @@ func update_storm() -> void:
 	if storm_ticks % 30 != 0:
 		return
 	if Vector2(fighter.position.x, fighter.position.z).length() > storm_radius:
-		player_hp = maxi(0, player_hp - 25)
+		player_hp = maxi(0, player_hp - (21 if int(buff_ticks.get("iron", 0)) > 0 else 25))
 		if player_hp == 0:
 			start("")
 	if Vector2(dummy.position.x, dummy.position.z).length() > storm_radius:
@@ -1059,7 +1246,10 @@ func resolve_opponent_hit(toward: Vector3) -> void:
 		else:
 			defense_notice = "AUSGEWICHEN"
 	else:
-		player_hp = maxi(0, player_hp - (155 if enemy_heavy else 95))
+		var incoming := 155 if enemy_heavy else 95
+		if int(buff_ticks.get("iron", 0)) > 0:
+			incoming = floori(float(incoming) * 0.85)
+		player_hp = maxi(0, player_hp - incoming)
 		start("")
 		stun = 29 if enemy_heavy else 21
 		combo = 0
@@ -1086,11 +1276,15 @@ func update_camera(delta: float) -> void:
 
 func draw_state() -> void:
 	watch.text = "Selbst spielen" if spectating else "Duell ansehen"
-	bat_pickup.visible = weapon_available
+	for key in pickups.keys():
+		pickups[key].visible = bool(pickup_available.get(key, false))
+	for key in pods.keys():
+		pods[key].visible = bool(pod_available.get(key, false))
 	bat_equipped.visible = weapon_uses > 0
 	if bat_equipped.visible:
 		var color := Color("#ff852e") if weapon_uses <= 2 else Color(active_weapon().color)
 		bat_equipped.material_override.set_shader_parameter("ink", color)
+		bat_equipped.scale = weapon_scale(weapon_type if weapon_type != "" else "bat")
 	shrine.visible = shrine_available
 	storm_ring.visible = mode in [Mode.STORM, Mode.SURVIVAL]
 	storm_ring.scale = Vector3(storm_radius, 1.0, storm_radius)

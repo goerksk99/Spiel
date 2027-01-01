@@ -1,5 +1,6 @@
 extends Control
 
+const Roster = preload("res://roster.gd")
 const INK := Color("#121624ed")
 const TEAL := Color("#69f6db")
 const PINK := Color("#ff668a")
@@ -118,10 +119,18 @@ func _draw() -> void:
 			od_tint = MUTED
 	card(start_x + 496, floor_y - 55, "P  OVERDRIVE", od_value, od_tint)
 	caption(start_x, floor_y - 64, "F1   Steuerung", 12, MUTED)
+	var buff_lines: Array = []
 	if lab.shrine_ticks > 0:
-		caption(28,125,"Adrenalin  %d s" % ceili(lab.shrine_ticks/60.0),14,TEAL)
+		buff_lines.append(["ADRENALIN %.0f s" % ceili(lab.shrine_ticks / 60.0), TEAL])
+	for buff_key in ["ghost", "iron", "magnet"]:
+		if int(lab.buff_ticks.get(buff_key, 0)) > 0:
+			buff_lines.append(["%s %.0f s" % [String(Roster.BUFFS[buff_key].name).to_upper(), ceili(int(lab.buff_ticks[buff_key]) / 60.0)], lab.buff_color(buff_key)])
+	if lab.bloodrush > 0:
+		buff_lines.append(["BLUTRAUSCH x%d  +%d%% DMG" % [lab.bloodrush, lab.bloodrush * 2], GOLD])
+	for i in range(buff_lines.size()):
+		caption(372, 86 + i * 18, buff_lines[i][0], 13, buff_lines[i][1])
 	if help:
-		plate(24,229,389,214,INK)
-		var lines := ["STEUERUNG", "WASD   Bewegung     Shift   Dash", "J   Light     K   Heavy     I   Launcher", "1/2/3   Specials (U = Special 2)", "L   Block / Parry     E   Aufheben", "O   Weapon Break     P   Overdrive", "Tab   Fixieren     Q   Ziel wechseln", "R   Neustart     F2   Zuschauen"]
+		plate(24,229,389,238,INK)
+		var lines := ["STEUERUNG", "WASD Bewegung   Shift Dash", "J Light   K Heavy   I Launcher", "1/2/3 Specials (U = Special 2)", "L Block / Parry   E Aufheben", "G Schild werfen   O Weapon Break", "P Overdrive / Finisher", "Tab Fixieren   Q Ziel   R Neustart", "F1 Hilfe   F2 Zuschauen"]
 		for i in range(lines.size()):
 			caption(40,254+i*24,lines[i],15,TEAL if i==0 else Color.WHITE)
