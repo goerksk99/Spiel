@@ -44,3 +44,8 @@ Die Modusauswahl am unteren Bildschirmrand startet die gewählte Variante direkt
 
 Block kostet bei einem leichten Treffer 12 Guard und bei einem schweren 30. Bei leerer Deckung ist Kai 36 Frames verwundbar. Nach 90 Frames ohne Block beginnt die Regeneration. Ein Ausweichmanöver in den Dash-Frames 4 bis 7 gibt 12 Flow und öffnet das Konterfenster.
 Im lokalen Free-for-All kämpfen Kai, Mora (pink) und Ren (gold) gleichzeitig. Q wechselt im neutralen Zustand das Angriffsziel. Beide KI-Gegner können einander ausschalten. Nach Kais Ausscheiden läuft das Duell bis zum letzten Kämpfer weiter.
+
+## Projektunterlagen
+
+- [`Docs/PROJECT_GOAL.md`](Docs/PROJECT_GOAL.md) – ursprünglicher Projektauftrag (12-Spieler-Anime-Battle-Royale)
+- [`Docs/GDD.md`](Docs/GDD.md) – Game Design Document „NEON BREAKERS“ (High-Concept, Kampfsystem, Roster, Waffen/Buffs, Map „Kurogane Junction“, Tech-Stack)
