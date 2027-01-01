@@ -40,21 +40,90 @@ static func add_speedlines(overlay: CanvasLayer) -> ColorRect:
 
 static func add_environment(parent: Node3D) -> WorldEnvironment:
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("#0b1430")
+	# Nachthimmel mit Verlauf
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color("#060917")
+	sky_mat.sky_horizon_color = Color("#2b2048")
+	sky_mat.ground_bottom_color = Color("#080b16")
+	sky_mat.ground_horizon_color = Color("#2b2048")
+	sky_mat.sun_angle_max = 2.0
+	sky_mat.sun_curve = 0.2
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#9a8fc8")
-	env.ambient_light_energy = 0.55
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.ambient_light_color = Color("#5f6cbc")
+	env.ambient_light_energy = 0.28
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 0.9
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.0
+	env.adjustment_contrast = 1.12
+	env.adjustment_saturation = 1.12
+	# Bloom / Glow
 	env.glow_enabled = true
-	env.glow_intensity = 0.95
-	env.glow_bloom = 0.16
-	env.glow_hdr_threshold = 0.82
+	env.glow_intensity = 1.05
+	env.glow_strength = 1.1
+	env.glow_bloom = 0.2
+	env.glow_hdr_threshold = 0.78
+	env.glow_hdr_scale = 1.6
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	# SSAO für Tiefe
+	env.ssao_enabled = true
+	env.ssao_radius = 1.6
+	env.ssao_intensity = 2.2
+	env.ssao_power = 1.5
+	env.ssao_detail = 0.6
+	# Leichter Distanznebel
+	env.fog_enabled = true
+	env.fog_light_color = Color("#2f2356")
+	env.fog_density = 0.0022
+	env.fog_sky_affect = 0.2
+	env.fog_aerial_perspective = 0.3
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_density = 0.0025
+	env.volumetric_fog_albedo = Color("#8a78c8")
+	env.volumetric_fog_emission = Color("#2a1b52")
+	env.volumetric_fog_emission_energy = 0.12
+	env.volumetric_fog_length = 48.0
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	parent.add_child(world_env)
+	# Mond-Key-Licht mit echten Schatten
+	var key := DirectionalLight3D.new()
+	key.name = "MoonKey"
+	key.rotation_degrees = Vector3(-52.0, 150.0, 0.0)
+	key.light_color = Color("#c9d4ff")
+	key.light_energy = 1.4
+	key.shadow_enabled = true
+	key.shadow_blur = 1.4
+	key.directional_shadow_max_distance = 55.0
+	parent.add_child(key)
+	# Warmes Gegenlicht (Torfackeln)
+	var fill := DirectionalLight3D.new()
+	fill.name = "TorchFill"
+	fill.rotation_degrees = Vector3(-28.0, -34.0, 0.0)
+	fill.light_color = Color("#ffa066")
+	fill.light_energy = 0.24
+	fill.shadow_enabled = false
+	parent.add_child(fill)
 	return world_env
+
+static func add_blob_shadow(rig: Node3D, radius := 0.62) -> MeshInstance3D:
+	var quad := QuadMesh.new()
+	quad.size = Vector2(radius * 2.0, radius * 2.0)
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://blob.gdshader")
+	var shadow := MeshInstance3D.new()
+	shadow.name = "BlobShadow"
+	shadow.mesh = quad
+	shadow.material_override = mat
+	shadow.rotation.x = -PI / 2.0
+	shadow.position = Vector3(0.0, 0.025, 0.0)
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rig.add_child(shadow)
+	return shadow
 
 static func add_vignette(overlay: CanvasLayer, strength := 0.62) -> ColorRect:
 	var rect := ColorRect.new()

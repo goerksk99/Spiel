@@ -128,6 +128,7 @@ static func build(char_key: String, color: Color) -> Node3D:
 	foot_part.material_override = Fx.toon_material(color, 0.85, 0.15, color.lightened(0.3), false)
 	wrapper.add_child(foot_part)
 	foot_part.position = Vector3(0, 0.045, 0)
+	Fx.add_blob_shadow(wrapper, 0.66)
 	return wrapper
 
 static func play(wrapper: Node3D, state: String, clip: String, speed := 1.0) -> void:
