@@ -30,3 +30,5 @@ export XDG_CACHE_HOME="$PWD/.lab-runtime/cache"
 export XDG_CONFIG_HOME="$PWD/.lab-runtime/config"
 godot --headless --path Godot --script smoke.gd
 ```
+
+Die Trainingsarena verwendet eine perspektivische Schulterkamera. Tab schaltet die Zielerfassung um. Mit T aktivierst du den Gegenangriff des Dummys. Der orange Bodenring kündigt den Schlag an. Halte L zum Blocken oder drücke L erst in den letzten vier Simulationsframes vor dem Treffer für einen Parry. Die Rampe links vom Start führt auf das Podest.
