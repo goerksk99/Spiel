@@ -26,7 +26,10 @@ var camera_heading := Vector3.RIGHT
 var gait := 0.0
 var stride := 0.0
 var attack_damage := 0
-enum Mode { COMBO, DEFENSE, DUEL, STORM }
+enum Mode { COMBO, DEFENSE, DUEL, STORM, SURVIVAL }
+const ROUND_HP := [450, 650, 850, 1000]
+var round_index := 0
+var intermission := 0
 var mode := Mode.COMBO
 var counter_window := 0
 var volt_cooldown := 0
@@ -218,6 +221,9 @@ func robot(color: Color, armored: bool) -> Node3D:
 	return model
 
 func reset_lab() -> void:
+	round_index = 0
+	intermission = 0
+	dummy.visible = true
 	fighter.position = Vector3(-1.25, 0, 0)
 	locked = true
 	camera_heading = Vector3.RIGHT
@@ -251,7 +257,7 @@ func reset_lab() -> void:
 	start("")
 	freeze = 0
 	flow = 100
-	hp = 1000
+	hp = ROUND_HP[0] if mode == Mode.SURVIVAL else 1000
 	combo = 0
 	air_ticks = 0
 	buffer_ticks = 0
@@ -368,7 +374,15 @@ func consume(direction: Vector3) -> bool:
 	return false
 
 func simulate(direction: Vector3, delta: float, block := false) -> void:
-	if mode == Mode.STORM:
+	if mode == Mode.SURVIVAL:
+		if player_hp == 0:
+			return
+		if hp == 0:
+			if round_index == ROUND_HP.size() - 1:
+				return
+			advance_round()
+			return
+	if mode in [Mode.STORM, Mode.SURVIVAL]:
 		update_storm()
 	if shrine_ticks > 0:
 		shrine_ticks -= 1
@@ -461,6 +475,36 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 		start("")
 		combo = 0
 
+func advance_round() -> void:
+	if intermission == 0:
+		start("")
+		combo = 0
+		freeze = 0
+		air_ticks = 0
+		dummy.hide()
+		player_hp = mini(1000, player_hp + 120)
+		flow = mini(100, flow + 20)
+	intermission += 1
+	if intermission < 90:
+		return
+	round_index += 1
+	intermission = 0
+	hp = ROUND_HP[round_index]
+	var spawn_direction := -Vector3(fighter.position.x, 0, fighter.position.z).normalized()
+	if spawn_direction.length_squared() < 0.1:
+		spawn_direction = Vector3.RIGHT
+	dummy.position = spawn_direction * minf(storm_radius * 0.8, 4.0)
+	dummy.position.y = ground_height(dummy.position)
+	dummy.show()
+	enemy_tick = 0
+	enemy_attack_count = round_index
+	enemy_heavy = round_index % 2 == 1
+	enemy_stagger = 0
+	wall_splat_ticks = 0
+	counter_window = 0
+	buffer_ticks = 0
+	defense_ticks = 0
+
 func knock_back_dummy() -> void:
 	var destination := dummy.position + facing * 1.2
 	dummy.position.x = clampf(destination.x, -9.0, 9.0)
@@ -474,7 +518,7 @@ func knock_back_dummy() -> void:
 		flash_at = dummy.position + Vector3.UP * 1.24
 
 func is_duel() -> bool:
-	return mode in [Mode.DUEL, Mode.STORM]
+	return mode in [Mode.DUEL, Mode.STORM, Mode.SURVIVAL]
 
 func reach_for(attack: String) -> float:
 	if attack in ["Weapon Break", "Redline Finish"]:
@@ -579,7 +623,7 @@ func draw_state() -> void:
 		var color := Color("#ff852e") if weapon_uses <= 2 else Color("#e8cb68")
 		bat_equipped.material_override.set_shader_parameter("ink", color)
 	shrine.visible = shrine_available
-	storm_ring.visible = mode == Mode.STORM
+	storm_ring.visible = mode in [Mode.STORM, Mode.SURVIVAL]
 	storm_ring.scale = Vector3(storm_radius, 1.0, storm_radius)
 	var reach := 0.31
 	var lift := 0.0
@@ -623,6 +667,8 @@ func draw_state() -> void:
 	var feedback := ""
 	if player_hp == 0:
 		feedback = "  ·  K.O. — R zum Neustart"
+	elif intermission > 0:
+		feedback = "  ·  Runde gewonnen! +120 HP"
 	elif hp == 0:
 		feedback = "  ·  SIEG — R zum Neustart"
 	elif wall_splat_ticks > 0:
@@ -641,7 +687,7 @@ U Volt Upper  ·  %s
 E Aufheben  ·  Schläger %s  ·  O Waffenbruch%s
 P Overdrive  ·  %s""" % [
 		player_hp, flow, hp, action, frame, combo, feedback,
-		"Fixiert" if locked else "Kamera ← →", ["Kombo", "Abwehr", "Duell", "Sturmduell"][int(mode)],
+		"Fixiert" if locked else "Kamera ← →", ["Kombo", "Abwehr", "Duell", "Sturmduell", "Survival %d/4" % (round_index + 1)][int(mode)],
 		"bereit (25 Flow)" if volt_cooldown == 0 else "%.1f s" % (float(volt_cooldown) / 60.0),
 		"%d/10" % weapon_uses if weapon_uses > 0 else "—",
 		"  ·  Adrenalin %.0f s" % ceilf(float(shrine_ticks) / 60.0) if shrine_ticks > 0 else "",

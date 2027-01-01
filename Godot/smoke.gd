@@ -116,7 +116,20 @@ func run() -> void:
 	lab.queue("Heavy")
 	advance(lab, 25)
 	var wall_ok: bool = lab.hp == 840 and lab.wall_splat_ticks == 42 and is_equal_approx(lab.dummy.position.x, 9.0)
-	var results := [jab_ok, route_ok, dash_ok, whiff_ok, recovery_ok, attack_ok, parry_ok, block_ok, ramp_ok, counter_ok, duel_ok, special_ok, pickup_ok, weapon_hit_ok, break_hit_ok, break_whiff_ok, shrine_ok, od_ok, storm_ok, wall_ok]
+	lab.mode = lab.Mode.SURVIVAL
+	lab.reset_lab()
+	lab.player_hp = 500
+	var rounds_ok: bool = lab.hp == 450
+	for expected_hp in [650, 850, 1000]:
+		lab.hp = 0
+		advance(lab, 89)
+		rounds_ok = rounds_ok and not lab.dummy.visible
+		advance(lab, 1)
+		rounds_ok = rounds_ok and lab.hp == expected_hp and lab.dummy.visible
+	lab.hp = 0
+	advance(lab, 180)
+	rounds_ok = rounds_ok and lab.hp == 0 and lab.player_hp == 860
+	var results := [jab_ok, route_ok, dash_ok, whiff_ok, recovery_ok, attack_ok, parry_ok, block_ok, ramp_ok, counter_ok, duel_ok, special_ok, pickup_ok, weapon_hit_ok, break_hit_ok, break_whiff_ok, shrine_ok, od_ok, storm_ok, wall_ok, rounds_ok]
 	if not results.has(false):
 		print("Combat lab smoke passed")
 		quit(0)
