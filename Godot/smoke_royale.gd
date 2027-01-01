@@ -28,6 +28,7 @@ func run() -> void:
 	var r = load("res://royale.tscn").instantiate()
 	root.add_child(r)
 	r.set_physics_process(false)
+	r.bot_block_chance = 0.0
 	# 1) Solo-Aufbau
 	check("solo_12", r.fighters.size() == 12 and r.team_count() == 12 and r.mode == r.Mode.SOLO)
 	var teams := {}
@@ -137,6 +138,132 @@ func run() -> void:
 	r._start_move(r.player, "Jab")
 	advance(r, 12)
 	check("rescue_bonus", absf(float(mate.rescue_bonus) - 0.5) < 0.01 and float(mate.rescue_damage) < 150.0)
+	# 8b) Block, Parry, Guard-Break, Mora-Gegengewicht
+	r.start_match()
+	r.select_mode(1)
+	mate = null
+	enemy = null
+	enemy_mate = null
+	for f in r.fighters:
+		if f.team == r.player.team:
+			if f.id != r.player.id:
+				mate = f
+		elif enemy == null:
+			enemy = f
+		elif enemy_mate == null and f.team == enemy.team:
+			enemy_mate = f
+	isolate(r, [r.player, mate, enemy, enemy_mate])
+	mate.pos = Vector3(-16.0, 0.0, -16.0)
+	enemy_mate.pos = Vector3(-16.0, 0.0, 16.0)
+	r.player.pos = Vector3(0.0, 0.0, 0.0)
+	enemy.pos = Vector3(1.2, 0.0, 0.0)
+	enemy.move = ""
+	enemy.facing = Vector3(-1, 0, 0)
+	enemy.combo_hits = 0
+	enemy.combo_timer = 0.0
+	r.player.facing = Vector3(1, 0, 0)
+	r.player.flow = 50.0
+	r.player.guard_meter = 100.0
+	r.player.parry_cd = 0.0
+	r.player.blocking = false
+	r._start_move(enemy, "Jab")
+	# Spieler blockt rechtzeitig vor den aktiven Frames (außerhalb des Parry-Fensters)
+	for i in range(4):
+		r.tick(Vector3.ZERO, 1.0 / 60.0, true)
+	for i in range(10):
+		r.tick(Vector3.ZERO, 1.0 / 60.0, true)
+	check("block_no_damage", float(r.player.hp) == 1000.0 and float(r.player.guard_meter) < 100.0 and int(enemy.od_charge) == 0)
+	# Parry: Block beginnt in den ersten 4 Frames vor dem Einschlag
+	r.player.guard_meter = 100.0
+	r.player.flow = 50.0
+	r.player.parry_cd = 0.0
+	r.player.blocking = false
+	r.player.hp = 1000.0
+	r.player.stagger = 0.0
+	r.player.combo_hits = 0
+	r.player.counter_stance = 0.0
+	enemy.hp = 1000.0
+	enemy.move = ""
+	enemy.stagger = 0.0
+	enemy.freeze = 0.0
+	enemy.facing = Vector3(-1, 0, 0)
+	r._start_move(enemy, "Jab")
+	for i in range(5):
+		r.tick(Vector3.ZERO, 1.0 / 60.0, false)
+	for i in range(4):
+		r.tick(Vector3.ZERO, 1.0 / 60.0, true)
+	check("parry", float(r.player.hp) == 1000.0 and enemy.move == "" and float(enemy.stagger) > 0.0 and float(r.player.counter_stance) > 0.0 and float(r.player.parry_cd) > 0.0 and float(r.player.flow) >= 61.0 and float(r.player.guard_meter) == 100.0)
+	# Guard-Break: schwerer Treffer (30 Guard) bricht bei 10 Guard sofort
+	r.player.blocking = false
+	r.player.stagger = 0.0
+	r.player.freeze = 0.0
+	r.player.move = ""
+	r.player.parry_cd = 0.0
+	r.player.guard_meter = 10.0
+	r.player.hp = 1000.0
+	enemy.move = ""
+	enemy.stagger = 0.0
+	enemy.freeze = 0.0
+	enemy.facing = Vector3(-1, 0, 0)
+	r._start_move(enemy, "Heavy")
+	r.tick(Vector3.ZERO, 1.0 / 60.0, true)
+	r.tick(Vector3.ZERO, 1.0 / 60.0, true)
+	for i in range(26):
+		r.tick(Vector3.ZERO, 1.0 / 60.0, true)
+	check("guard_break", float(r.player.guard_meter) == 0.0 and float(r.player.stagger) > 0.0 and not bool(r.player.blocking) and float(r.player.hp) == 1000.0)
+	# Mora-Passiv: geblockter Heavy gibt nächstem Wurf +0,5 m Reichweite
+	r.player.blocking = false
+	r.player.stagger = 0.0
+	r.player.freeze = 0.0
+	r.player.move = ""
+	r.player.guard_meter = 100.0
+	r.player.parry_cd = 0.0
+	r.player.char = "Mora"
+	enemy.move = ""
+	enemy.freeze = 0.0
+	enemy.stagger = 0.0
+	r._start_move(enemy, "Heavy")
+	r.tick(Vector3.ZERO, 1.0 / 60.0, true)
+	r.tick(Vector3.ZERO, 1.0 / 60.0, true)
+	for i in range(26):
+		r.tick(Vector3.ZERO, 1.0 / 60.0, true)
+	check("mora_counterweight", int(r.player.grab_bonus) == 1 and float(r.player.guard_meter) == 70.0)
+	# 8c) Tag-Relay: Launcher öffnet einmaliges Relay-Fenster (20 Flow, Skalierung bleibt)
+	r.start_match()
+	r.select_mode(1)
+	mate = null
+	enemy = null
+	enemy_mate = null
+	for f in r.fighters:
+		if f.team == r.player.team:
+			if f.id != r.player.id:
+				mate = f
+		elif enemy == null:
+			enemy = f
+		elif enemy_mate == null and f.team == enemy.team:
+			enemy_mate = f
+	isolate(r, [r.player, mate, enemy, enemy_mate])
+	r.player.pos = Vector3(0.0, 0.0, 0.0)
+	mate.pos = Vector3(0.4, 0.0, 0.6)
+	enemy.pos = Vector3(1.4, 0.0, 0.0)
+	enemy_mate.pos = Vector3(-16.0, 0.0, -16.0)
+	enemy.hp = 1000.0
+	enemy.combo_hits = 0
+	enemy.combo_timer = 0.0
+	enemy.relay_used = false
+	enemy.relay_window = 0.0
+	r.player.move = "Launcher"
+	r.player.facing = Vector3(1, 0, 0)
+	r._apply_hit(r.player, enemy, 75, true, "strike", r.MOVES["Launcher"], 1.3)
+	var combo_at_launch: int = int(enemy.combo_hits)
+	check("relay_window", float(enemy.relay_window) > 0.0 and int(enemy.relay_open_by) == int(r.player.id) and combo_at_launch == 1)
+	mate.flow = 60.0
+	mate.move = ""
+	mate.facing = Vector3(1, 0, 0)
+	var relay_ok: bool = r._try_relay(mate)
+	check("relay_start", relay_ok and mate.move == "Relay Strike" and float(mate.flow) == 40.0 and bool(enemy.relay_used) and float(enemy.relay_window) == 0.0 and int(enemy.combo_hits) == combo_at_launch)
+	mate.move = ""
+	check("relay_once", not r._try_relay(mate))
 	# 9) Eliminierung + Blutrausch + Bounty (Solo)
 	r.select_mode(0)
 	var victim = r._nearest_enemy(r.player, 100.0)
@@ -182,8 +309,10 @@ func run() -> void:
 	r._check_match_end()
 	check("match_end", r.match_over and int(r.winner_team) == int(r.player.team) and int(r.player.kills) == 11)
 	# 12) Bot-Kampf über längere Zeit (Trios)
+	r.bot_block_chance = 0.42
 	r.select_mode(2)
 	advance(r, 2400, Vector3.ZERO)
+	r.bot_block_chance = 0.0
 	var any_hit := false
 	var loot_taken := false
 	for f in r.fighters:

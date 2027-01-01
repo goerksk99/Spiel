@@ -36,6 +36,7 @@ const MOVES := {
 	"Palm Reversal": [1, 1, 8, 0, 0],
 	"Fault Line": [10, 3, 18, 85, 4],
 	"Bodyguard": [2, 0, 10, 0, 0],
+	"Relay Strike": [6, 3, 16, 70, 4],
 	"Sign Throw": [10, 4, 18, 90, 4],
 	"Weapon Light": [10, 4, 17, 60, 2],
 	"Weapon Heavy": [24, 4, 29, 130, 4],
@@ -101,6 +102,7 @@ var impact := 0.0
 var sim_tick := 0
 var player_char := "Kai"
 var popups: Array = []
+var bot_block_chance := 0.42
 
 func _ready() -> void:
 	build_arena()
@@ -190,6 +192,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_E: queue("interact")
 		KEY_G: queue("throw")
 		KEY_P: queue("overdrive")
+		KEY_T: queue("relay")
 		KEY_R: start_match()
 		KEY_ESCAPE: get_tree().change_scene_to_file("res://menu.tscn")
 
@@ -202,7 +205,7 @@ func _physics_process(delta: float) -> void:
 	if orbit != 0.0:
 		camera_heading = camera_heading.rotated(Vector3.UP, -orbit * delta * 2.4).normalized()
 	var direction := camera_heading.cross(Vector3.UP) * axes.x - camera_heading * axes.y
-	tick(direction, delta)
+	tick(direction, delta, Input.is_physical_key_pressed(KEY_L))
 
 # ---------------------------------------------------------------- Aufbau
 
@@ -429,15 +432,17 @@ func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vect
 		"buffs": {"adrenalin": 0.0, "ghost": 0.0, "iron": 0.0, "magnet": 0.0},
 		"combo_hits": 0, "combo_timer": 0.0, "combo_team": -1, "last_attacker_id": -1, "last_hit_by": -1,
 		"counter_stance": 0.0, "attack_count": 0, "od_charge": 0, "od_ticks": 0.0,
-		"ghost_cd": 0.0, "mark": 0.0, "bleed_cause": "Bleedout", "ai": {"timer": 0.0},
+		"ghost_cd": 0.0, "mark": 0.0, "bleed_cause": "Bleedout", "ai": {"timer": 0.0, "block_timer": 0.0},
 		"walk": 0.0, "parry_ready": false, "rescue_bonus": 0.0, "rescue_damage": 0.0,
+		"blocking": false, "guard_meter": 100.0, "guard_age": 0.0, "guard_rest": 0.0, "parry_cd": 0.0,
+		"relay_window": 0.0, "relay_open_by": -1, "relay_used": false, "grab_bonus": 0,
 	}
 	fighters.append(f)
 	return f
 
 # ---------------------------------------------------------------- Simulation
 
-func tick(direction: Vector3, delta: float) -> void:
+func tick(direction: Vector3, delta: float, block := false) -> void:
 	if match_over:
 		impact = maxf(0.0, impact - delta * 5.5)
 		_update_visuals(delta)
@@ -465,7 +470,7 @@ func tick(direction: Vector3, delta: float) -> void:
 		_tick_fighter_timers(f, delta)
 	if not player.eliminated and not player.downed:
 		player.wish = direction
-		_tick_player_input(delta)
+		_tick_player_input(delta, block)
 	for f in fighters:
 		if f.eliminated or f.downed or f.is_player:
 			continue
@@ -494,6 +499,21 @@ func _tick_fighter_timers(f: Dictionary, delta: float) -> void:
 		f.stagger = maxf(0.0, float(f.stagger) - delta)
 		if float(f.stagger) > 0.0:
 			f.blocked = true
+			f.blocking = false
+	if float(f.parry_cd) > 0.0:
+		f.parry_cd = maxf(0.0, float(f.parry_cd) - delta)
+	if float(f.mark) > 0.0:
+		f.mark = maxf(0.0, float(f.mark) - delta)
+	if float(f.relay_window) > 0.0:
+		f.relay_window = maxf(0.0, float(f.relay_window) - delta)
+	if bool(f.blocking) and f.move == "":
+		f.guard_age = float(f.guard_age) + delta
+		f.guard_rest = 0.0
+	else:
+		f.guard_age = 0.0
+		f.guard_rest = float(f.guard_rest) + delta
+		if float(f.guard_rest) >= 1.5 and float(f.guard_meter) < 100.0:
+			f.guard_meter = minf(100.0, float(f.guard_meter) + 25.0 * delta)
 	for i in range(3):
 		f.cds[i] = maxf(0.0, float(f.cds[i]) - delta)
 	f.invuln = maxf(0.0, float(f.invuln) - delta)
@@ -509,6 +529,8 @@ func _tick_fighter_timers(f: Dictionary, delta: float) -> void:
 			f.combo_hits = 0
 			f.combo_team = -1
 			f.last_attacker_id = -1
+			f.relay_used = false
+			f.relay_open_by = -1
 	if float(f.dash_time) > 0.0:
 		f.dash_time = maxf(0.0, float(f.dash_time) - delta)
 	if float(f.ghost_cd) > 0.0:
@@ -577,6 +599,9 @@ func _down_fighter(victim: Dictionary, attacker, cause: String) -> void:
 	victim.move = ""
 	victim.freeze = 0.0
 	victim.stagger = 0.0
+	victim.blocking = false
+	victim.relay_window = 0.0
+	victim.relay_open_by = -1
 	victim.bleed_cause = cause
 	if attacker is Dictionary:
 		victim.last_hit_by = attacker.id
@@ -596,6 +621,10 @@ func _eliminate(f: Dictionary, attacker, cause: String) -> void:
 	f.move = ""
 	f.bleed = 0.0
 	f.revive_meter = 0.0
+	f.blocking = false
+	f.relay_window = 0.0
+	f.relay_open_by = -1
+	f.relay_used = false
 	f.weapon = ""
 	if attacker is Dictionary and int(attacker.id) != int(f.id) and not bool(attacker.eliminated):
 		attacker.kills = int(attacker.kills) + 1
@@ -687,14 +716,33 @@ func _check_match_end() -> void:
 
 # ---------------------------------------------------------------- Spieler & Aktionen
 
-func _tick_player_input(delta: float) -> void:
+func _tick_player_input(delta: float, block := false) -> void:
 	if player_buffer_ticks > 0:
 		player_buffer_ticks -= 1
 		if player_buffer_ticks <= 0:
 			player_buffer = ""
 	var f: Dictionary = player
 	if bool(f.blocked):
+		f.blocking = false
 		return
+	if f.move != "":
+		f.blocking = false
+	elif block:
+		if not bool(f.blocking):
+			f.guard_age = 0.0
+		f.blocking = true
+		f.guard_rest = 0.0
+		var guard_foe = _nearest_enemy(f, 8.0)
+		if guard_foe != null:
+			var guard_to: Vector3 = guard_foe.pos - f.pos
+			guard_to.y = 0.0
+			if guard_to.length() > 0.05:
+				f.facing = guard_to.normalized()
+		elif f.wish.length() > 0.05:
+			f.facing = f.wish.normalized()
+		return
+	else:
+		f.blocking = false
 	if f.move == "":
 		if player_buffer != "":
 			if _try_action(f, player_buffer, f.wish):
@@ -755,6 +803,8 @@ func _try_action(f: Dictionary, cmd: String, direction: Vector3) -> bool:
 			return _try_pickup(f)
 		"overdrive":
 			return _try_overdrive(f)
+		"relay":
+			return _try_relay(f)
 	if cmd.begins_with("special"):
 		return _try_special(f, int(cmd.substr(7)))
 	return false
@@ -781,6 +831,41 @@ func _try_special(f: Dictionary, index: int) -> bool:
 	_start_move(f, String(spec.name), spec)
 	return true
 
+func _try_relay(f: Dictionary) -> bool:
+	if String(f.move) != "" or bool(f.blocked) or bool(f.blocking) or bool(f.downed) or bool(f.eliminated):
+		return false
+	var victims: Array = []
+	for victim in fighters:
+		if victim.team == f.team or victim.eliminated or bool(victim.relay_used):
+			continue
+		if float(victim.relay_window) <= 0.0:
+			continue
+		var opener = _fighter_by_id(int(victim.relay_open_by))
+		if not (opener is Dictionary) or int(opener.team) != int(f.team) or int(opener.id) == int(f.id):
+			continue
+		if _flat_dist(f.pos, victim.pos) > 3.2:
+			continue
+		victims.append(victim)
+	if victims.is_empty():
+		return false
+	if float(f.flow) < 20.0:
+		if f.is_player:
+			_notice("RELAY BRAUCHT 20 FLOW")
+		return false
+	var target: Dictionary = victims[0]
+	f.flow = float(f.flow) - 20.0
+	f.grab_bonus = 0
+	target.relay_used = true
+	target.relay_window = 0.0
+	f.facing = _flat_dir(f.pos, target.pos)
+	f.invuln = 0.0
+	f.stagger = 0.0
+	_start_move(f, "Relay Strike")
+	_add_feed("%s  RELAY  →  %s" % [String(f.label), String(target.label)], Color("#ffca65"))
+	if f.is_player:
+		_notice("RELAY STRIKE — KOMBO ÜBERNOMMEN")
+	return true
+
 func _try_overdrive(f: Dictionary) -> bool:
 	var od: Dictionary = Roster.CHARACTERS[f.char].overdrive
 	if float(f.od_ticks) > 0.0:
@@ -804,6 +889,7 @@ func _try_overdrive(f: Dictionary) -> bool:
 
 func _start_move(f: Dictionary, move_name: String, spec: Dictionary = {}) -> void:
 	f.move = move_name
+	f.blocking = false
 	f.frame = 0
 	f.hit_ids = {}
 	f.hits_done = 0
@@ -840,6 +926,8 @@ func _reach_for(f: Dictionary, attack: String) -> float:
 		if kind in ["stance", "feint", "guard_step"]:
 			return 0.0
 		var reach := float(spec.get("reach", 0.0))
+		if kind == "grab" and int(f.grab_bonus) > 0:
+			reach += 0.5
 		if reach > 0.0:
 			return reach
 		match kind:
@@ -956,6 +1044,8 @@ func _resolve_movement(f: Dictionary, delta: float) -> void:
 			var speed := 5.5
 			if String(f.weapon) == "lamp" and int(f.weapon_uses) > 0:
 				speed *= 0.88
+			if bool(f.blocking):
+				speed = 2.0
 			pos += wish.normalized() * speed * delta
 	elif f.move == "Dash":
 		if int(f.frame) < 12:
@@ -1076,6 +1166,54 @@ func _resolve_attack(f: Dictionary, delta: float) -> void:
 		_start_move(f, "")
 
 func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool, kind: String, data: Array, dist: float) -> void:
+	# --- Block / Parry (GDD: 140°-Frontkegel, Parry in den ersten 4 Frames, 24-Frame-Sperre)
+	if bool(target.blocking) and String(target.move) == "" and kind != "grab":
+		var toward_attacker: Vector3 = Vector3(float(attacker.pos.x) - float(target.pos.x), 0.0, float(attacker.pos.z) - float(target.pos.z))
+		var front_block: bool = toward_attacker.length() < 0.01 or toward_attacker.normalized().dot(target.facing) >= 0.34
+		if front_block and float(target.guard_age) <= 4.5 / 60.0 and float(target.parry_cd) <= 0.0:
+			# Perfekter Parry: kein Schaden, Angreifer in 24 Frames Konter-Recovery, 12 Flow für Verteidiger
+			target.parry_cd = 24.0 / 60.0
+			target.counter_stance = 13.0 / 60.0
+			target.flow = minf(100.0, float(target.flow) + 12.0)
+			if String(target.char) == "Ren":
+				target.guard_meter = minf(100.0, float(target.guard_meter) + 6.0)
+				target.mark = 2.0
+				if float(target.od_ticks) > 0.0:
+					target.parry_ready = true
+			attacker.stagger = maxf(float(attacker.stagger), 24.0 / 60.0)
+			attacker.move = ""
+			attacker.hit_ids = {}
+			attacker.freeze = 0.0
+			attacker.combo_hits = 0
+			attacker.combo_timer = 0.0
+			impact = 1.0
+			flash_at = Vector3(float(target.pos.x), 1.35, float(target.pos.z))
+			_spawn_popup(target.pos, "PARRY!", Color("#69f6db"))
+			_add_feed("%s  PARRY!  (%s)" % [String(target.label), String(attacker.label)], Color("#69f6db"))
+			if target.is_player:
+				_notice("PARRY! — KONTER BEREIT")
+			return
+		if front_block:
+			var guard_damage := 30.0 if heavy else 12.0
+			if String(attacker.weapon) != "" and String(attacker.move) in ["Weapon Light", "Weapon Heavy"]:
+				guard_damage *= float(Roster.WEAPONS[String(attacker.weapon)].guard_mult)
+			target.guard_meter = maxf(0.0, float(target.guard_meter) - guard_damage)
+			if String(target.char) == "Mora" and heavy:
+				target.grab_bonus = 1
+			impact = 0.55
+			flash_at = Vector3(float(target.pos.x) + float(target.facing.x) * 0.5, 1.25, float(target.pos.z) + float(target.facing.z) * 0.5)
+			attacker.freeze = float(data[4]) / 60.0
+			if float(target.guard_meter) <= 0.0:
+				target.blocking = false
+				target.guard_rest = 0.0
+				target.stagger = maxf(float(target.stagger), 36.0 / 60.0)
+				_spawn_popup(target.pos, "GUARD BREAK!", Color("#ff668a"))
+				_add_feed("%s  DECKUNG GEBROCHEN" % String(target.label), Color("#ff668a"))
+				if target.is_player:
+					_notice("DECKUNG GEBROCHEN — 36 FRAMES VERWUNDBAR")
+			elif target.is_player:
+				_notice("GEBLOCKT — GUARD %d" % int(ceilf(float(target.guard_meter))))
+			return
 	var combo_hits: int = int(target.combo_hits)
 	var scale := 100 - combo_hits * 10 if combo_hits < 3 else maxi(30, 70 - (combo_hits - 3) * 5)
 	var base_damage := base
@@ -1135,6 +1273,11 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			target.hp = int(target.hp) - extra
 			actual += extra
 			target.stagger = maxf(float(target.stagger), 0.7)
+			if int(target.hp) > 0 and not bool(target.relay_used) and float(target.relay_window) <= 0.0:
+				target.relay_window = 1.1
+				target.relay_open_by = attacker.id
+	if kind == "grab":
+		attacker.grab_bonus = 0
 	# Chain Pull zieht das Ziel heran
 	if kind == "chain_pull" and int(target.hp) > 0:
 		var pull_dir := Vector3(float(target.pos.x) - float(attacker.pos.x), 0.0, float(target.pos.z) - float(attacker.pos.z))
@@ -1144,6 +1287,16 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			clampf(float(attacker.pos.z) + pull_dir.z * 1.2, -ARENA_LIMIT, ARENA_LIMIT))
 	if kind not in ["rush", "multi"]:
 		target.stagger = maxf(float(target.stagger), 0.42 if heavy else 0.24)
+	# Tag-Relay-Fenster: Launcher (oder Wall-Splat) öffnet einmalig ein Relay für den Partner
+	var opened_relay := false
+	if int(target.hp) > 0 and not bool(target.relay_used):
+		var is_launcher: bool = String(attacker.move) == "Launcher" or bool(attacker.spec.get("launcher", false))
+		if is_launcher and not bool(target.relay_window > 0.0):
+			target.relay_window = 1.1
+			target.relay_open_by = attacker.id
+			opened_relay = true
+	if opened_relay and int(attacker.team) == int(player.team) and int(attacker.id) != int(player.id) and not bool(player.eliminated):
+		_notice("T — RELAY! (20 Flow)")
 	attacker.freeze = float(data[4]) / 60.0
 	target.combo_hits = combo_hits + 1
 	target.combo_timer = 3.0
@@ -1166,6 +1319,18 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 
 func _tick_bot(f: Dictionary, delta: float) -> void:
 	if String(f.move) != "" or bool(f.blocked):
+		f.blocking = false
+		return
+	if bool(f.blocking):
+		var held = _nearest_enemy(f, 8.0)
+		if held != null:
+			f.facing = _flat_dir(f.pos, held.pos)
+		f.wish = Vector3.ZERO
+		f.ai.block_timer = float(f.ai.block_timer) - delta
+		if float(f.ai.block_timer) <= 0.0:
+			f.blocking = false
+		return
+	if float(f.flow) >= 20.0 and _try_relay(f):
 		return
 	var center_dist: float = Vector2(float(f.pos.x), float(f.pos.z)).length()
 	if center_dist > maxf(1.0, storm_radius - 1.5):
@@ -1218,6 +1383,17 @@ func _tick_bot(f: Dictionary, delta: float) -> void:
 	var dist: float = to_target.length()
 	var dir: Vector3 = to_target.normalized() if dist > 0.05 else f.facing
 	f.facing = dir
+	# Bot-Deckung: blockt (und parryt mit etwas Glück), wenn ein Gegner ausholt
+	if dist < 2.9 and float(f.guard_meter) > 12.0 and String(target.move) != "":
+		var tdata: Array = _move_data(target, String(target.move))
+		var startup_end: int = int(tdata[0]) + int(tdata[1])
+		if int(target.frame) <= startup_end and float(target.facing.dot(-dir)) > 0.1 and rng.randf() < bot_block_chance:
+			f.blocking = true
+			f.guard_age = 0.0
+			f.guard_rest = 0.0
+			f.ai.block_timer = rng.randf_range(0.30, 0.55)
+			f.wish = Vector3.ZERO
+			return
 	if float(f.od_ticks) <= 0.0 and int(f.od_charge) >= 100 and dist < 3.0:
 		if _try_overdrive(f):
 			return

@@ -126,7 +126,7 @@ func _draw() -> void:
 	# Modus-Infos
 	plate(80, 498, w - 160, 0.1, Color(0, 0, 0, 0))
 	caption(80, 498, "BATTLE ROYALE: Solo (12) · Duos (6x2) · Trios (4x3) — Glitch-Storm, Loot-Waffen, Map-Buffs, Wiederbelebung, Blutrausch & Bounty-Jackpot", 12, MUTED)
-	caption(80, 600, "Steuerung Royale: WASD bewegen · Shift Dash · J/K/I Light/Heavy/Launcher · 1/2/3 Specials · E Aufheben · G Schildwurf · P Overdrive · R Neustart · Pfeiltasten Kamera", 12, MUTED)
+	caption(80, 600, "Steuerung Royale: WASD bewegen · Shift Dash · J/K/I Light/Heavy/Launcher · 1/2/3 Specials · L Block/Parry · T Relay · E Aufheben · G Schildwurf · P Overdrive · R Neustart · Pfeiltasten Kamera", 12, MUTED)
 	caption(80, 622, "Steuerung Lab: WASD · J/K/I · 1/2/3 Specials · L Block/Parry · E Aufheben · O Weapon Break · P Overdrive · F1 Hilfe · F2 Zuschauen · T Modus · R Reset", 12, MUTED)
 	# Loot-Legende
 	caption(80, 650, "Waffen: " + "  ·  ".join(Roster.WEAPON_ORDER.map(func(k: String) -> String: return String(Roster.WEAPONS[k].short))) + "     Buffs: Adrenalin · Ghost Steps · Iron Skin · Magnet-Aura", 12, GOLD)

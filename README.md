@@ -40,11 +40,15 @@ In beiden Szenen führt `Esc` zurück ins Menü.
 - **Blutrausch**: jeder K.O. gibt +1 Stapel (max. 5, je +2 % Schaden und Flow-Gewinn) und +120 HP; nahe Teammitglieder erhalten +60 HP. Es ist immer nur ein Map-Buff gleichzeitig aktiv.
 - **Bounty-Jackpot**: ab 3 K.O.s wird der Führende zur Bounty (goldener Ring). Bounty-K.O.s geben zusätzlich +100 HP, +1 Blutrausch-Stapel und einen Buff-Drop am Ort.
 - **Duos/Trios**: Kämpfer gehen zuerst „down“ (25 s Bleedout); ein stehender Verbündeter in der Nähe belebt in 5 s wieder (300 HP, 40 Flow, 1 s Schutz). Schaden lebender Teammitglieder an Gegnern verkürzt die Wiederbelebung um je 0,5 s pro 150 Schaden (max. 2 s). Treffer auf Downed-Gegner beschleunigen das Bleedout. Sind alle Teammitglieder gleichzeitig down, scheidet das Team aus. Assists durch Combos geben Flow.
+- **Block/Parry (`L`)**: 140°-Frontkegel, 100 Guard (leichte Treffer −12, schwere −30, K.-o.-Ringe +40 % Guard-Schaden), Regeneration 25/s nach 1,5 s Pause, Guard-Break = 36 Frames Verwundbarkeit. Parry in den ersten 4 Frames nach Blockbeginn (24-Frame-Sperre, +12 Flow, Konterfenster, Angreifer 24 Frames Recovery); Ren erhält Klarer-Blick-Bonus. Mora bekommt nach geblocktem Heavy +0,5 m Wurf-Reichweite.
+- **Tag-Relay (`T`)**: Ein Launcher- oder Wall-Splat-Treffer öffnet 1,1 s ein Relay-Fenster. Ein naher Verbündeter übernimmt für 20 Flow die Kombo (`Relay Strike`); Skalierung und Combo-Zähler bleiben erhalten, maximal einmal pro Opferkombo.
 - **Roster-Specials & Overdrives** wirken auch im Royale (Launcher, Chain Pull, AoE, Multi-Hits, Konterhaltung, Cross-up, Overdrive-Finisher).
 - **Präsentation**: Comic-Schriftzüge (BAM!/POW!/K.O.!) bei harten Treffern, Trefferblitz, Kamera-Shake, Storm-Ring und Bounty-Markierung in 3D.
 - HUD mit eigenem Status, Teamliste, Storm-Timer, Kill-Feed, Spezial-/Waffen-/Overdrive-Karten, Buff-Timern, Minimap und Endanzeige mit Platzierung.
 
-Steuerung Royale: `WASD` bewegen, `Shift` Dash, `J` Light, `K` Heavy, `I` Launcher, `1/2/3` Specials, `E` Aufheben/Interagieren, `G` Schildwurf, `P` Overdrive/Finisher, `R` Neustart, `←/→` Kamera kreisen.
+Steuerung Royale: `WASD` bewegen, `Shift` Dash, `J` Light, `K` Heavy, `I` Launcher, `1/2/3` Specials, `L` Block/Parry, `T` Relay, `E` Aufheben/Interagieren, `G` Schildwurf, `P` Overdrive/Finisher, `R` Neustart, `←/→` Kamera kreisen, `Esc` Menü.
+
+KI-Bots nutzen Specials, blocken/parrien gelegentlich und führen Relays aus; die Blockwahrscheinlichkeit ist über `bot_block_chance` einstellbar.
 
 ### Combat-Labor (`Godot/lab.tscn`)
 
@@ -60,7 +64,7 @@ godot --headless --path Godot --script smoke.gd
 godot --headless --path Godot --script smoke_royale.gd
 ```
 
-`smoke.gd` prüft die bisherigen 25 Labor-Checks plus Roster-, Waffen-, Buff- und Blutrausch-Tests (43 Checks). `smoke_royale.gd` prüft Aufbau (Solo/Duos/Trios), Bewegung, Angriffe, Specials, Loot, Pods, Downed/Revive inkl. Rettungsfortschritt, K.O./Blutrausch/Bounty/Drop, Storm, Match-Ende, Overdrive und einen längeren Bot-Kampf (26 Checks).
+`smoke.gd` prüft die bisherigen 25 Labor-Checks plus Roster-, Waffen-, Buff- und Blutrausch-Tests (43 Checks). `smoke_royale.gd` prüft Aufbau (Solo/Duos/Trios), Bewegung, Angriffe, Specials, Loot, Pods, Downed/Revive inkl. Rettungsfortschritt, Block/Parry/Guard-Break/Mora-Gegengewicht, Tag-Relay, K.O./Blutrausch/Bounty/Drop, Storm, Match-Ende, Overdrive und einen längeren Bot-Kampf (33 Checks).
 
 Im Combat-Labor wählst du oben deinen Kämpfer (Kai, Mora, Yuna, Jinx, Ren) und den Gegner; alle 18 Specials, Waffen über `E` an den fünf Loot-Spots, Map-Buffs an den Pods sowie Overdrive-Finisher sind verfügbar.
 

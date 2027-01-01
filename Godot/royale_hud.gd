@@ -50,13 +50,18 @@ func _draw() -> void:
 	caption(126, 49, "TEAM %d  ·  %s" % [int(p.team) + 1, royale.mode_title()], 11, MUTED)
 	caption(246, 49, "%d HP" % int(ceilf(float(p.hp))), 15, teal_of(p))
 	meter(38, 61, 288, 11, float(p.hp) / 1000.0, teal_of(p))
+	meter(38, 76, 288, 3, float(p.guard_meter) / 100.0, GOLD if float(p.guard_meter) > 30.0 else PINK)
 	caption(38, 92, "FLOW", 11, MUTED)
 	meter(81, 83, 88, 6, float(p.flow) / 100.0, TEAL)
 	caption(184, 92, "K.O. %d" % int(p.kills), 11, GOLD)
 	caption(246, 92, "BLUTRAUSCH x%d" % int(p.bloodrush), 11, GOLD if int(p.bloodrush) > 0 else MUTED)
 	caption(38, 116, String(info.passive).to_upper(), 10, MUTED)
-	if bool(p.bounty):
+	if bool(p.blocking):
+		caption(240, 116, "L BLOCK %d" % int(ceilf(float(p.guard_meter))), 11, GOLD)
+	elif bool(p.bounty):
 		caption(220, 116, "BOUNTY-JACKPOT", 11, GOLD)
+	if bool(p.bounty) and bool(p.blocking):
+		caption(300, 49, "BOUNTY", 10, GOLD)
 	# --- Team-Liste
 	var members: Array = royale.player_team_members()
 	plate(24, 134, 320, 22 + members.size() * 24, INK)
@@ -139,6 +144,17 @@ func _draw() -> void:
 	if not royale.notice.is_empty() and float(royale.notice_timer) > 0.0:
 		plate(size.x * 0.5 - 190, 96, 380, 34, INK)
 		caption(size.x * 0.5 - 176, 120, royale.notice, 16)
+	# Relay-Bereitschaft für den Spieler (Launcher-/Wall-Splat-Fenster eines Verbündeten)
+	if not bool(p.eliminated) and not bool(p.downed) and float(p.flow) >= 20.0:
+		for f in royale.fighters:
+			if int(f.team) == int(p.team) or bool(f.eliminated) or bool(f.relay_used) or float(f.relay_window) <= 0.0:
+				continue
+			var opener = royale._fighter_by_id(int(f.relay_open_by))
+			if opener is Dictionary and int(opener.team) == int(p.team) and int(opener.id) != int(p.id):
+				if Vector2(float(f.pos.x) - float(p.pos.x), float(f.pos.z) - float(p.pos.z)).length() <= 3.2:
+					plate(size.x * 0.5 - 110, 136, 220, 30, Color("#2c2412"))
+					caption(size.x * 0.5 - 96, 157, "T  RELAY STRIKE — 20 FLOW", 14, GOLD)
+					break
 	# --- Minimap
 	var map_size := 132.0
 	var map_x := right - map_size
@@ -167,7 +183,7 @@ func _draw() -> void:
 			draw_circle(point, 4.0 if f.is_player else 3.0, tint)
 		if bool(f.bounty):
 			draw_arc(point, 6.5, 0.0, TAU, 12, GOLD, 1.5)
-	caption(map_x + 2, map_y + map_size + 20, "R Neustart", 11, MUTED)
+	caption(map_x + 2, map_y + map_size + 20, "R Neustart · L Block/Parry · T Relay", 10, MUTED)
 	# --- Markierungen über den Kämpfern
 	for f in royale.fighters:
 		if bool(f.eliminated):
