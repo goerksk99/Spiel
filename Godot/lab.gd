@@ -28,6 +28,10 @@ var stride := 0.0
 var attack_damage := 0
 enum Mode { COMBO, DEFENSE, DUEL, STORM, SURVIVAL }
 const ROUND_HP := [450, 650, 850, 1000]
+var spectating := false
+var replay_delay := 0
+var selector := OptionButton.new()
+var watch := Button.new()
 var round_index := 0
 var intermission := 0
 var mode := Mode.COMBO
@@ -41,6 +45,8 @@ var enemy_tick := 0
 var player_hp := 1000
 var stun := 0
 var guarding := false
+var guard_meter := 100
+var guard_rest := 0
 var guard_age := 0
 var parry_cooldown := 0
 var defense_notice := ""
@@ -127,7 +133,53 @@ func _ready() -> void:
 	panel.content_margin_bottom = 10
 	hud.add_theme_stylebox_override("normal", panel)
 	overlay.add_child(hud)
+	var controls := HBoxContainer.new()
+	overlay.add_child(controls)
+	controls.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	controls.position = Vector2(28, 622)
+	controls.add_child(selector)
+	for title in ["Kombo", "Abwehr", "Duell", "Sturmduell", "Survival"]:
+		selector.add_item(title)
+	selector.item_selected.connect(select_mode)
+	controls.add_child(watch)
+	watch.pressed.connect(toggle_watch)
 	reset_lab()
+	if "--demo" in OS.get_cmdline_user_args():
+		toggle_watch()
+
+func select_mode(index: int) -> void:
+	mode = index as Mode
+	reset_lab()
+	selector.release_focus()
+
+func toggle_watch() -> void:
+	spectating = not spectating
+	buffer_ticks = 0
+	replay_delay = 0
+	if spectating and not is_duel():
+		select_mode(Mode.DUEL)
+	watch.release_focus()
+	draw_state()
+
+func demo_step(delta: float) -> void:
+	if player_hp == 0 or (hp == 0 and (mode != Mode.SURVIVAL or round_index == ROUND_HP.size() - 1)):
+		replay_delay += 1
+		if replay_delay >= 120:
+			reset_lab()
+		return
+	var offset := dummy.position - fighter.position
+	offset.y = 0
+	var direction := offset.normalized() if offset.length() > 1.65 else Vector3.ZERO
+	var defend := enemy_tick >= (49 if enemy_heavy else 36) and enemy_tick < (52 if enemy_heavy else 39)
+	if move.is_empty() and not defend and offset.length() < 1.95:
+		queue("light" if counter_window > 0 or volt_cooldown > 0 or flow < 25 else "Volt Upper")
+	elif hit:
+		if move in ["Jab", "Launcher", "Volt Upper"]:
+			queue("light")
+		elif move == "Cross":
+			queue("Launcher")
+	simulate(direction, delta, defend)
+
 
 func box(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
@@ -221,6 +273,8 @@ func robot(color: Color, armored: bool) -> Node3D:
 	return model
 
 func reset_lab() -> void:
+	replay_delay = 0
+	selector.select(mode)
 	round_index = 0
 	intermission = 0
 	dummy.visible = true
@@ -251,6 +305,8 @@ func reset_lab() -> void:
 	stun = 0
 	guarding = false
 	guard_age = 0
+	guard_meter = 100
+	guard_rest = 0
 	parry_cooldown = 0
 	defense_ticks = 0
 	dummy.position = Vector3(3.8 if is_duel() else 0.4, 0, 0)
@@ -277,6 +333,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_O: queue("Weapon Break")
 		KEY_P: queue("Overdrive")
 		KEY_SHIFT: queue("Dash")
+		KEY_F2: toggle_watch()
 		KEY_R: reset_lab()
 		KEY_TAB: locked = not locked
 		KEY_T:
@@ -297,7 +354,10 @@ func _physics_process(delta: float) -> void:
 		camera_heading = camera_heading.rotated(Vector3.UP, -orbit * delta * 2.4)
 	var before := fighter.position
 	var direction := camera_heading.cross(Vector3.UP) * axes.x - camera_heading * axes.y
-	simulate(direction, delta, Input.is_physical_key_pressed(KEY_L))
+	if spectating:
+		demo_step(delta)
+	else:
+		simulate(direction, delta, Input.is_physical_key_pressed(KEY_L))
 	var travel := Vector2(fighter.position.x - before.x, fighter.position.z - before.z).length()
 	if freeze == 0:
 		gait += travel * 7.0
@@ -407,6 +467,12 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 	if can_guard:
 		guard_age = guard_age + 1 if guarding else 1
 	guarding = can_guard
+	if guarding:
+		guard_rest = 0
+	else:
+		guard_rest += 1
+		if guard_rest >= 90 and guard_rest % 3 == 0:
+			guard_meter = mini(100, guard_meter + 1)
 	if move.is_empty():
 		var toward := dummy.position - fighter.position
 		toward.y = 0.0
@@ -587,9 +653,22 @@ func resolve_opponent_hit(toward: Vector3) -> void:
 		freeze = 4
 		defense_notice = "PARRY — J für Konter"
 	elif front_block:
+		guard_meter = maxi(0, guard_meter - (30 if enemy_heavy else 12))
 		defense_notice = "GEBLOCKT"
+		if guard_meter == 0:
+			stun = 36
+			guarding = false
+			guard_rest = 0
+			defense_notice = "DECKUNG GEBROCHEN"
 	elif move == "Dash" and frame >= 4 and frame <= 11:
-		defense_notice = "AUSGEWICHEN"
+		if frame <= 7:
+			flow = mini(100, flow + 12)
+			counter_window = 13
+			enemy_stagger = 24
+			start("")
+			defense_notice = "PERFEKT AUSGEWICHEN"
+		else:
+			defense_notice = "AUSGEWICHEN"
 	else:
 		player_hp = maxi(0, player_hp - (155 if enemy_heavy else 95))
 		start("")
@@ -617,6 +696,7 @@ func update_camera(delta: float) -> void:
 	camera.look_at(aim)
 
 func draw_state() -> void:
+	watch.text = "Selbst spielen" if spectating else "Duell ansehen"
 	bat_pickup.visible = weapon_available
 	bat_equipped.visible = weapon_uses > 0
 	if bat_equipped.visible:
@@ -678,7 +758,7 @@ func draw_state() -> void:
 	elif impact > 0.05:
 		feedback = "  ·  Treffer −%d" % attack_damage
 	hud.text = """NEON BREAKERS   /   TRAINING
-KAI %04d HP    FLOW %03d    MORA %04d HP
+KAI %04d HP    FLOW %03d    GUARD %03d    MORA %04d HP
 %s  ·  F%02d  ·  Kombo %d%s
 
 WASD  ·  J Light  ·  I Launcher  ·  K Heavy  ·  Shift Dash
@@ -686,7 +766,7 @@ L Block  ·  Tab %s  ·  T %s  ·  R Reset
 U Volt Upper  ·  %s
 E Aufheben  ·  Schläger %s  ·  O Waffenbruch%s
 P Overdrive  ·  %s""" % [
-		player_hp, flow, hp, action, frame, combo, feedback,
+		player_hp, flow, guard_meter, hp, action, frame, combo, feedback,
 		"Fixiert" if locked else "Kamera ← →", ["Kombo", "Abwehr", "Duell", "Sturmduell", "Survival %d/4" % (round_index + 1)][int(mode)],
 		"bereit (25 Flow)" if volt_cooldown == 0 else "%.1f s" % (float(volt_cooldown) / 60.0),
 		"%d/10" % weapon_uses if weapon_uses > 0 else "—",

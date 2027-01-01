@@ -39,3 +39,7 @@ Im vierten Trainingsmodus **Sturmduell** schließt sich der pinke Ring nach zehn
 
 Bestätigte Treffer laden Kais Overdrive. Bei 100 Prozent aktiviert **P** acht Sekunden zusätzlichen Flow-Gewinn. Drückst du **P** währenddessen erneut, setzt Kai den Redline-Finisher ein und beendet Overdrive.
 Mit T erreichst du außerdem Survival. Vier aufeinanderfolgende Duelle teilen sich Sturmzone, Inventar und Spieler-HP. Nach jeder Zwischenrunde erhält Kai bis zu 120 HP und 20 Flow zurück.
+
+Die Modusauswahl am unteren Bildschirmrand startet die gewählte Variante direkt. **Duell ansehen** oder F2 schaltet den Autopiloten ein und aus. Ein unbeaufsichtigter Start ist mit `godot --path Godot -- --demo` möglich. Der Autopilot spielt über die regulären Bewegungs- und Kampfregeln und startet abgeschlossene Kämpfe nach zwei Sekunden erneut.
+
+Block kostet bei einem leichten Treffer 12 Guard und bei einem schweren 30. Bei leerer Deckung ist Kai 36 Frames verwundbar. Nach 90 Frames ohne Block beginnt die Regeneration. Ein Ausweichmanöver in den Dash-Frames 4 bis 7 gibt 12 Flow und öffnet das Konterfenster.
