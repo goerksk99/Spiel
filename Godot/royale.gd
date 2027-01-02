@@ -339,10 +339,10 @@ func _setup_showcase() -> void:
 	var env_node := Fx.add_environment(self)
 	if env_node != null and env_node.environment != null:
 		var env := env_node.environment
-		env.fog_density = 0.0062
-		env.volumetric_fog_density = 0.0058
-		env.tonemap_exposure = 0.80
-		env.ambient_light_energy = 0.28
+		env.fog_density = 0.0046
+		env.volumetric_fog_density = 0.0040
+		env.tonemap_exposure = 0.86
+		env.ambient_light_energy = 0.40
 	build_arena()
 	camera = Camera3D.new()
 	camera.name = "ShowcaseCamera"
@@ -773,6 +773,31 @@ func _apply_snapshot(snap: Array) -> void:
 
 # ---------------------------------------------------------------- Aufbau
 
+# PBR-Material aus den Poly-Haven-Sets in res://art/pbr/ (wood / stone).
+# triplanar = true nutzt Weltkoordinaten (für Kisten, Pfosten, Stufen, Felsen).
+func pbr_material(kind: String, uv_scale := Vector3.ONE, triplanar := false, tint := Color.WHITE, rough_mult := 1.0, normal_scale := 1.0) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	if kind == "wood":
+		mat.albedo_texture = load("res://art/pbr/wood/japanese_wooden_wall_diff_2k.jpg")
+		mat.normal_texture = load("res://art/pbr/wood/japanese_wooden_wall_nor_gl_2k.png")
+		mat.roughness_texture = load("res://art/pbr/wood/japanese_wooden_wall_rough_2k.png")
+	else:
+		mat.albedo_texture = load("res://art/pbr/stone/stone_tiles_diff_2k.jpg")
+		mat.normal_texture = load("res://art/pbr/stone/stone_tiles_nor_gl_2k.png")
+		mat.roughness_texture = load("res://art/pbr/stone/stone_tiles_rough_2k.png")
+	mat.albedo_color = tint
+	mat.normal_enabled = true
+	mat.normal_scale = normal_scale
+	mat.roughness = rough_mult
+	mat.metallic = 0.0
+	mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	mat.uv1_scale = uv_scale
+	if triplanar:
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return mat
+
 func box(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
 	var shape := BoxMesh.new()
@@ -984,11 +1009,14 @@ func make_ring_fence() -> void:
 	var rope_col := Color("#c9a06a")
 	var n := 16
 	var radius := 7.02
+	var wood_pbr = get_meta("pbr_wood", null)
 	for i in range(n):
 		var a := TAU * float(i) / float(n)
 		var px := cos(a) * radius
 		var pz := sin(a) * radius
-		box(self, Vector3(px, 0.52, pz), Vector3(0.15, 1.04, 0.15), post_col)
+		var post := box(self, Vector3(px, 0.52, pz), Vector3(0.15, 1.04, 0.15), post_col)
+		if wood_pbr != null:
+			post.material_override = wood_pbr
 		box(self, Vector3(px, 0.16, pz), Vector3(0.22, 0.14, 0.22), post_dark)
 		box(self, Vector3(px, 1.08, pz), Vector3(0.22, 0.07, 0.22), post_dark)
 		box(self, Vector3(px, 1.14, pz), Vector3(0.12, 0.06, 0.12), Color("#d9b26a"))
@@ -1016,6 +1044,30 @@ func make_stage_steps() -> void:
 			var w := radius * 1.24 / float(blocks) * 1.02
 			var step := box(self, Vector3(cos(a) * radius, h * 0.5, sin(a) * radius), Vector3(w, h, 0.46), cols[(i + row) % 3])
 			step.rotation.y = -a - PI / 2.0
+			var stone_pbr = get_meta("pbr_stone", null)
+			if stone_pbr != null:
+				step.material_override = stone_pbr
+
+func make_stone_path() -> void:
+	# Gepflasterter Weg aus Steinplatten (PBR) vom Ring Richtung Torii im Norden
+	var stone_pbr = get_meta("pbr_stone", null)
+	var z := -6.95
+	var i := 0
+	while z > -23.4:
+		var w := 2.15 + 0.16 * sin(float(i) * 1.7)
+		var slab := box(self, Vector3(0.16 * sin(float(i) * 0.9), 0.032, z), Vector3(w, 0.07, 0.78), Color("#8a8792"))
+		slab.rotation.y = 0.035 * sin(float(i) * 1.3)
+		if stone_pbr != null:
+			slab.material_override = stone_pbr
+		z -= 0.87
+		i += 1
+	# Zwei kurze Steinplatten-Stichwege zu den Laternenpfählen neben dem Torii
+	for side in [-1.0, 1.0]:
+		for k in range(3):
+			var pad := box(self, Vector3(side * (3.2 + float(k) * 0.95), 0.03, -21.6 - float(k) * 0.5), Vector3(0.86, 0.065, 0.66), Color("#8a8792"))
+			pad.rotation.y = side * 0.16
+			if stone_pbr != null:
+				pad.material_override = stone_pbr
 
 func make_mountains() -> void:
 	# Weiche, organische Gebirgs-Silhouette (überlappende Felsmassive statt spitzer Pyramiden)
@@ -1244,13 +1296,22 @@ func build_arena() -> void:
 	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ground)
 	ground.position = Vector3(0, 0.0, 0)
-	# --- Detaillierter Kampfring (Holz + Stein, hochauflösende Textur) + flache Steinkante
+	# --- PBR-Kampfring (Holz + Stein aus Poly Haven, 2K-Albedo/Normal/Roughness + Runen-Emission)
+	var stone_pbr := pbr_material("stone", Vector3(0.46, 0.46, 0.46), true, Color(0.92, 0.9, 0.92), 1.0, 1.15)
+	var stone_pbr_flat := pbr_material("stone", Vector3(1.0, 1.0, 1.0), false, Color(0.9, 0.88, 0.9), 1.0, 1.1)
+	var wood_pbr := pbr_material("wood", Vector3(0.62, 0.62, 0.62), true, Color(1.5, 1.2, 0.92), 1.0, 1.1)
 	var ring_quad := PlaneMesh.new()
 	ring_quad.size = Vector2(12.6, 12.6)
 	var ring_mat := StandardMaterial3D.new()
-	ring_mat.albedo_texture = load("res://art/arena/ring_albedo.png")
-	ring_mat.roughness = 0.86
+	ring_mat.albedo_texture = load("res://art/arena/ring_pbr_albedo.png")
+	ring_mat.normal_enabled = true
+	ring_mat.normal_texture = load("res://art/arena/ring_pbr_normal.png")
+	ring_mat.normal_scale = 1.15
+	ring_mat.roughness_texture = load("res://art/arena/ring_pbr_rough.png")
+	ring_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	ring_mat.roughness = 1.0
 	ring_mat.metallic = 0.0
+	ring_mat.uv1_scale = Vector3(1.0, 1.0, 1.0)
 	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ring_mat.emission_enabled = true
 	ring_mat.emission = Color(0, 0, 0)
@@ -1269,11 +1330,18 @@ func build_arena() -> void:
 		var stone_col: Color = [Color("#8e8a94"), Color("#7c7984"), Color("#9a959b"), Color("#74717c")][i % 4]
 		var curb := box(self, Vector3(cos(a) * 6.42, 0.045, sin(a) * 6.42), Vector3(1.34, 0.09, 0.5), stone_col)
 		curb.rotation.y = -a - PI / 2.0
+		curb.material_override = stone_pbr
 		if i % 5 == 0:
-			box(self, Vector3(cos(a) * 6.3, 0.1, sin(a) * 6.3), Vector3(0.5, 0.04, 0.18), Color("#5f9f6b")).rotation.y = -a - PI / 2.0
-	# Seilzaun & Steinstufen um die Bühne
+			var moss := box(self, Vector3(cos(a) * 6.3, 0.1, sin(a) * 6.3), Vector3(0.5, 0.04, 0.18), Color("#5f9f6b"))
+			moss.rotation.y = -a - PI / 2.0
+	# Stein-Material für andere Arena-Bauteile (Stufen, Grenzsteine) merken
+	set_meta("pbr_stone", stone_pbr)
+	set_meta("pbr_stone_flat", stone_pbr_flat)
+	set_meta("pbr_wood", wood_pbr)
+	# Seilzaun & Steinstufen um die Bühne, Steinweg zum Torii
 	make_ring_fence()
 	make_stage_steps()
+	make_stone_path()
 	# Zarter Lichtschimmer über der Lichtung
 	glow_sprite(Vector3(0, 0.25, 0), Color(0.45, 0.95, 0.75, 0.08), 20.0)
 	# --- Grenzsteine um die Kampfzone (Radius ~20.75), Lücke im Norden für das Tor
@@ -1293,6 +1361,7 @@ func build_arena() -> void:
 		var rock := solid(self, stone, Vector3(rx, sz * 0.82, rz), Color("#6e7480") if i % 2 == 0 else Color("#5d6370"))
 		rock.rotation = Vector3(0.12 * float(i % 3), ra * 2.0 + float(i), 0.1 * float(i % 2))
 		rock.scale = Vector3(1.0, 1.0, 0.85)
+		rock.material_override = stone_pbr
 		if i % 3 == 0:
 			var glow_mesh := SphereMesh.new()
 			glow_mesh.radius = 0.12

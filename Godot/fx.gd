@@ -76,74 +76,94 @@ static func add_speedlines(overlay: CanvasLayer) -> ColorRect:
 	overlay.add_child(rect)
 	return rect
 
+# HDRI-Panorama (Poly Haven "Belfast Sunset", 2K EXR) + Sonnenposition darin.
+# Sonne liegt bei u~0.62, v~0.474 (knapp über dem Horizont) -> Weltrichtung:
+const HDRI_SKY := "res://art/pbr/hdri/belfast_sunset_2k.exr"
+const HDRI_SUN_U := 0.62
+# Himmel so gedreht, dass die untergehende Sonne hinter dem Torii/Tempel (Norden) steht
+const HDRI_SKY_ROT_Y := 156.0
+
+# Weltrichtung der Sonne (Licht leicht höher als der Horizont-Sonnenfleck,
+# damit die Arena nicht komplett im Streiflicht versinkt).
+static func hdri_sun_direction(elev_deg := 14.0) -> Vector3:
+	var lon := deg_to_rad((HDRI_SUN_U - 0.5) * 360.0 + HDRI_SKY_ROT_Y)
+	var lat := deg_to_rad(elev_deg)
+	return Vector3(sin(lon) * cos(lat), sin(lat), cos(lon) * cos(lat)).normalized()
+
 static func add_environment(parent: Node3D) -> WorldEnvironment:
 	var env := Environment.new()
-	# Nachthimmel mit Verlauf
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color("#1b2a54")
-	sky_mat.sky_horizon_color = Color("#ffb47a")
-	sky_mat.ground_bottom_color = Color("#141018")
-	sky_mat.ground_horizon_color = Color("#b0708a")
-	sky_mat.sun_angle_max = 2.0
-	sky_mat.sun_curve = 0.2
+	# Dämmerungs-HDRI als Panorama-Himmel + Reflexionsquelle
+	var sky_mat := PanoramaSkyMaterial.new()
+	if ResourceLoader.exists(HDRI_SKY):
+		sky_mat.panorama = load(HDRI_SKY)
+	sky_mat.energy_multiplier = 0.85
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_256
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#c2a6c0")
-	env.ambient_light_energy = 0.33
+	env.sky_rotation = Vector3(0.0, deg_to_rad(HDRI_SKY_ROT_Y), 0.0)
+	# Umgebungslicht aus dem HDRI-Himmel
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.85
+	env.ambient_light_color = Color("#c8a8bc")
+	env.ambient_light_energy = 0.55
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.9
+	env.tonemap_exposure = 0.92
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.0
-	env.adjustment_contrast = 1.12
-	env.adjustment_saturation = 1.12
-	# Bloom / Glow
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 1.02
+	# Bloom / Glow: hoher Threshold, damit nur Laternen/Funken/Emissives leuchten
 	env.glow_enabled = true
-	env.glow_intensity = 0.85
-	env.glow_strength = 1.05
-	env.glow_bloom = 0.12
-	env.glow_hdr_threshold = 0.9
-	env.glow_hdr_scale = 1.5
+	env.glow_intensity = 0.8
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.07
+	env.glow_hdr_threshold = 1.2
+	env.glow_hdr_scale = 1.6
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-	# SSAO für Tiefe
+	# SSAO für saubere Kontaktschatten an Boden, Kante und unter den Füßen
 	env.ssao_enabled = true
-	env.ssao_radius = 1.6
-	env.ssao_intensity = 2.2
+	env.ssao_radius = 1.8
+	env.ssao_intensity = 2.4
 	env.ssao_power = 1.5
 	env.ssao_detail = 0.6
-	# Leichter Distanznebel
+	# Dezenter Horizontnebel für Tiefe
 	env.fog_enabled = true
-	env.fog_light_color = Color("#5b466f")
-	env.fog_density = 0.0042
-	env.fog_sky_affect = 0.38
-	env.fog_aerial_perspective = 0.5
+	env.fog_light_color = Color("#9a6472")
+	env.fog_light_energy = 0.85
+	env.fog_density = 0.0034
+	env.fog_sky_affect = 0.18
+	env.fog_aerial_perspective = 0.4
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.0042
-	env.volumetric_fog_albedo = Color("#e0b4d0")
-	env.volumetric_fog_emission = Color("#3a2444")
-	env.volumetric_fog_emission_energy = 0.14
-	env.volumetric_fog_length = 60.0
+	env.volumetric_fog_density = 0.0026
+	env.volumetric_fog_albedo = Color("#e8bfb4")
+	env.volumetric_fog_emission = Color("#3a2233")
+	env.volumetric_fog_emission_energy = 0.1
+	env.volumetric_fog_length = 70.0
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	parent.add_child(world_env)
-	# Mond-Key-Licht mit echten Schatten
+	# Sonnenlicht: auf den warmen Dämmerungswinkel des HDRIs abgestimmt
 	var key := DirectionalLight3D.new()
-	key.name = "MoonKey"
-	key.rotation_degrees = Vector3(-38.0, 130.0, 0.0)
-	key.light_color = Color("#ffd7a6")
-	key.light_energy = 1.6
-	key.shadow_enabled = true
-	key.shadow_blur = 1.4
-	key.directional_shadow_max_distance = 55.0
+	key.name = "SunsetKey"
+	var sun_dir := hdri_sun_direction()
 	parent.add_child(key)
-	# Warmes Gegenlicht (Torfackeln)
+	key.position = sun_dir * 12.0
+	key.look_at(Vector3.ZERO, Vector3.UP)
+	key.light_color = Color("#ffbe8c")
+	key.light_energy = 1.55
+	key.light_angular_distance = 1.2
+	key.shadow_enabled = true
+	key.shadow_blur = 1.3
+	key.directional_shadow_max_distance = 55.0
+	# Kühles Himmels-Gegenlicht
 	var fill := DirectionalLight3D.new()
-	fill.name = "TorchFill"
-	fill.rotation_degrees = Vector3(-30.0, -40.0, 0.0)
-	fill.light_color = Color("#8fc6ff")
-	fill.light_energy = 0.42
+	fill.name = "SkyFill"
+	fill.rotation_degrees = Vector3(-42.0, -70.0, 0.0)
+	fill.light_color = Color("#8fb0ff")
+	fill.light_energy = 0.34
 	fill.shadow_enabled = false
 	parent.add_child(fill)
 	return world_env

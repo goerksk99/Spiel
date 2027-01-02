@@ -15,6 +15,9 @@ uniform float shade_dark : hint_range(0.0, 1.0) = 0.40;
 // Helligkeit/Sättigung (z. B. Spotlight im Hauptmenü: helle Texturen wie Kais Hoodie dimmen)
 uniform float brightness : hint_range(0.0, 2.0) = 1.0;
 uniform float saturation : hint_range(0.0, 2.0) = 1.0;
+// Glanz: gloss 0 = matt (Default für Props), Haare z. B. roughness 0.35 + gloss 0.55
+uniform float roughness : hint_range(0.0, 1.0) = 0.8;
+uniform float gloss : hint_range(0.0, 1.0) = 0.0;
 
 void fragment() {
     vec3 base = ink.rgb;
@@ -48,4 +51,11 @@ void light() {
         band = shade_mid;
     }
     DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * band * 0.3183;
+    if (gloss > 0.001) {
+        vec3 h = normalize(LIGHT + VIEW);
+        float ndh = max(dot(NORMAL, h), 0.0);
+        float a = max(roughness * roughness, 0.02);
+        float exponent = max(2.0 / (a * a) - 2.0, 1.0);
+        SPECULAR_LIGHT += LIGHT_COLOR * ATTENUATION * pow(ndh, exponent) * gloss * 0.55;
+    }
 }

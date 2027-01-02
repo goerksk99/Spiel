@@ -96,7 +96,40 @@ static func build(char_key: String, color: Color) -> Node3D:
 			var mat = mi.mesh.surface_get_material(s)
 			if mat is StandardMaterial3D:
 				var tex: Texture2D = mat.albedo_texture
-				var copy := Fx.toon_textured_material(Color(1, 1, 1), tex, 0.0, 0.42, color.lightened(0.25), false)
+				# Materialklasse aus dem VRoid-Namen (…_HAIR, …_CLOTH, …_SKIN, …_EYE, …_FACE)
+				var mname := String(mat.resource_name).to_upper()
+				var ink := Color(0.84, 0.85, 0.89)   # helle Kleidung leicht abdunkeln (kein Ausbrennen)
+				var rim := 0.66
+				var rough := 0.80
+				var gloss := 0.06
+				if mname.contains("HAIR"):
+					ink = Color(0.93, 0.93, 0.96)
+					rim = 0.85
+					rough = 0.35
+					gloss = 0.55
+				elif mname.contains("CLOTH"):
+					ink = Color(0.84, 0.85, 0.89)
+					rim = 0.62
+					rough = 0.80
+					gloss = 0.06
+				elif mname.contains("SKIN"):
+					ink = Color(0.94, 0.92, 0.91)
+					rim = 0.5
+					rough = 0.68
+					gloss = 0.12
+				elif mname.contains("EYE"):
+					ink = Color(1.0, 1.0, 1.0)
+					rim = 0.35
+					rough = 0.30
+					gloss = 0.45
+				elif mname.contains("FACE"):
+					ink = Color(0.94, 0.94, 0.95)
+					rim = 0.4
+					rough = 0.72
+					gloss = 0.08
+				var copy := Fx.toon_textured_material(ink, tex, 0.0, rim, color.lightened(0.25), false)
+				copy.set_shader_parameter("roughness", rough)
+				copy.set_shader_parameter("gloss", gloss)
 				var outl := ShaderMaterial.new()
 				outl.shader = OUTLINE
 				outl.set_shader_parameter("thickness", 0.007)
