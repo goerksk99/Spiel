@@ -134,6 +134,7 @@ var last_od_ticks := 0.0
 var arena_crystals: Array = []
 var arena_flames: Array = []
 var arena_lights: Array = []
+var nature_cache: Dictionary = {}
 var slowmo_timer := 0.0
 
 func _ready() -> void:
@@ -763,70 +764,56 @@ func ring_disc(radius: float, height: float, y: float, color: Color) -> MeshInst
 	mesh.radial_segments = 48
 	return solid(self, mesh, Vector3(0, y, 0), color)
 
+func _nature_cache(name: String) -> PackedScene:
+	if not nature_cache.has(name):
+		var path := "res://models/nature/%s.gltf" % name
+		nature_cache[name] = load(path) if ResourceLoader.exists(path) else null
+	return nature_cache[name]
+
+func _nature_bounds(inst: Node3D) -> Array:
+	var min_y := 1e9
+	var max_y := -1e9
+	for mi in inst.find_children("*", "MeshInstance3D", true, false):
+		var node: MeshInstance3D = mi
+		if node.mesh == null:
+			continue
+		var xf := Transform3D.IDENTITY
+		var cur: Node = node
+		while cur != inst and cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+			cur = cur.get_parent()
+		var gb: AABB = xf * node.mesh.get_aabb()
+		min_y = minf(min_y, gb.position.y)
+		max_y = maxf(max_y, gb.position.y + gb.size.y)
+	if min_y > max_y:
+		return [0.0, 1.0]
+	return [min_y, max_y]
+
+func _place_nature(name: String, at: Vector3, target_height: float, rot_y: float) -> Node3D:
+	var packed := _nature_cache(name)
+	if packed == null:
+		return null
+	var inst: Node3D = packed.instantiate()
+	add_child(inst)
+	var b := _nature_bounds(inst)
+	var raw_h: float = maxf(float(b[1]) - float(b[0]), 0.05)
+	var factor := target_height / raw_h
+	inst.scale = Vector3.ONE * factor
+	inst.position = at + Vector3(0.0, -float(b[0]) * factor, 0.0)
+	inst.rotation.y = rot_y
+	return inst
+
 func make_tree(at: Vector3, s: float, variant: int) -> void:
-	# Stilisierter, kantiger Baum: gebogener Stamm aus 3 Segmenten, Äste,
-	# mehrstufige asymetrische Krone aus 5–6-seitigen Kegeln (kein Kugel-Look).
-	var trunk_col := Color("#5a4032") if variant % 2 == 0 else Color("#4c372b")
-	var bend := (0.17 if variant % 2 == 0 else -0.15) * s
-	var seg_h := 1.3 * s
-	for i in range(3):
-		var cm := CylinderMesh.new()
-		cm.top_radius = (0.24 - float(i) * 0.05) * s
-		cm.bottom_radius = (0.40 - float(i) * 0.07) * s
-		cm.height = seg_h
-		cm.radial_segments = 6
-		cm.rings = 1
-		var part := solid(self, cm, at + Vector3(bend * float(i), seg_h * (0.5 + float(i)), (float(i) * 0.08 if variant % 2 == 0 else -float(i) * 0.08)), trunk_col.darkened(float(i) * 0.06))
-		part.rotation.z = (-0.12 if variant % 2 == 0 else 0.12) * (1.0 - float(i) * 0.3)
-	for k in range(2):
-		var ang := float(variant + k) * 1.9
-		var branch := CylinderMesh.new()
-		branch.top_radius = 0.05 * s
-		branch.bottom_radius = 0.12 * s
-		branch.height = 1.5 * s
-		branch.radial_segments = 5
-		branch.rings = 1
-		var bp := solid(self, branch, at + Vector3(bend * 1.4 + cos(ang) * 0.55 * s, 2.5 * s + float(k) * 0.55 * s, sin(ang) * 0.55 * s), trunk_col.darkened(0.08))
-		bp.rotation = Vector3(sin(ang) * 0.95, 0, -cos(ang) * 0.95)
-	# Wurzeln
-	for k in range(3):
-		var ra := TAU * float(k) / 3.0 + float(variant) * 0.7
-		var root_mesh := BoxMesh.new()
-		root_mesh.size = Vector3(0.16, 0.22, 0.55)
-		var root_part := solid(self, root_mesh, at + Vector3(cos(ra) * 0.38 * s, 0.12, sin(ra) * 0.38 * s), Color("#4a362b"))
-		root_part.rotation.y = -ra
-		root_part.scale = Vector3(s, s, s)
-	# Farbpaletten: grün / türkis / sakura
-	var leaves: Array = [Color("#2f7a4a"), Color("#3f9a58"), Color("#256a45")]
+	# Echte stilisierte Bäume aus dem Quaternius "Ultimate Stylized Nature"-Pack (CC0):
+	# Maple (rot/orange) und Birch (grün), Höhe ~ 5,6 * s.
+	var maples := ["MapleTree_1", "MapleTree_2", "MapleTree_3", "MapleTree_4", "MapleTree_5"]
+	var birches := ["BirchTree_1", "BirchTree_2", "BirchTree_3", "BirchTree_4", "BirchTree_5"]
+	var name: String = birches[variant % birches.size()]
 	if variant % 3 == 1:
-		leaves = [Color("#c46a92"), Color("#ff9ec7"), Color("#a8557c")]
-	elif variant % 3 == 2:
-		leaves = [Color("#3f8f6a"), Color("#59c5a0"), Color("#2f7f6a")]
-	# Mehrstufige, kantige Krone
-	var base_y := 3.0 * s
-	for k in range(6):
-		var cone := CylinderMesh.new()
-		var r := (1.85 - float(k) * 0.26) * s
-		cone.top_radius = 0.0
-		cone.bottom_radius = r
-		cone.height = (1.65 - float(k) * 0.14) * s
-		cone.radial_segments = 6
-		cone.rings = 1
-		var ang2 := float(k) * 2.1 + float(variant) * 0.8
-		var off := Vector3(cos(ang2) * 0.9 * s, 0, sin(ang2) * 0.9 * s) if k > 0 else Vector3.ZERO
-		var col: Color = leaves[k % leaves.size()]
-		var cpart := solid(self, cone, at + Vector3(bend * 1.5 + off.x, base_y + float(k) * 0.72 * s, off.z), col)
-		cpart.rotation.y = ang2 * 0.7
-		cpart.rotation.z = 0.09 * (1.0 if k % 2 == 0 else -1.0)
-		cpart.scale = Vector3(1.0, 0.92, 1.0) if k % 2 == 0 else Vector3(0.82, 1.0, 0.82)
-	# Hängende Laterne an manchen Bäumen
-	if variant % 4 == 0:
-		var la := float(variant) * 1.3
-		var lpos := at + Vector3(cos(la) * 1.25 * s, 2.35 * s, sin(la) * 1.25 * s)
-		neon_box(lpos + Vector3(0, 0.32, 0), Vector3(0.03, 0.55, 0.03), Color("#3b2a22"), 0.0)
-		var lantern := neon_box(lpos, Vector3(0.34, 0.46, 0.34), Color("#ffd48a"), 1.5)
-		lantern.material_override = Fx.toon_material(Color("#ffd48a"), 1.7, 0.1, Color("#ffca65"), false)
-		glow_sprite(lpos, Color(1.0, 0.78, 0.45, 0.5), 1.8)
+		name = maples[variant % maples.size()]
+	elif variant % 7 == 0:
+		name = maples[(variant + 2) % maples.size()]
+	_place_nature(name, at, 5.6 * s, float(variant) * 1.37)
 
 func make_rock(at: Vector3, s: float, variant: int) -> void:
 	# Kantige Felsen aus 5-seitigen Säulen/Prismen
@@ -848,17 +835,8 @@ func make_rock(at: Vector3, s: float, variant: int) -> void:
 		solid(self, moss, at + Vector3(0.08 * s, 1.12 * s, -0.05 * s), Color("#3e8a52"))
 
 func make_bush(at: Vector3, s: float, variant: int) -> void:
-	# Spitze, kantige Büsche (Kegel-Cluster)
-	var cols := [Color("#2f7a4a"), Color("#3f9a58"), Color("#4fb36a")]
-	for k in range(3):
-		var cone := CylinderMesh.new()
-		cone.top_radius = 0.0
-		cone.bottom_radius = (0.55 - float(k) * 0.08) * s
-		cone.height = (0.95 - float(k) * 0.12) * s
-		cone.radial_segments = 5
-		cone.rings = 1
-		var part := solid(self, cone, at + Vector3((float(k) - 1.0) * 0.38 * s, (0.48 - float(k) * 0.05) * s, (float(k) - 1.0) * 0.16 * s), cols[(variant + k) % cols.size()])
-		part.rotation.y = float(k) * 1.1 + float(variant)
+	var names := ["Bush", "Bush_Flowers", "Bush_Large", "Bush_Large_Flowers", "Bush_Small", "Bush_Small_Flowers"]
+	_place_nature(names[variant % names.size()], at, 1.5 * s, float(variant) * 1.9)
 
 func make_mountains() -> void:
 	# Ferne Gebirgs-Silhouette rund um die Arena
@@ -1076,6 +1054,11 @@ func build_arena() -> void:
 		var ta2 := TAU * float(i) / 22.0 + 0.2
 		var rad2 := 31.0 + float((i * 9) % 5) * 2.2
 		make_tree(Vector3(cos(ta2) * rad2, 0, sin(ta2) * rad2), 1.5 + float((i * 3) % 3) * 0.3, i + 3)
+	# --- Dritter, ferner Waldkranz fuer Tiefe
+	for i in range(26):
+		var ta3 := TAU * float(i) / 26.0 + 0.11
+		var rad3 := 44.0 + float((i * 7) % 5) * 3.2
+		make_tree(Vector3(cos(ta3) * rad3, 0, sin(ta3) * rad3), 1.9 + float((i * 5) % 4) * 0.35, i + 5)
 	# --- Tempel, Torii & Riesen-Sakura im Norden (Neo-Dojō)
 	make_temple(Vector3(0, 0, -34.5))
 	make_torii(Vector3(0, 0, -24.8))
@@ -1109,19 +1092,17 @@ func build_arena() -> void:
 		else:
 			make_bush(bp + Vector3(0.7, 0, 0.4), 0.85, i + 1)
 			make_rock(bp + Vector3(-0.8, 0, -0.3), 0.6, i + 2)
-	# --- Grasbüschel
-	var grass_mesh := CylinderMesh.new()
-	grass_mesh.top_radius = 0.0
-	grass_mesh.bottom_radius = 0.16
-	grass_mesh.height = 0.62
-	grass_mesh.radial_segments = 4
-	for i in range(90):
-		var ga := TAU * float(i) / 90.0 * 3.7 + float(i) * 0.7
-		var gr := 14.8 + float((i * 7) % 11) * 0.62
-		var gcol: Color = [Color("#3f8a52"), Color("#4da35e"), Color("#357a49")][i % 3]
-		var tuft := solid(self, grass_mesh, Vector3(cos(ga) * gr, 0.28, sin(ga) * gr), gcol)
-		tuft.scale = Vector3(0.8 + float(i % 3) * 0.25, 0.9 + float(i % 4) * 0.2, 0.8 + float(i % 2) * 0.3)
-		tuft.rotation.y = float(i)
+	# --- Gras, Blumen & Unterholz (Quaternius Ultimate Stylized Nature, CC0)
+	var grass_names := ["Grass_Large", "Grass_Large_Extruded", "Grass_Small"]
+	for i in range(150):
+		var ga := TAU * float(i * 37 % 150) / 150.0 * 2.0 + float(i) * 0.61
+		var gr := 6.2 + float((i * 7) % 15) * 0.95
+		_place_nature(grass_names[i % 3], Vector3(cos(ga) * gr, 0, sin(ga) * gr), 0.42 + float(i % 4) * 0.09, float(i) * 1.7)
+	var flower_names := ["Flower_1_Clump", "Flower_2_Clump", "Flower_3_Clump", "Flower_4_Clump", "Flower_5_Clump"]
+	for i in range(38):
+		var fa := TAU * float(i) / 38.0 + float(i) * 0.37
+		var fr := 6.8 + float((i * 5) % 12) * 1.1
+		_place_nature(flower_names[i % 5], Vector3(cos(fa) * fr, 0, sin(fa) * fr), 0.52 + float(i % 3) * 0.1, float(i) * 2.1)
 	# --- Kleiner Teich außerhalb der Arena (Osten)
 	var pond := CylinderMesh.new()
 	pond.top_radius = 4.6
