@@ -176,10 +176,15 @@ static func _apply_materials(scene: Node3D, color: Color, hero_mats: Array) -> v
 				mat.set_shader_parameter("ambient_color", Vector3(1.0, 0.93, 0.92))
 				mat.set_shader_parameter("rim_strength", 0.45)
 				if mname.contains("_FACE_"):
-					# Gesicht: ruhiges Licht, nur Kinn/Seiten fallen in den Schatten
-					mat.set_shader_parameter("shade_shift", 0.5)
-					mat.set_shader_parameter("shade_soft", 0.10)
-					mat.set_shader_parameter("shadow_receive", 0.45)
+					# Gesicht: ruhiges Licht, nur Kinn/Seiten fallen in den Schatten.
+					# Nase/Mund/Brauen werden aus der VRoid-Gesichtstextur deutlicher
+					# hervor gehoben, ohne die normale Haut (oder den Hals) zu verfärben.
+					mat.set_shader_parameter("shade_shift", 0.42)
+					mat.set_shader_parameter("shade_soft", 0.07)
+					mat.set_shader_parameter("shadow_receive", 0.40)
+					mat.set_shader_parameter("face_line_boost", 1.0)
+					mat.set_shader_parameter("face_line_ref", 0.857)
+					mat.set_shader_parameter("face_line_color", Color(0.50, 0.32, 0.30))
 					mask = _try_texture(prefix + "_N00_000_00_Face_00_out.png")
 					line = 0.0026
 				else:

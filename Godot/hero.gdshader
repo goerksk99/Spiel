@@ -22,6 +22,11 @@ uniform vec3 terminator = vec3(0.0);  // farbiger Saum an der Schattenkante (Hau
 uniform float key_level = 0.76;
 uniform float lift = 0.0;              // schwarzer Stoff: Falten bleiben sichtbar
 uniform float wear = 0.0;
+// Gesichtszüge (Nase, Mund, Brauen) aus der VRoid-Gesichtstextur hervorheben:
+// dunkelt Bereiche unterhalb der Referenz-Hautluminanz gezielt nach.
+uniform float face_line_boost : hint_range(0.0, 1.0) = 0.0;   // Stärke 0..1
+uniform float face_line_ref = 0.857;  // Luminanz der hellsten Haut (linear)
+uniform vec4 face_line_color : source_color = vec4(0.55, 0.36, 0.34, 1.0);
 
 varying vec3 local_pos;
 varying float facing_k;
@@ -37,6 +42,14 @@ void fragment() {
     ALPHA_ANTIALIASING_EDGE = 0.35;
     ALPHA_TEXTURE_COORDINATE = UV * vec2(textureSize(albedo_tex, 0));
     vec3 base = grade(tex.rgb * ink.rgb);
+    if (face_line_boost > 0.0) {
+        float l = dot(base, vec3(0.299, 0.587, 0.114));
+        // Nur deutlich dunklere Zeichnungen (Nase, Mund, Brauen, Lidschatten)
+        // werden sanft verstärkt; normale Haut und Hals bleiben unberührt.
+        float raw = clamp((face_line_ref - l) / max(face_line_ref, 0.01), 0.0, 1.0);
+        float k = smoothstep(0.022, 0.085, raw) * face_line_boost;
+        base = mix(base, base * face_line_color.rgb, k);
+    }
     base += vec3(0.85, 0.9, 1.15) * lift * (1.0 - smoothstep(0.0, 0.25, max(base.r, max(base.g, base.b))));
     if (use_normal) {
         NORMAL_MAP = texture(normal_tex, UV).rgb;

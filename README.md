@@ -91,7 +91,7 @@ godot --path Godot res://royale.tscn -- --join=192.168.1.20 --port=7777
 
 ### VRoid-Kämpfer (`Godot/vroid_character.gd`, `hero*.gdshader`)
 
-- `hero.gdshader`: eigener Charakter-Shader nach MToon-Vorbild mit Licht-/Schattenfarbe je Material, Normal-Maps, Haar-Glanzband, Stoffstruktur und begrenzter Helligkeit. `hero_face.gdshader` zeichnet Iris, Wimpern und Brauen (mit `depth_bias` 3 cm vor der Haut, damit die VRoid-Gesichtsebenen nicht von der Haut verdeckt werden), `hero_outline.gdshader` die dünne farbige Kontur.
+- `hero.gdshader`: eigener Charakter-Shader nach MToon-Vorbild mit Licht-/Schattenfarbe je Material, Normal-Maps, Haar-Glanzband, Stoffstruktur und begrenzter Helligkeit. `hero_face.gdshader` zeichnet Iris, Wimpern und Brauen (mit `depth_bias` 3 cm vor der Haut, damit die VRoid-Gesichtsebenen nicht von der Haut verdeckt werden), `hero_outline.gdshader` die dünne farbige Kontur. In `hero.gdshader` hebt `face_line_boost` (nur Gesichtshaut) Nase, Mund und Brauen aus der VRoid-Gesichtstextur deutlich hervor, ohne die übrige Haut oder den Hals zu verfärben (`face_line_ref` 0.857, Smoothstep ab 2,2 % Abweichung).
 - Mimik je Kampfzustand und Blinzeln über die VRoid-Blendshapes (`FACES`), schwingende Haare/Kapuzen über `SpringBoneSimulator3D`.
 - 4× MSAA ist Standard und im Menü unter Einstellungen → Kantenglättung abschaltbar (bis zum Beenden).
 - Porträts neu rendern: `godot --path Godot --script ../Tools/render_portraits.gd`, danach `--import`.
