@@ -1344,6 +1344,8 @@ func build_arena() -> void:
 	ring_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 	ring_mat.roughness = 1.0
 	ring_mat.metallic = 0.0
+	# Sonnenreflexion auf dem geölten Holz begrenzen (kein weißer Bloom-Fleck)
+	ring_mat.metallic_specular = 0.22
 	ring_mat.uv1_scale = Vector3(1.0, 1.0, 1.0)
 	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ring_mat.emission_enabled = true
