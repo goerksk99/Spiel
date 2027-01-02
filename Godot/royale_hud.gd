@@ -141,24 +141,24 @@ func _draw() -> void:
 				caption(246.0, y2 + 11.0, "%d" % int(ceilf(float(m.hp))), 9, tint2)
 	# ================= OBEN MITTE: Ribbon-Header + Storm-Panel
 	var cx := size.x * 0.5
-	var ribbon := PackedVector2Array([Vector2(cx - 196.0, 10.0), Vector2(cx - 176.0, 0.0), Vector2(cx + 176.0, 0.0), Vector2(cx + 196.0, 10.0), Vector2(cx + 166.0, 40.0), Vector2(cx - 166.0, 40.0)])
+	var ribbon := PackedVector2Array([Vector2(cx - 196.0, 18.0), Vector2(cx - 176.0, 8.0), Vector2(cx + 176.0, 8.0), Vector2(cx + 196.0, 18.0), Vector2(cx + 166.0, 48.0), Vector2(cx - 166.0, 48.0)])
 	draw_colored_polygon(PackedVector2Array([Vector2(ribbon[0].x + 4, ribbon[0].y + 4), Vector2(ribbon[1].x + 4, ribbon[1].y + 4), Vector2(ribbon[2].x + 4, ribbon[2].y + 4), Vector2(ribbon[3].x + 4, ribbon[3].y + 4), Vector2(ribbon[4].x + 4, ribbon[4].y + 4), Vector2(ribbon[5].x + 4, ribbon[5].y + 4)]), Color(0, 0, 0, 0.30))
 	draw_colored_polygon(ribbon, Color(0.04, 0.11, 0.17, 0.94))
 	var ribbon_closed := PackedVector2Array([ribbon[0], ribbon[1], ribbon[2], ribbon[3], ribbon[4], ribbon[5], ribbon[0]])
 	draw_polyline(ribbon_closed, Color(0.35, 0.86, 0.95, 0.95), 2.0, true)
-	draw_line(Vector2(cx - 150.0, 2.0), Vector2(cx - 60.0, 2.0), Color(0.35, 0.86, 0.95, 0.9), 2.0)
-	draw_line(Vector2(cx + 60.0, 2.0), Vector2(cx + 150.0, 2.0), Color(0.35, 0.86, 0.95, 0.9), 2.0)
-	caption(cx - 150.0, 29.0, "KUROGANE GROVE", 22, Color.WHITE, 300.0, HORIZONTAL_ALIGNMENT_CENTER)
+	draw_line(Vector2(cx - 150.0, 10.0), Vector2(cx - 60.0, 10.0), Color(0.35, 0.86, 0.95, 0.9), 2.0)
+	draw_line(Vector2(cx + 60.0, 10.0), Vector2(cx + 150.0, 10.0), Color(0.35, 0.86, 0.95, 0.9), 2.0)
+	caption(cx - 150.0, 37.0, "KUROGANE GROVE", 22, Color.WHITE, 300.0, HORIZONTAL_ALIGNMENT_CENTER)
 	# Storm-Panel
-	solid_panel(cx - 190.0, 44.0, 380.0, 24.0, Color(0.35, 0.86, 0.95, 0.75), INK_SOFT, 12.0)
-	caption(cx - 160.0, 60.0, royale.storm_status_text().to_upper(), 11, Color.WHITE, 320.0, HORIZONTAL_ALIGNMENT_CENTER)
+	solid_panel(cx - 190.0, 52.0, 380.0, 24.0, Color(0.35, 0.86, 0.95, 0.75), INK_SOFT, 12.0)
+	caption(cx - 160.0, 68.0, royale.storm_status_text().to_upper(), 11, Color.WHITE, 320.0, HORIZONTAL_ALIGNMENT_CENTER)
 	# Teams-Zeile
-	draw_line(Vector2(cx - 128.0, 77.0), Vector2(cx - 118.0, 77.0), Color(0.35, 0.86, 0.95, 0.5), 1.0)
-	draw_line(Vector2(cx + 118.0, 77.0), Vector2(cx + 128.0, 77.0), Color(0.35, 0.86, 0.95, 0.5), 1.0)
-	caption(cx - 110.0, 81.0, "TEAMS: %d  ·  KÄMPFER: %d/12" % [royale._alive_team_count(), royale.alive_fighter_count()], 10, MUTED, 220.0, HORIZONTAL_ALIGNMENT_CENTER)
+	draw_line(Vector2(cx - 128.0, 85.0), Vector2(cx - 118.0, 85.0), Color(0.35, 0.86, 0.95, 0.5), 1.0)
+	draw_line(Vector2(cx + 118.0, 85.0), Vector2(cx + 128.0, 85.0), Color(0.35, 0.86, 0.95, 0.5), 1.0)
+	caption(cx - 110.0, 89.0, "TEAMS: %d  ·  KÄMPFER: %d/12" % [royale._alive_team_count(), royale.alive_fighter_count()], 10, MUTED, 220.0, HORIZONTAL_ALIGNMENT_CENTER)
 	if float(p.hp) > 0.0 and Vector2(float(p.pos.x), float(p.pos.z)).length() > royale.storm_radius:
-		solid_panel(cx + 196.0, 44.0, 96.0, 24.0, PINK, INK_SOFT, 8.0)
-		caption(cx + 204.0, 60.0, "IM STORM!", 11, PINK)
+		solid_panel(cx + 196.0, 52.0, 96.0, 24.0, PINK, INK_SOFT, 8.0)
+		caption(cx + 204.0, 68.0, "IM STORM!", 11, PINK)
 	# ================= OBEN RECHTS: Kompakter Kill-/Parry-Feed als Chips
 	var feed_count: int = royale.feed.size()
 	for i in range(feed_count):
@@ -232,7 +232,7 @@ func _draw() -> void:
 	# ================= UNTEN RECHTS: Runde Minimap
 	var map_c := Vector2(size.x - 86.0, size.y - 90.0)
 	var map_r := 58.0
-	caption(size.x - 244.0, map_c.y - map_r - 10.0, "WASD · RMB: KAMERA · [TAB]: MENÜ", 8, MUTED, 228.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	caption(size.x - 252.0, map_c.y - map_r - 10.0, "WASD · RMB · [TAB] Menü", 8, MUTED, 230.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	draw_circle(map_c, map_r + 6.0, Color(0.03, 0.07, 0.11, 0.80))
 	draw_arc(map_c, map_r + 6.0, 0.0, TAU, 48, Color(0.35, 0.86, 0.95, 0.65), 1.5, true)
 	draw_circle(map_c, map_r, Color("#102334"))
@@ -272,7 +272,8 @@ func _draw() -> void:
 			draw_circle(pt, 2.8, tint3)
 		if bool(f.bounty):
 			draw_arc(pt, 6.4, 0.0, TAU, 12, GOLD, 1.5)
-	# ================= Namens-/HP-Marker über den Kämpfern
+	# ================= Namens-/HP-Marker über den Kämpfern (mit Kollisions-Offset & Distanz-Fade)
+	var markers: Array = []
 	for f in royale.fighters:
 		if bool(f.eliminated):
 			continue
@@ -280,19 +281,49 @@ func _draw() -> void:
 		if royale.camera.is_position_behind(world_anchor):
 			continue
 		var screen: Vector2 = royale.camera.unproject_position(world_anchor)
-		var tint4 := teal_of(f) if int(f.team) == int(p.team) else team_color(int(f.team))
-		if bool(f.downed):
-			meter(screen.x - 24.0, screen.y, 48.0, 3.0, float(f.bleed) / 25.0, PINK)
+		var dist_to_player: float = Vector2(float(f.pos.x) - float(p.pos.x), float(f.pos.z) - float(p.pos.z)).length()
+		var fade := 1.0
+		if not bool(f.is_player) and int(f.team) != int(p.team) and dist_to_player > 24.0:
+			fade = clampf(1.0 - (dist_to_player - 24.0) / 14.0, 0.35, 1.0)
+		markers.append({"f": f, "pos": screen, "a": fade})
+	markers.sort_custom(func(a, b): return a["pos"].y < b["pos"].y)
+	var placed_labels: Array = []
+	for m in markers:
+		var f2: Dictionary = m["f"]
+		var pos: Vector2 = m["pos"]
+		# Bei Überlappung mit bereits platzierten Labels nach oben ausweichen
+		for attempt in range(4):
+			var clash := false
+			for other in placed_labels:
+				if absf(pos.x - float(other.x)) < 46.0 and absf(pos.y - float(other.y)) < 12.0:
+					clash = true
+					break
+			if not clash:
+				break
+			pos.y -= 12.0
+		placed_labels.append(pos)
+		var alpha_m: float = float(m["a"])
+		var tint4 := teal_of(f2) if int(f2.team) == int(p.team) else team_color(int(f2.team))
+		var label := String(f2.label).substr(0, 10)
+		var wlab := 52.0
+		# Dunkle Hinterlegung + Outline für Lesbarkeit
+		var pill := _quad(pos.x - wlab * 0.5, pos.y - 15.0, wlab, 11.0, 4.0)
+		draw_colored_polygon(pill, Color(0.02, 0.04, 0.08, 0.62 * alpha_m))
+		var dark := Color(0.01, 0.02, 0.05, 0.85 * alpha_m)
+		var lc := Color(tint4.r, tint4.g, tint4.b, alpha_m)
+		caption(pos.x - wlab * 0.5 + 1.0, pos.y - 5.5, label, 8, dark, wlab, HORIZONTAL_ALIGNMENT_CENTER)
+		caption(pos.x - wlab * 0.5, pos.y - 6.5, label, 8, lc, wlab, HORIZONTAL_ALIGNMENT_CENTER)
+		if bool(f2.downed):
+			meter(pos.x - 24.0, pos.y, 48.0, 3.0, float(f2.bleed) / 25.0, Color(PINK.r, PINK.g, PINK.b, alpha_m))
 		else:
-			meter(screen.x - 24.0, screen.y, 48.0, 3.0, float(f.hp) / 1000.0, tint4)
-		caption(screen.x - 24.0, screen.y - 4.0, String(f.label), 9, tint4)
-		if bool(f.bounty):
-			caption(screen.x + 28.0, screen.y + 1.0, "BOUNTY", 9, GOLD)
+			meter(pos.x - 24.0, pos.y, 48.0, 3.0, float(f2.hp) / 1000.0, Color(tint4.r, tint4.g, tint4.b, alpha_m))
+		if bool(f2.bounty):
+			caption(pos.x + 30.0, pos.y + 1.0, "BOUNTY", 8, Color(GOLD.r, GOLD.g, GOLD.b, alpha_m))
 	# ================= Hinweis-/Meldungstext
 	if not royale.notice.is_empty() and float(royale.notice_timer) > 0.0:
 		var nw := 320.0
-		plate(size.x * 0.5 - nw * 0.5, 92.0, nw, 28.0, INK_SOFT, PINK, 10.0)
-		caption(size.x * 0.5 - nw * 0.5 + 18.0, 111.0, royale.notice, 12, Color.WHITE, nw - 36.0, HORIZONTAL_ALIGNMENT_CENTER)
+		plate(size.x * 0.5 - nw * 0.5, 104.0, nw, 28.0, INK_SOFT, PINK, 10.0)
+		caption(size.x * 0.5 - nw * 0.5 + 18.0, 123.0, royale.notice, 12, Color.WHITE, nw - 36.0, HORIZONTAL_ALIGNMENT_CENTER)
 	# ================= Anime-Cut-in (Overdrive / Finisher)
 	if royale.cutin_timer > 0.0:
 		var total := 1.25
@@ -361,10 +392,13 @@ func _draw_skill_card(x: float, y: float, w: float, h: float, key: String, title
 	draw_colored_polygon(_quad(kx, ky, kb, kb, 4.0), Color(0.03, 0.06, 0.10, 0.96))
 	draw_polyline(PackedVector2Array([Vector2(kx + 4.0, ky), Vector2(kx + kb, ky), Vector2(kx + kb - 4.0, ky + kb), Vector2(kx, ky + kb), Vector2(kx + 4.0, ky)]), Color(tint.r, tint.g, tint.b, 0.9), 1.4, true)
 	caption(kx, ky + 16.0, key, 12, Color.WHITE, kb, HORIZONTAL_ALIGNMENT_CENTER)
-	# Name unter der Karte
+	# Name sauber zentriert unter der Karte, mit dunklem Schatten für Kontrast
 	var title_text := title.substr(0, 18)
 	var title_size := 9 if title.length() <= 13 else 8
-	caption(x - 12.0, y + h + 16.0, title_text, title_size, Color(1, 1, 1, 0.92), w + 24.0, HORIZONTAL_ALIGNMENT_CENTER)
+	var tx0 := x - 12.0
+	var tw := w + 24.0
+	caption(tx0 + 1.0, y + h + 17.0, title_text, title_size, Color(0.02, 0.04, 0.07, 0.90), tw, HORIZONTAL_ALIGNMENT_CENTER)
+	caption(tx0, y + h + 16.0, title_text, title_size, Color(1, 1, 1, 0.96), tw, HORIZONTAL_ALIGNMENT_CENTER)
 
 func _draw_skill_icon(cx: float, cy: float, kind: int, tint: Color) -> void:
 	var c := Color(tint.r, tint.g, tint.b, 0.95)

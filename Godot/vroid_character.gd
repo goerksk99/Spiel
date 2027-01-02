@@ -13,9 +13,12 @@ const FSM_CLIPS := {
 	"heavy": "Heavy", "kick": "Kick", "throw": "Throw", "block": "Block", "hit": "Hit", "downed": "Down"
 }
 
-const MODELS := {
-	"Kai": "res://models/vroid/Kai.vrm.glb",
-}
+# Auto-Discovery: Jede Datei "<name>.glb" oder "<name>.vrm.glb" in
+# res://models/vroid/ wird automatisch dem Kämpfer mit diesem Namen zugeordnet
+# (z. B. mora.glb, yuna.glb, jinx.glb, ren.glb). Fehlt eine Datei, greift der
+# KayKit-Fallback in royale.gd.
+static var _discovered: Dictionary = {}
+static var _discovered_done := false
 const ANIM_SOURCE := "res://models/vroid/Kai_anims.glb"
 const ANIM_CLIPS := ["Idle", "Run", "Block", "Hit", "Down", "Dash", "Jab", "Cross", "Heavy", "Kick", "Throw"]
 const ANIM_LOOPS := ["Idle", "Run", "Block", "Hit"]
@@ -39,16 +42,45 @@ const STAND := {
 	"J_Bip_R_UpperLeg": Vector3(0, 0, -2.5),
 }
 
+static func _discover_models() -> void:
+	if _discovered_done:
+		return
+	_discovered_done = true
+	var dir := DirAccess.open("res://models/vroid")
+	if dir == null:
+		return
+	for f in dir.get_files():
+		var low := String(f).to_lower()
+		if low.ends_with(".vrm.glb"):
+			_discovered[low.substr(0, low.length() - 8)] = "res://models/vroid/" + String(f)
+		elif low.ends_with(".glb") and not low.ends_with("_anims.glb"):
+			var key := low.substr(0, low.length() - 4)
+			if not _discovered.has(key):
+				_discovered[key] = "res://models/vroid/" + String(f)
+
+static func model_path_for(char_key: String) -> String:
+	_discover_models()
+	return String(_discovered.get(char_key.to_lower(), ""))
+
 static func has_model(char_key: String) -> bool:
-	return MODELS.has(char_key)
+	return model_path_for(char_key) != ""
+
+static func _node_path_under(root: Node, node: Node) -> String:
+	var parts: Array = []
+	var cur: Node = node
+	while cur != null and cur != root:
+		parts.push_front(String(cur.name))
+		cur = cur.get_parent()
+	return "/".join(parts)
 
 static func build(char_key: String, color: Color) -> Node3D:
 	var wrapper := Node3D.new()
 	wrapper.set_meta("vroid", true)
 	wrapper.set_meta("rigged", false)
-	if not MODELS.has(char_key):
+	var model_path := model_path_for(char_key)
+	if model_path == "":
 		return wrapper
-	var packed = load(MODELS[char_key])
+	var packed = load(model_path)
 	if packed == null:
 		return wrapper
 	var scene: Node3D = packed.instantiate()
@@ -101,7 +133,7 @@ static func build(char_key: String, color: Color) -> Node3D:
 			cache.parent_inv[bone_name2] = parent_basis.inverse()
 			cache.parent_basis[bone_name2] = parent_basis
 		wrapper.set_meta("vroid_cache", cache)
-		_setup_animations(wrapper, scene)
+		_setup_animations(wrapper, scene, _node_path_under(scene, sk))
 	# Dünner, halbtransparenter Team-Ring mit Puls
 	Fx.foot_ring(wrapper, color, 1.45)
 	Fx.add_blob_shadow(wrapper, 0.62)
@@ -109,7 +141,7 @@ static func build(char_key: String, color: Color) -> Node3D:
 
 # Lädt die in Blender gebackenen Clips (Kai_anims.glb) und hängt sie als
 # AnimationPlayer an den Wrapper; Track-Pfade werden auf das Modell-Skelett umgeschrieben.
-static func _setup_animations(wrapper: Node3D, model: Node3D) -> void:
+static func _setup_animations(wrapper: Node3D, model: Node3D, sk_path: String) -> void:
 	if not ResourceLoader.exists(ANIM_SOURCE):
 		return
 	var packed = load(ANIM_SOURCE)
@@ -130,7 +162,7 @@ static func _setup_animations(wrapper: Node3D, model: Node3D) -> void:
 			var bone := String(path.get_concatenated_subnames())
 			if bone == "":
 				continue
-			anim.track_set_path(i, NodePath("Skeleton3D:" + bone))
+			anim.track_set_path(i, NodePath(sk_path + ":" + bone))
 		anim.loop_mode = Animation.LOOP_LINEAR if clip in ANIM_LOOPS else Animation.LOOP_NONE
 		lib.add_animation(clip, anim)
 	src.free()
