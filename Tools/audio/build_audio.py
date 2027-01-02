@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mischt die Spielsounds aus CC0-Paketen (Quellen: Godot/art/audio/README.md).
 
-Aufruf:  build_audio.py <Ordner mit den entpackten Paketen> <Godot/art/audio>
+Aufruf:  build_audio.py <Ordner mit den entpackten Paketen> <Godot/art/audio> [Namensanfang …]
 Braucht: pip install numpy soundfile
 
 Ein Sound ist eine Liste von Schichten: (Datei, dB, Tonhöhe, Beginn s, Länge s, Filter).
@@ -14,6 +14,7 @@ import soundfile as sf
 
 RATE = 44100
 SRC, OUT = sys.argv[1], sys.argv[2]
+ONLY = tuple(sys.argv[3:]) or ("",)
 K = "impact/addons/kenney impact sounds/"
 S = "sci-fi-sounds/addons/kenney sci-fi sounds/"
 R = "rpg-audio/addons/kenney rpg audio/"
@@ -124,8 +125,12 @@ SOUNDS = {
 }
 for i in range(4):
     SOUNDS["hit_%d" % (i + 1)] = [(K + "impact_punch_medium_00%d.ogg" % i, 0, 0.95, 0, None, None), (C + "75-cc0-breaking-falling-hit-sfx/bfh1_hit_0%d.ogg" % (i + 1), -4, 1.1, 0, 0.25, None), (W + "Slash.wav", -10, 1.4, 0, 0.1, None)]
-    SOUNDS["step_%d" % (i + 1)] = [(K + "footstep_wood_00%d.ogg" % i, 0, 0.95, 0, 0.25, None)]
+    SOUNDS["step_wood_%d" % (i + 1)] = [(K + "footstep_wood_00%d.ogg" % i, 0, 0.95, 0, 0.25, None)]
+    SOUNDS["step_stone_%d" % (i + 1)] = [(K + "footstep_concrete_00%d.ogg" % i, 0, 0.95, 0, 0.25, None)]
+    SOUNDS["step_grass_%d" % (i + 1)] = [(K + "footstep_grass_00%d.ogg" % i, 0, 0.95, 0, 0.3, None)]
+    SOUNDS["step_dirt_%d" % (i + 1)] = [(K + "footstep_snow_00%d.ogg" % i, 0, 0.9, 0, 0.3, LP(2600)), (K + "footstep_concrete_00%d.ogg" % i, -9, 0.8, 0, 0.2, LP(1500))]
 for i in range(3):
+    SOUNDS["step_wet_%d" % (i + 1)] = [(C + "100-cc0-sfx-2/sfx100v2_footstep_wet_0%d.ogg" % (i + 1), 0, 1.0, 0, 0.35, None)]
     SOUNDS["hit_heavy_%d" % (i + 1)] = [(K + "impact_punch_heavy_00%d.ogg" % i, 1, 0.8, 0, None, None), (B + "bang_0%d.ogg" % (i + 1), -3, 0.85, 0, 0.7, LP(1400)), (S + "explosion_crunch_000.ogg", -8, 1.2 - 0.1 * i, 0.01, 0.5, None)]
 
 
@@ -154,7 +159,51 @@ def music():
     write("music_menu", moon[live[0]:live[-1]], 0.13)
 
 
+# Umgebung: nahtlose Schleifen. Wind, Wasserfall und Vögel sind hier berechnet, nur der
+# Teich stammt aus einem Paket.
+def ambience():
+    rng = np.random.default_rng(7)
+
+    def noise(seconds, shape):      # im Frequenzbereich geformt, dadurch ohne Naht
+        n = int(seconds * RATE)
+        f = np.fft.rfftfreq(n, 1 / RATE)
+        d = np.fft.irfft(np.exp(2j * np.pi * rng.random(len(f))) * shape(np.maximum(f, 1.0)), n)
+        return d / np.sqrt((d ** 2).mean())
+
+    def write(name, d, loud):
+        d = d * loud / np.sqrt((d ** 2).mean())
+        sf.write(os.path.join(OUT, name + ".ogg"), np.clip(d, -0.97, 0.97).astype("float32"), RATE, format="OGG", subtype="VORBIS")
+        print("%-20s %.2f s  peak %.2f" % (name, len(d) / RATE, np.abs(d).max()))
+
+    span = 32.0
+    t = np.arange(int(span * RATE)) / RATE
+    gust = 0.55 + 0.25 * np.sin(2 * np.pi * 2 * t / span) + 0.20 * np.sin(2 * np.pi * 5 * t / span + 1.3)
+    deep = noise(span, lambda f: 1 / (1 + (f / 260) ** 2) * f / (f + 60))
+    leaves = noise(span, lambda f: (f / 2200) ** 2 / (1 + (f / 2200) ** 2) / (1 + (f / 5200) ** 4))
+    air = deep * gust + leaves * 0.16 * gust ** 2
+    for at, base, step, count in ((3.1, 3300, -260, 4), (9.4, 4100, 180, 3), (10.3, 4100, 180, 3), (17.2, 2900, 0, 6), (24.6, 3600, -320, 5), (28.3, 3300, -260, 3)):
+        for i in range(count):
+            n = int(0.085 * RATE)
+            u = np.arange(n) / n
+            freq = (base + step * i) * (1 + 0.10 * np.sin(np.pi * u))
+            tone = np.sin(2 * np.pi * np.cumsum(freq) / RATE) * np.sin(np.pi * u) ** 2
+            for delay, level in ((0.0, 0.34), (0.09, 0.10), (0.21, 0.05)):      # weit weg, mit Nachhall
+                a = int((at + i * 0.15 + delay) * RATE)
+                air[a:a + n] += tone * level
+    write("amb_air", air, 0.10)
+    write("amb_falls", noise(9.0, lambda f: 1 / (1 + (f / 900) ** 1.3) * f / (f + 90)), 0.14)
+    d, r = sf.read(os.path.join(SRC, C + "100-cc0-sfx-2/sfx100v2_loop_water_02.ogg"), always_2d=True)
+    d = d.mean(1)
+    d = np.interp(np.arange(0, len(d) * RATE / r) * r / RATE, np.arange(len(d)), d)
+    k = RATE // 2
+    fade = np.linspace(0, 1, k)
+    write("amb_pond", np.concatenate([d[-k:] * np.sqrt(1 - fade) + d[:k] * np.sqrt(fade), d[k:-k]]), 0.12)
+
+
 os.makedirs(OUT, exist_ok=True)
-for key in sorted(SOUNDS):
+for key in sorted(k for k in SOUNDS if k.startswith(ONLY)):
     save(key, mix(SOUNDS[key]), 0.89, 1.2 if key.startswith(("say", "ui", "step")) else 1.7)
-music()
+if "amb".startswith(ONLY):
+    ambience()
+if "music".startswith(ONLY):
+    music()

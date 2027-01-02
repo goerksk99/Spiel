@@ -13,7 +13,7 @@ const MUSIC_FADE := 1.2
 const MUSIC := {"menu": 0.0, "battle": 9.60141, "finale": 16.99116}
 # Feinabstimmung einzelner Klänge in dB (ohne Eintrag: 0)
 const LEVEL := {
-	"swing": -10.0, "swing_heavy": -7.0, "step": -20.0, "land": -8.0, "dash": -7.0, "vanish": -5.0,
+	"swing": -10.0, "swing_heavy": -7.0, "step_wood": -20.0, "step_stone": -20.0, "step_grass": -18.0, "step_dirt": -19.0, "step_wet": -17.0, "land": -8.0, "dash": -7.0, "vanish": -5.0,
 	"hit": -4.0, "hit_heavy": -1.0, "crash": -3.0, "block": -5.0, "parry": -3.0, "break": -5.0, "pickup": -8.0, "charge": -8.0,
 	"ko": 0.0, "ultimate": 2.0, "overdrive": 0.0, "storm": -6.0, "win": -3.0,
 	"kai": -9.0, "kai_thunder": -2.0, "mora": -6.0, "mora_chains": -4.0, "mora_anchor": 0.0,
@@ -35,6 +35,9 @@ var played: Dictionary = {}         # Zähler für Tests, läuft auch ohne Tonau
 var active_music := 0
 var pool_index := 0
 var rng := RandomNumberGenerator.new()
+var duck_db := 0.0
+var duck_tween: Tween = null
+var air := AudioStreamPlayer.new()      # Wind und Vögel, überall gleich laut
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -54,6 +57,8 @@ func _ready() -> void:
 	var profile = Profile.new()
 	set_music_volume(float(profile.data.music_vol))
 	set_sfx_volume(float(profile.data.sfx_vol))
+	air.bus = "SFX"
+	add_child(air)
 	_scan()
 
 func _player(bus: String) -> AudioStreamPlayer:
@@ -63,7 +68,7 @@ func _player(bus: String) -> AudioStreamPlayer:
 	return p
 
 func _exit_tree() -> void:
-	for p in players_music + players_sfx:
+	for p in players_music + players_sfx + [air]:
 		p.stop()
 		p.stream = null
 	variants.clear()
@@ -72,7 +77,7 @@ func _exit_tree() -> void:
 func _scan() -> void:
 	for file in DirAccess.get_files_at(DIR):
 		var file_name := String(file).trim_suffix(".import").trim_suffix(".remap")
-		if not file_name.ends_with(".ogg") or file_name.begins_with("music_"):
+		if not file_name.ends_with(".ogg") or file_name.begins_with("music_") or file_name.begins_with("amb_"):
 			continue
 		var full := file_name.get_basename()
 		var tail := full.get_slice("_", full.get_slice_count("_") - 1)
@@ -96,6 +101,7 @@ func _apply(bus: String, value: float) -> void:
 func set_music_volume(value: float) -> void:
 	music_volume = clampf(value, 0.0, 1.0)
 	_apply("Music", music_volume)
+	_set_duck(duck_db)
 
 func set_sfx_volume(value: float) -> void:
 	sfx_volume = clampf(value, 0.0, 1.0)
@@ -126,15 +132,46 @@ func start_music(key := "battle") -> void:
 		tw.tween_property(old, "volume_db", -50.0, MUSIC_FADE)
 		tw.chain().tween_callback(old.stop)
 
-# Musik kurz zurücknehmen, damit Ultimates Platz haben
+# Musik kurz zurücknehmen, damit Ultimates und Ansagen Platz haben. Geht über den Bus,
+# damit es dem Überblenden zwischen zwei Stücken nicht in die Quere kommt.
 func duck(seconds: float, db := -9.0) -> void:
-	if DisplayServer.get_name() == "headless":
+	if duck_tween != null and duck_tween.is_valid():
+		duck_tween.kill()
+	duck_tween = create_tween()
+	duck_tween.tween_method(_set_duck, duck_db, minf(db, duck_db), 0.12)
+	duck_tween.tween_interval(seconds)
+	duck_tween.tween_method(_set_duck, minf(db, duck_db), 0.0, 0.7)
+
+func _set_duck(db: float) -> void:
+	duck_db = db
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Music"), linear_to_db(maxf(music_volume * music_volume, 0.0001)) + db)
+
+# ---------------------------------------------------------------- Umgebung
+
+func _loop(key: String) -> AudioStream:
+	var stream: AudioStreamOggVorbis = load(DIR + key + ".ogg")
+	stream.loop = true
+	return stream
+
+func start_ambience() -> void:
+	if air.playing or DisplayServer.get_name() == "headless":
 		return
-	var p: AudioStreamPlayer = players_music[active_music]
-	var tw := create_tween()
-	tw.tween_property(p, "volume_db", db, 0.12)
-	tw.tween_interval(seconds)
-	tw.tween_property(p, "volume_db", 0.0, 0.7)
+	air.stream = _loop("amb_air")
+	air.volume_db = -16.0
+	air.play()
+
+# Dauerklang an einem Ort der Arena (Teich, Wasserfall): näher dran wird er lauter
+func place_loop(parent: Node3D, key: String, at: Vector3, reach: float, size: float) -> void:
+	var p := AudioStreamPlayer3D.new()
+	p.name = key
+	p.stream = _loop(key)
+	p.bus = "SFX"
+	p.position = at
+	p.unit_size = size
+	p.max_distance = reach
+	p.volume_db = -8.0
+	p.autoplay = DisplayServer.get_name() != "headless"
+	parent.add_child(p)
 
 # ---------------------------------------------------------------- Effekte
 
@@ -143,6 +180,8 @@ func play_sfx(key: String, db := 0.0, pitch := 1.0) -> void:
 		push_warning("Klang fehlt: " + key)
 		return
 	played[key] = int(played.get(key, 0)) + 1
+	if key.begins_with("say_"):
+		duck(0.9, -6.0)
 	if DisplayServer.get_name() == "headless" or sfx_volume <= 0.001:
 		return
 	var now := Time.get_ticks_msec()

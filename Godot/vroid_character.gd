@@ -174,7 +174,7 @@ static func _apply_materials(scene: Node3D, color: Color, hero_mats: Array) -> v
 				line = 0.0
 			elif mname.contains("SKIN"):
 				mat.set_shader_parameter("shade_color", Color(0.93, 0.70, 0.68))
-				mat.set_shader_parameter("skin", 0.48)
+				mat.set_shader_parameter("skin", 0.72)
 				mat.set_shader_parameter("terminator", Vector3(0.07, 0.015, 0.0))
 				mat.set_shader_parameter("ambient_color", Vector3(1.0, 0.93, 0.92))
 				mat.set_shader_parameter("rim_strength", 0.45)
@@ -282,13 +282,16 @@ static func build(char_key: String, color: Color) -> Node3D:
 # Teamkante: Cyan fürs eigene Team, Rot für Gegner, 0 = aus (Menü, Szenen)
 const TEAM_OWN := Color("#25d9ff")
 const TEAM_FOE := Color("#ff2438")
+const Ui = preload("res://ui_theme.gd")
 
 static func set_team_edge(wrapper: Node3D, own: bool, amount: float) -> void:
-	var look := Vector2(1.0 if own else 0.0, amount)
-	if wrapper.get_meta("team_look", Vector2(-1, -1)) == look:
+	var look := Vector3(1.0 if own else 0.0, amount, 1.0 if Ui.color_blind else 0.0)
+	if wrapper.get_meta("team_look", Vector3(-1, -1, -1)) == look:
 		return
 	wrapper.set_meta("team_look", look)
 	var color := TEAM_OWN if own else TEAM_FOE
+	if Ui.color_blind:
+		color = Color("#2b8cff") if own else Color("#ff8a00")
 	for mat in wrapper.get_meta("hero_mats", []):
 		for target in [mat, mat.next_pass]:
 			if target != null:

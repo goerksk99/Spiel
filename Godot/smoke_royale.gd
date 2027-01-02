@@ -658,6 +658,97 @@ func run() -> void:
 	check("trainer_done", r.coach.finished and not r.match_over)
 	r.training = false
 	r.start_match()
+	# 26b) Freies Training: Partner, Schaden, Eingaben
+	r.training = true
+	r.start_match()
+	r.coach.toggle_free()
+	r.coach.next_dummy()
+	r.fighters[1].pos = r.player.pos + Vector3(0, 0, -1.2)
+	advance(r, 20)
+	var guards: bool = bool(r.fighters[1].blocking)
+	r.coach.next_dummy()
+	var attacks := false
+	for i in range(900):
+		r.tick(Vector3.ZERO, 1.0 / 60.0)
+		attacks = attacks or String(r.fighters[1].move) != ""
+	r.coach.dummy_mode = 0
+	r.coach.reset_places()
+	advance(r, 2)
+	for i in range(70):
+		if String(r.player.move) == "" or int(r.player.hits_done) > 0:
+			r.queue("light")
+		r.tick(Vector3.ZERO, 1.0 / 60.0)
+	check("free_dummy", guards and attacks)
+	check("free_damage", r.coach.best_damage > 80 and r.coach.inputs.size() > 1 and float(r.player.flow) > 99.0)
+	r.training = false
+	r.start_match()
+	# 26c) Tipps klappen nach der ersten geschafften Kombo ein und bleiben weg
+	r.profile.data.tips_left = 3
+	r.start_match()
+	r.elapsed = 5.0
+	r.coach.got = 99
+	for i in range(120):
+		r.coach.observe(1.0 / 60.0)
+	check("tips_fold", not r.coach.active and int(r.profile.data.tips_left) == 0 and r.coach.folded > 0.0)
+	# 26d) Pause: hält das Spiel an, Esc führt durch die Seiten zurück
+	var esc := InputEventKey.new()
+	esc.physical_keycode = KEY_ESCAPE
+	esc.pressed = true
+	r._unhandled_key_input(esc)
+	var stopped: bool = r.pause.is_open() and paused
+	r.pause._show("settings")
+	r.pause._input(esc)
+	var back: bool = r.pause.page == "main"
+	r.pause._input(esc)
+	check("pause", stopped and back and not r.pause.is_open() and not paused and r.hud.visible)
+	# 26e) Einstellungen wirken sofort
+	var panel = r.pause.pages.settings
+	panel.toggle("bots")
+	panel.toggle("hud")
+	panel.toggle("cb")
+	var wide: float = r.hud.size.x * r.hud.scale.x
+	check("settings_apply", is_equal_approx(r.bot_block_chance, 0.62) and is_equal_approx(r.hud.scale.x, 1.15) and absf(wide - r.hud.get_viewport_rect().size.x) < 1.0 and r.Ui.color_blind)
+	panel.toggle("cb")
+	r.profile.data.hud = 1
+	r.hud.fit()
+	# 26f) Bots nutzen Overdrive, Ultimate, Techniken und Waffen
+	r.profile.data.bots = 1
+	r.apply_bot_level()
+	r.net_dedicated = true
+	var used_by_bots := {}
+	for m in range(2):
+		r.start_match()
+		r.rng.seed = 100 + m
+		for i in range(60 * 70):
+			r.tick(Vector3.ZERO, 1.0 / 60.0)
+			for f in r.fighters:
+				if r.FINISHERS.has(String(f.move)):
+					used_by_bots["ult"] = true
+				elif String(f.move).begins_with("Weapon"):
+					used_by_bots["weapon"] = true
+				elif float(f.od_ticks) > 0.0:
+					used_by_bots["od"] = true
+				if int(f.parries) > 0:
+					used_by_bots["parry"] = true
+			if r.match_over:
+				break
+	check("bots_use_all", used_by_bots.size() == 4)
+	r.net_dedicated = false
+	r.bot_block_chance = 0.0
+	r.start_match()
+	# 26g) Aufheben-Hinweis, Trefferrichtung, Böden, Auswertung
+	r.player.pos = r.weapons["bat"].node.position
+	check("pickup_hint", String(r.near_item(r.player)[1]).contains("E-Schläger"))
+	var hitter: Dictionary = r.fighters[3]
+	hitter.pos = Vector3(0, 0, 1.0)
+	r.player.pos = Vector3.ZERO
+	r._apply_hit(hitter, r.player, 50, false, "strike", [0, 0, 0, 50, 2], 1.0)
+	check("hurt_mark", r.hurt_marks.size() == 1 and int(hitter.best_run) == 1)
+	check("surfaces", r.arena.surface(0, 0) == "wood" and r.arena.surface(6.5, 0) == "stone" and ["grass", "dirt"].has(r.arena.surface(-13, 13)))
+	for ground in ["wood", "stone", "grass", "dirt", "wet"]:
+		check("step_" + ground, audio.has_sound("step_" + ground))
+	r._eliminate(r.player, hitter, "Test")
+	check("result_stats", float(r.player.out_time) >= 0.0 and r.profile.record_match(false, 5, 1, 400, "Kai", "SOLO 12").has("bar_to"))
 	# 27) Leistungstest: Auswertung stimmt
 	var frames := PackedFloat32Array()
 	for i in range(99):
@@ -668,13 +759,13 @@ func run() -> void:
 	# 28) Menü: Regler und Schalter
 	var menu = load("res://menu.tscn").instantiate()
 	root.add_child(menu)
-	menu.set_volume(0, 0.33)
+	menu.settings.set_volume("music", 0.33)
 	var stepped: bool = is_equal_approx(float(menu.profile.data.music_vol), 0.35)
 	menu.toggle_mute()
 	var silent: bool = float(menu.profile.data.music_vol) == 0.0
 	menu.toggle_mute()
 	check("menu_volume", stepped and silent and is_equal_approx(float(menu.profile.data.music_vol), 0.35))
-	menu.set_volume(0, 0.7)
+	menu.settings.set_volume("music", 0.7)
 	menu.profile.save()
 	var fits := true
 	for i in range(menu.ITEMS.size()):

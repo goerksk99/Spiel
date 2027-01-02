@@ -46,6 +46,12 @@ func _defaults() -> Dictionary:
 		"fps": 0,             # Bildrate anzeigen
 		"music_vol": 0.7,
 		"sfx_vol": 0.8,
+		"vsync": 1,
+		"fps_cap": 0,         # Stufe aus FPS_CAPS
+		"hud": 1,             # Stufe aus HUD_SCALES
+		"dmg": 1,             # Schadenszahlen
+		"cb": 0,              # Farbenblind-Modus
+		"bots": 1,            # 0 leicht, 1 normal, 2 schwer
 		"tips_left": 3,       # so viele Matches lang gibt es noch Tipps
 		"last_ip": "127.0.0.1",
 		"mastery": mastery,
@@ -69,6 +75,8 @@ func _load() -> void:
 			if not data.mastery.has(key):
 				data.mastery[key] = _defaults().mastery[key]
 
+const FPS_CAPS := [0, 60, 120, 144]
+const HUD_SCALES := [0.9, 1.0, 1.15]
 const SCALES := [1.0, 0.77, 0.6]      # Renderauflösung, hochgerechnet mit FSR
 
 static func apply_graphics(root: Window, values: Dictionary) -> void:
@@ -76,6 +84,12 @@ static func apply_graphics(root: Window, values: Dictionary) -> void:
 	root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if share < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR
 	root.scaling_3d_scale = share
 	root.msaa_3d = Viewport.MSAA_4X if int(values.msaa) > 0 else Viewport.MSAA_DISABLED
+	Engine.max_fps = int(FPS_CAPS[clampi(int(values.fps_cap), 0, FPS_CAPS.size() - 1)])
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if int(values.vsync) > 0 else DisplayServer.VSYNC_DISABLED)
+
+func hud_scale() -> float:
+	return float(HUD_SCALES[clampi(int(data.hud), 0, HUD_SCALES.size() - 1)])
 
 func save() -> void:
 	if not save_enabled:
@@ -193,9 +207,11 @@ func record_match(won: bool, place: int, kos: int, damage: int, char_key: String
 	entry.xp = int(entry.xp) + xp_gain
 	var level_before := 1 + (int(entry.xp) - xp_gain) / XP_PER_LEVEL
 	var level_after := 1 + int(entry.xp) / XP_PER_LEVEL
+	var xp_start := float((int(entry.xp) - xp_gain) % XP_PER_LEVEL) / XP_PER_LEVEL
 	save()
 	return {
 		"xp": xp_gain, "level": level_after, "level_up": level_after > level_before,
+		"bar_from": 0.0 if level_after > level_before else xp_start, "bar_to": level_progress(char_key),
 		"palette": palette_name(char_key, palette_index(char_key)),
 		"won": won, "place": place, "kos": kos, "mode": mode_title,
 	}

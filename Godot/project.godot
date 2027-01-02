@@ -9,6 +9,7 @@ run/main_scene="res://menu.tscn"
 window/size/viewport_width=1100
 window/size/viewport_height=680
 window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
 [gui]
 theme/custom="res://ui_theme.tres"
 [rendering]

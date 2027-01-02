@@ -56,7 +56,7 @@ void fragment() {
     if (skin > 0.0) {
         // VRoid-Haut ist fast weiß; multipliziert mit sich selbst wird sie satter statt dunkler
         vec3 warm = base * mix(vec3(1.0), base / max(max(base.r, max(base.g, base.b)), 0.01), 0.75);
-        base = mix(base, warm * vec3(0.95, 0.86, 0.80), skin);
+        base = mix(base, warm * vec3(0.93, 0.80, 0.71), skin);
     }
     if (use_normal) {
         NORMAL_MAP = texture(normal_tex, UV).rgb;

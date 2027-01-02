@@ -23,6 +23,7 @@ var is_host := false
 var is_client := false
 var my_slot := -1
 var port := DEFAULT_PORT
+var host_address := ""
 var peer_ids: Array = []
 
 func _ready() -> void:
@@ -60,7 +61,25 @@ func join_game(address: String = "127.0.0.1", p: int = DEFAULT_PORT) -> bool:
 	is_client = true
 	my_slot = -1
 	port = p
+	host_address = address
 	return true
+
+# Nach einem Abbruch denselben Host noch einmal anrufen
+func rejoin() -> bool:
+	return host_address != "" and join_game(host_address, port)
+
+# Laufzeit hin und zurück in ms; am Host der schlechteste Mitspieler, -1 = niemand verbunden
+func ping_ms() -> int:
+	if peer == null:
+		return -1
+	var worst := -1
+	for id in ([1] if is_client else peer_ids):
+		if is_client and not is_connected_to_host():
+			return -1
+		var link := peer.get_peer(id)
+		if link != null:
+			worst = maxi(worst, int(link.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME)))
+	return worst
 
 func close() -> void:
 	if peer != null:

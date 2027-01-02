@@ -9,19 +9,23 @@ var help := false
 var notice := ""
 var profile = ProfileScript.new()
 var combo_seen := 0
+
+func _profile():
+	return profile
+
 var combo_pop := 0.0
 const HELP := [
 	["WASD", "Bewegung"], ["SHIFT", "Dash"], ["J", "Light"], ["K", "Heavy"], ["I", "Launcher"],
 	["1 2 3", "Specials"], ["L", "Block, im letzten Moment Parry"], ["E", "Waffe aufheben"], ["G", "Schild werfen"],
 	["O", "Weapon Break"], ["P", "Overdrive, dann Finisher"], ["TAB / Q", "Fixieren / Ziel wechseln"],
-	["R", "Neustart"], ["F2", "Zuschauen"], ["ESC", "Hauptmenü"]]
+	["R", "Neustart"], ["F2", "Zuschauen"], ["F3", "Leiste aus/an"], ["ESC", "Hauptmenü"]]
 
 func marker(id: String, actor: Node3D, label: String, health: int, tint: Color, target: bool) -> void:
 	if not actor.visible or health <= 0:
 		return
 	var anchor := actor.global_position + Vector3.UP * 2.3
 	if not lab.camera.is_position_behind(anchor):
-		var at: Vector2 = lab.camera.unproject_position(anchor)
+		var at: Vector2 = on_screen(lab.camera, anchor)
 		overhead(id, Vector2(at.x, maxf(at.y, 112.0)), label, float(health) / _max_hp(), tint, 1.0, target)
 
 func _max_hp() -> float:

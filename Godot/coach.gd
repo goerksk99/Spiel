@@ -32,6 +32,20 @@ var counted := false
 var used := {}
 var idle := 0.0
 var swing_wait := 1.2
+var folded := 0.0             # > 0: Tipps wurden gerade eingeklappt, Hinweiszeile läuft aus
+# Freies Training (F2)
+const DUMMIES := ["STEHT", "BLOCKT", "GREIFT AN", "ZUFALL"]
+const INPUT_NAMES := {"light": "J", "heavy": "K", "launcher": "I", "dash": "SHIFT", "special0": "1", "special1": "2",
+	"special2": "3", "overdrive": "P", "interact": "E", "throw": "G", "relay": "T"}
+var free := false
+var dummy_mode := 0
+var dummy_now := 0
+var dummy_wait := 0.0
+var endless := true           # Flow und Overdrive immer voll
+var inputs: Array = []        # [Taste, Tick], neueste zuletzt
+var combo_damage := 0
+var best_damage := 0
+var foe_hp := 1000.0
 
 func _init(royale) -> void:
 	r = royale
@@ -41,7 +55,23 @@ func begin() -> void:
 	finished = false
 	counted = false
 	praise = 0.0
+	free = false
+	folded = 0.0
+	inputs = []
+	combo_damage = 0
+	best_damage = 0
 	active = r.training or (r.profile != null and int(r.profile.data.tips_left) > 0 and not r.net_dedicated)
+	_open()
+
+# Tipps mitten im Match wieder einblenden
+func begin_tips() -> void:
+	if r.training:
+		return
+	index = 0
+	finished = false
+	praise = 0.0
+	folded = 0.0
+	active = int(r.profile.data.tips_left) > 0
 	_open()
 
 func lessons() -> Array:
@@ -57,6 +87,14 @@ func _open() -> void:
 	used = {}
 	if not r.training or finished or r.fighters.size() < 2:
 		return
+	reset_places()
+	r.player.flow = 15.0 if lesson().id == "charge" else 100.0
+	r.player.od_ticks = 0.0
+	r.player.od_charge = 100 if lesson().id == "overdrive" else 0
+	swing_wait = 1.2
+
+# Beide Figuren zurück in die Mitte
+func reset_places() -> void:
 	var foe: Dictionary = r.fighters[1]
 	for f in r.fighters:
 		r._reset_flight(f)
@@ -66,24 +104,72 @@ func _open() -> void:
 		f.freeze = 0.0
 		f.guard_meter = 100.0
 		f.buffer = ""
+		f.blocking = false
 	r.player.pos = Vector3(0, 0, 1.2)
-	foe.pos = Vector3(0, 0, -5.6 if lesson().id == "homing" else -0.3)
+	foe.pos = Vector3(0, 0, -5.6 if lesson().get("id", "") == "homing" else -0.3)
 	r.player.facing = Vector3(0, 0, -1)
 	foe.facing = Vector3(0, 0, 1)
-	r.player.flow = 15.0 if lesson().id == "charge" else 100.0
-	r.player.od_ticks = 0.0
-	r.player.od_charge = 100 if lesson().id == "overdrive" else 0
-	swing_wait = 1.2
+	foe_hp = 1000.0
+	combo_damage = 0
+
+# ---------------------------------------------------------------- Freies Training
+
+func toggle_free() -> void:
+	if not r.training:
+		return
+	free = not free
+	if free:
+		praise = 0.0
+		reset_places()
+	elif finished:
+		r.start_match()
+	else:
+		_open()
+
+func next_dummy() -> void:
+	if r.training and free:
+		dummy_mode = (dummy_mode + 1) % DUMMIES.size()
+		dummy_wait = 0.0
+		r.fighters[1].blocking = false
+
+func toggle_endless() -> void:
+	if r.training and free:
+		endless = not endless
+
+func log_input(command: String) -> void:
+	inputs.append([String(INPUT_NAMES.get(command, command)), r.sim_tick])
+	if inputs.size() > 12:
+		inputs.pop_front()
+
+func _track_damage() -> void:
+	var hp := float(r.fighters[1].hp)
+	if r.player_combo <= 0:
+		combo_damage = 0
+	elif hp < foe_hp:
+		combo_damage += int(foe_hp - hp)
+		best_damage = maxi(best_damage, combo_damage)
+	foe_hp = hp
 
 func skip() -> void:
-	if active and not finished and praise <= 0.0:
+	if active and not finished and not free and praise <= 0.0:
 		_next()
 
-func hide_tips() -> void:
-	if not r.training and active:
-		active = false
-		r.profile.data.tips_left = 0
+# Karte einklappen und im Profil merken, dass die Tipps gesehen sind
+func fold() -> void:
+	active = false
+	folded = 4.0
+	r.profile.data.tips_left = 0
+	r.profile.save()
+
+func toggle_tips() -> void:
+	if r.training:
+		return
+	if active:
+		fold()
+	else:
+		r.profile.data.tips_left = 1
 		r.profile.save()
+		begin_tips()
 
 func _next() -> void:
 	praise = 0.0
@@ -92,6 +178,7 @@ func _next() -> void:
 		finished = true
 		clock = 0.0
 		if r.training:
+			free = true
 			r._sfx("win")
 	else:
 		_open()
@@ -100,16 +187,23 @@ func _next() -> void:
 
 # Im Trainer gibt es keinen Sturm, und niemand geht K.O.
 func hold(_delta: float) -> void:
+	_track_damage()
 	for f in r.fighters:
-		if float(f.hp) < 620.0:
-			f.hp = 1000.0
+		if float(f.hp) < 620.0 and (not free or r.player_combo <= 0 or float(f.hp) < 260.0):
+			f.hp = 1000.0      # im freien Training erst nach der Kombo
+			foe_hp = float(r.fighters[1].hp)
+	if free:
+		if endless:
+			r.player.flow = 100.0
+			r.player.od_charge = 100
+			if r.player.char == "Ren" and float(r.player.od_ticks) > 0.0:
+				r.player.parry_ready = true
+		return
 	var id := String(lesson().get("id", ""))
 	if id != "charge":
 		r.player.flow = 100.0
 	if id == "overdrive" and float(r.player.od_ticks) > 0.0:
 		r.fighters[1].kb = Vector3.ZERO      # bleibt trotz Druckwelle in Reichweite
-	if finished:
-		r.player.od_charge = 100
 	if r.player.char == "Ren" and float(r.player.od_ticks) > 0.0:
 		r.player.parry_ready = true      # Rens Ultimate verlangt sonst erst einen Parry
 
@@ -118,6 +212,9 @@ func drive_dummy(f: Dictionary, delta: float) -> void:
 	gap.y = 0.0
 	if String(f.move) == "" and gap.length() > 0.05 and not bool(f.flung) and not bool(f.blocked):
 		f.facing = gap.normalized()
+	if free:
+		_drive_free(f, delta)
+		return
 	var id := String(lesson().get("id", ""))
 	if praise > 0.0 or bool(f.blocked):
 		return
@@ -134,10 +231,27 @@ func drive_dummy(f: Dictionary, delta: float) -> void:
 		r._start_attack(f, "Heavy")
 		swing_wait = 2.0
 
+func _drive_free(f: Dictionary, delta: float) -> void:
+	dummy_wait -= delta
+	if dummy_mode < 3:
+		dummy_now = dummy_mode
+	elif dummy_wait <= 0.0:
+		dummy_wait = r.rng.randf_range(1.2, 2.6)
+		dummy_now = r.rng.randi() % 3
+		f.blocking = false
+	if bool(f.blocked) or bool(f.flung):
+		return
+	match dummy_now:
+		1:
+			f.blocking = String(f.move) == ""
+		2:
+			r._tick_bot(f, delta)
+
 # ---------------------------------------------------------------- Fortschritt
 
 func observe(delta: float) -> void:
-	if not active or (not r.training and r.elapsed < r.RoyaleHUD.coach_delay):
+	folded = maxf(0.0, folded - delta)
+	if free or not active or (not r.training and r.elapsed < r.RoyaleHUD.coach_delay):
 		return
 	clock += delta
 	if not r.training and not counted and r.elapsed > 20.0:
@@ -147,7 +261,10 @@ func observe(delta: float) -> void:
 	if praise > 0.0:
 		praise -= delta
 		if praise <= 0.0:
-			_next()
+			if r.training:
+				_next()
+			else:      # eine geschafft: Karte weg, der Rest steht im Kombo-Trainer
+				fold()
 		return
 	if finished:
 		if not r.training or clock > 8.0:

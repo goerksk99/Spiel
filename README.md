@@ -33,7 +33,14 @@ F5 öffnet das Hauptmenü im Hero-Spotlight-Layout. Das **globale Farbschema** l
 - **Unten Mitte:** Charakter-Leiste mit fünf Porträt-Kacheln (`KAI`, `MORA`, `YUNA`, `JINX`, `REN`), Pfeilen ‹ › und Infozeile `{NAME} — {ROLLE} / {TITEL} | LEVEL {X}`. Aktive Kachel hat einen Gold-Rahmen; das 3D-Modell wechselt sofort mit.
 - **Steuerung:** `↑/↓` + `Enter` (Auswahl/Bestätigen), `←/→` oder `1–5` (Kämpfer), `P` (Palette), `M` (Ton an/aus), `H`/`C` (Host/Join), `L` (Lab), `K` (Kämpfer-Details), **`F1`** öffnet die Hilfe-/Steuerungsübersicht (Royale-, Lab- und Menü-Tasten, Waffen & Buffs), `Esc` schließt Overlays bzw. beendet das Spiel.
 
-In beiden Szenen führt `Esc` zurück ins Menü.
+Im Combat Lab führt `Esc` zurück ins Menü. Im Battle Royale und im Kombo-Trainer öffnet `Esc` das Pause-Menü (`Godot/pause_menu.gd`): Weiter, Einstellungen, Steuerung, Neu starten, Aufgeben. Offline steht das Spiel dabei still, online läuft es weiter.
+
+### Einstellungen (`Godot/settings_panel.gd`, im Hauptmenü und in der Pause)
+
+- **Ton:** Musik, Soundeffekte.
+- **Spiel:** Bots (Leicht/Normal/Schwer: Reaktion und Entscheidungen, nie mehr Schaden), HUD-Größe (90/100/115 %), Schadenszahlen, Farbenblind-Modus (Blau/Orange statt Cyan/Rot, dazu Haken, Prozentzahl, Raute und Kreis), FPS-Anzeige, Tipps.
+- **Bild:** Vollbild, Grafikdetails, Kantenglättung, Renderauflösung, VSync, FPS-Limit (60/120/144/aus).
+- **Leistungstest** (nur Hauptmenü): hohe und niedrige Details in eigener Auflösung, dazu 1440p und 4K hochgerechnet. Godot rendert höchstens mit der doppelten Fensterhöhe; die wirklich gerechneten Zeilen stehen im Ergebnis. Für echte 4K-Werte im Vollbild auf mindestens 1080p testen.
 
 ### Meta-Progression & Kosmetik (`Godot/profile.gd`)
 
@@ -64,9 +71,12 @@ Regeln und Inhalte:
 - **Tag-Relay (`T`)**: Ein Launcher- oder Wall-Splat-Treffer öffnet 1,1 s ein Relay-Fenster. Ein naher Verbündeter übernimmt für 20 Flow die Kombo (`Relay Strike`); Skalierung und Combo-Zähler bleiben erhalten, maximal einmal pro Opferkombo.
 - **Roster-Specials & Overdrives** wirken auch im Royale (Launcher, Chain Pull, AoE, Multi-Hits, Konterhaltung, Cross-up, Overdrive-Finisher).
 - **Präsentation**: Comic-Schriftzüge (BAM!/POW!/K.O.!) bei harten Treffern, Trefferblitz, Kamera-Shake, Storm-Ring und Bounty-Markierung in 3D.
-- Minimalistisches HUD: oben links Porträt, Leben und Flow, oben Mitte der Sturm-Countdown, unten links die Techniken mit eigenem Symbol je Figur (`Godot/art/icons/`; hell = bereit, Zahl = Sekunden), unten rechts die Karte. Lebensleisten der Gegner schweben über ihren Köpfen, das erfasste Ziel bekommt eine größere. Deckung, Waffe, Buffs, Blutrausch und Team erscheinen nur, wenn sie gerade zählen. Das Combat Lab nutzt dieselben Bausteine. **`F1` halten** blendet über der Technikleiste ein kompaktes Detail-Overlay ein (Name, Flow-Kosten, Cooldown/Status, Beschreibung aller Techniken, Overdrive und Waffe) – loslassen schließt es; in den ersten 25 s (und im Kombo-Trainer) steht ein dezenter Hinweis „F1 halten · Details“ neben der Leiste.
+- Minimalistisches HUD: oben links Porträt, Leben und Flow, oben Mitte der Sturm-Countdown, unten links die Techniken mit eigenem Symbol je Figur (`Godot/art/icons/`; hell = bereit, Zahl = Sekunden), unten rechts die Karte. Lebensleisten der Gegner schweben über ihren Köpfen, das erfasste Ziel bekommt eine größere. Deckung, Waffe, Buffs, Blutrausch und Team erscheinen nur, wenn sie gerade zählen. Das Combat Lab nutzt dieselben Bausteine. **`F1`** zeigt Details zu Techniken, Overdrive und Waffe: halten = solange offen, antippen = 2 Sekunden.
+- **Karte und Randanzeigen:** Die Karte zeigt Ring, Wege, Tempel und Teich als Zeichen am Rand, Norden und ein Fadenkreuz am erfassten Ziel; sie zoomt mit dem Sturm heran. Ein Randpfeil weist zum erfassten Ziel, wenn es nicht im Bild ist, rote Winkel zeigen Treffer von außerhalb des Bildes.
+- **Auswertung:** Platz, K.O.s, Schaden, beste Kombo, Parries, Überlebenszeit und XP-Balken.
+- **Freies Training:** `F2` im Kombo-Trainer. `B` Verhalten des Partners (steht, blockt, greift an, Zufall), `V` Flow und Overdrive immer voll, `R` zurück in die Mitte; dazu Kombo-Schaden und Eingabe-Historie mit Abständen in Ticks.
 
-Steuerung Royale (MMO-/Fortnite-artig): `Tab` öffnet/schließt die Debug-Leiste (Modus, Charakter, Neustart). `WASD` bewegt **relativ zur Kamera** (W läuft von der Kamera weg, S auf sie zu, A/D seitlich); `Rechte Maustaste + Mausziehen` dreht die Kamera, `Mausrad` zoomt, `←/→` dreht ebenfalls. `Shift` Dash, `J` Light, `K` Heavy, `I` Launcher, `1/2/3` Specials, `L` Block/Parry, `T` Relay, `E` Aufheben/Interagieren, `G` Schildwurf, `P` Overdrive/Finisher, `R` Neustart, `Esc` Menü. Neu: `C` halten lädt Flow auf, `Q` wechselt das Ziel, `F` schaltet die Zielerfassung ein/aus.
+Steuerung Royale (MMO-/Fortnite-artig): `Tab` öffnet/schließt die Debug-Leiste (Modus, Charakter, Neustart). `WASD` bewegt **relativ zur Kamera** (W läuft von der Kamera weg, S auf sie zu, A/D seitlich); `Rechte Maustaste + Mausziehen` dreht die Kamera, `Mausrad` zoomt, `←/→` dreht ebenfalls. `Shift` Dash, `J` Light, `K` Heavy, `I` Launcher, `1/2/3` Specials, `L` Block/Parry, `T` Relay, `E` Aufheben/Interagieren, `G` Schildwurf, `P` Overdrive/Finisher, `R` Neustart, `Esc` Pause. Neu: `C` halten lädt Flow auf, `Q` wechselt das Ziel, `F` schaltet die Zielerfassung ein/aus.
 
 **Arena-Fighter-Kampfsystem** (Posen in `Godot/combat_clips.gd`, Effekte in `Godot/battle_fx.gd`):
 
@@ -102,6 +112,8 @@ godot --headless --path Godot res://royale.tscn -- --dedicated --mode=trios --po
 godot --path Godot res://royale.tscn -- --join=192.168.1.20 --port=7777
 ```
 
+- **Verbindung:** Oben links steht der Ping (am Host der schlechteste Mitspieler). Bricht die Verbindung ab, erscheint ein Hinweis und der Mitspieler verbindet sich selbst neu (8 Versuche), bevor es ins Menü geht. Er bekommt möglichst einen Platz, der noch im Spiel ist.
+- **Belastungstest** mit echten Prozessen: `Tools/net/stress.sh <godot> [Mitspieler 1-11] [Sekunden]` misst Ticks am Host sowie Stände pro Sekunde, längste Lücke und Ping bei jedem Mitspieler.
 - Host ohne Dedicated-Modus per Kommandozeile: `-- --host --mode=duos --port=7777`. Der Modus wird vom Host vorgegeben und per Snapshot an die Clients übertragen. Kein Client-Prediction/Rollback — gedacht für LAN/lokale Verbindungen und als netzwerkfähige Grundlage für den späteren UE5-Dedicated-Server.
 
 ### VRoid-Kämpfer (`Godot/vroid_character.gd`, `hero*.gdshader`)

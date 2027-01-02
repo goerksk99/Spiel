@@ -35,19 +35,13 @@ const ITEMS := [
 	{"id": "settings", "label": "EINSTELLUNGEN", "sub": ""},
 	{"id": "quit", "label": "BEENDEN", "sub": ""}
 ]
-const SETTINGS := [
-	{"id": "music", "label": "MUSIK"}, {"id": "sfx", "label": "SOUNDEFFEKTE"},
-	{"id": "full", "label": "VOLLBILD"}, {"id": "msaa", "label": "KANTENGLÄTTUNG"},
-	{"id": "detail", "label": "HOHE GRAFIKDETAILS"}, {"id": "scale", "label": "RENDERAUFLÖSUNG"},
-	{"id": "fps", "label": "FPS-ANZEIGE"}, {"id": "bench", "label": "LEISTUNGSTEST (25 s)"},
-	{"id": "help", "label": "STEUERUNG / HILFE"}
-]
+const SettingsPanel = preload("res://settings_panel.gd")
 const PORTRAITS := {
-	"Kai": preload("res://art/portraits/kai_bust.png"),
-	"Mora": preload("res://art/portraits/mora_bust.png"),
-	"Yuna": preload("res://art/portraits/yuna_bust.png"),
-	"Jinx": preload("res://art/portraits/jinx_bust.png"),
-	"Ren": preload("res://art/portraits/ren_bust.png")
+	"Kai": preload("res://art/portraits/kai_head.png"),
+	"Mora": preload("res://art/portraits/mora_head.png"),
+	"Yuna": preload("res://art/portraits/yuna_head.png"),
+	"Jinx": preload("res://art/portraits/jinx_head.png"),
+	"Ren": preload("res://art/portraits/ren_head.png")
 }
 
 const BTN_X := 56.0
@@ -73,7 +67,7 @@ var hover_item := -1
 var hover_tile := -1
 var hover_arrow := 0
 var hover_row := -1
-var drag_row := -1                # Lautstärkeregler, der gerade gezogen wird
+var settings = null               # Einstellungstafel (settings_panel.gd)
 var unmute := [0.7, 0.8]          # Lautstärken vor dem Stummschalten mit M
 var address := LineEdit.new()
 var own_ip := ""
@@ -99,9 +93,29 @@ func _ready() -> void:
 		if own_ip == "" and (ip.begins_with("192.168.") or ip.begins_with("10.")):
 			own_ip = ip
 	mouse_exited.connect(_on_mouse_exited)
+	Ui.set_color_blind(int(profile.data.cb) > 0)
+	var holder := CenterContainer.new()
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(holder)
+	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	settings = SettingsPanel.new()
+	holder.add_child(settings)
+	settings.setup(profile, audio)
+	settings.visible = false
+	settings.closed.connect(func() -> void: settings_open = false)
+	settings.help.connect(func() -> void:
+		settings_open = false
+		help_open = true)
+	settings.bench.connect(func() -> void:
+		RoyaleScript.bench_request = true
+		get_tree().change_scene_to_file("res://royale.tscn"))
+	settings.changed.connect(func(id: String) -> void:
+		if id == "detail":
+			showcase.rebuild_arena(int(profile.data.detail)))
 	_refresh_showcase()
 
 func _process(_delta: float) -> void:
+	settings.visible = settings_open and not help_open
 	address.visible = lobby_open and not help_open
 	if address.visible:
 		var ar := lobby_row_rect(1)
@@ -209,78 +223,13 @@ func start_join() -> void:
 	host_status = ""
 	get_tree().change_scene_to_file("res://royale.tscn")
 
-func setting_text(row: int) -> String:
-	match String(SETTINGS[row].id):
-		"music": return "%d %%" % int(round(float(profile.data.music_vol) * 100.0))
-		"sfx": return "%d %%" % int(round(float(profile.data.sfx_vol) * 100.0))
-		"scale": return "%d %%  ›" % int(round(ProfileScript.SCALES[int(profile.data.scale)] * 100.0))
-		"bench": return "START  ›"
-		"help": return "F1  ›"
-	return "AN" if setting_value(row) else "AUS"
-
-func setting_value(row: int) -> bool:
-	match String(SETTINGS[row].id):
-		"music": return float(profile.data.music_vol) > 0.0
-		"sfx": return float(profile.data.sfx_vol) > 0.0
-		"full": return DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-		"msaa": return int(profile.data.msaa) > 0
-		"detail": return int(profile.data.detail) > 0
-		"fps": return int(profile.data.fps) > 0
-	return false
-
-func toggle_setting(row: int) -> void:
-	_ui_sound("ui_ok")
-	match String(SETTINGS[row].id):
-		"full":
-			if DisplayServer.get_name() != "headless":
-				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if setting_value(row) else DisplayServer.WINDOW_MODE_FULLSCREEN)
-		"msaa":
-			profile.data.msaa = 1 - int(profile.data.msaa)
-		"detail":
-			profile.data.detail = 0 if int(profile.data.detail) > 0 else 1
-			showcase.rebuild_arena(int(profile.data.detail))
-		"scale":
-			profile.data.scale = (int(profile.data.scale) + 1) % ProfileScript.SCALES.size()
-		"fps":
-			profile.data.fps = 1 - int(profile.data.fps)
-		"bench":
-			RoyaleScript.bench_request = true
-			get_tree().change_scene_to_file("res://royale.tscn")
-			return
-		"help":
-			settings_open = false
-			help_open = true
-			return
-	ProfileScript.apply_graphics(get_tree().root, profile.data)
-	profile.save()
-
-# Lautstärke 0..1 setzen; gespeichert wird beim Loslassen
-func set_volume(row: int, value: float) -> void:
-	value = snappedf(clampf(value, 0.0, 1.0), 0.05)
-	if String(SETTINGS[row].id) == "music":
-		profile.data.music_vol = value
-		if audio != null:
-			audio.set_music_volume(value)
-	else:
-		profile.data.sfx_vol = value
-		if audio != null:
-			audio.set_sfx_volume(value)
-
 func toggle_mute() -> void:
 	var loud: bool = float(profile.data.music_vol) > 0.0 or float(profile.data.sfx_vol) > 0.0
 	if loud:
 		unmute = [float(profile.data.music_vol), float(profile.data.sfx_vol)]
-	set_volume(0, 0.0 if loud else unmute[0])
-	set_volume(1, 0.0 if loud else unmute[1])
+	settings.set_volume("music", 0.0 if loud else unmute[0])
+	settings.set_volume("sfx", 0.0 if loud else unmute[1])
 	profile.save()
-
-func slider_rect(row: int) -> Rect2:
-	var rr := settings_row_rect(row)
-	return Rect2(rr.position.x + 146.0, rr.position.y + 13.0, 116.0, 8.0)
-
-func _drag_volume(at: Vector2) -> void:
-	var sr := slider_rect(drag_row)
-	set_volume(drag_row, (at.x - sr.position.x) / sr.size.x)
 
 # ------------------------------------------------------------------ Geometrie
 
@@ -350,13 +299,6 @@ func details_palette_rect() -> Rect2:
 	var r := details_rect()
 	return Rect2(r.position.x + 14.0, r.position.y + 62.0, r.size.x - 28.0, 26.0)
 
-func settings_rect() -> Rect2:
-	return Rect2(size.x - 372.0, 104.0, 346.0, 46.0 + SETTINGS.size() * 39.0 + 8.0)
-
-func settings_row_rect(row: int) -> Rect2:
-	var r := settings_rect()
-	return Rect2(r.position.x + 14.0, r.position.y + 46.0 + float(row) * 39.0, r.size.x - 28.0, 34.0)
-
 func help_rect() -> Rect2:
 	return Rect2(size.x * 0.5 - 450.0, size.y * 0.5 - 265.0, 900.0, 530.0)
 
@@ -421,9 +363,6 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		var pos: Vector2 = event.position
-		if drag_row >= 0:
-			_drag_volume(pos)
-			return
 		var before := hover_item
 		hover_item = -1 if help_open else item_at(pos)
 		if hover_item >= 0 and hover_item != before:
@@ -440,16 +379,8 @@ func _gui_input(event: InputEvent) -> void:
 			for row in [0, 2]:
 				if lobby_row_rect(row).has_point(pos):
 					hover_row = row
-		elif settings_open:
-			for row in range(SETTINGS.size()):
-				if settings_row_rect(row).has_point(pos):
-					hover_row = row
 		elif details_open and details_palette_rect().has_point(pos):
 			hover_row = 0
-	elif event is InputEventMouseButton and not event.pressed and drag_row >= 0:
-		drag_row = -1
-		profile.save()
-		_ui_sound("ui_ok")      # Hörprobe der neuen Lautstärke
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var pos2: Vector2 = event.position
 		if help_open:
@@ -465,17 +396,9 @@ func _gui_input(event: InputEvent) -> void:
 					return
 			if not lobby_rect().has_point(pos2) and item_at(pos2) != item_index("lobby"):
 				lobby_open = false
-		if settings_open:
-			for row in range(SETTINGS.size()):
-				if settings_row_rect(row).has_point(pos2):
-					if row < 2:
-						drag_row = row
-						_drag_volume(pos2)
-					else:
-						toggle_setting(row)
-					return
-			if not settings_rect().has_point(pos2):
-				settings_open = false
+		if settings_open:      # Klick neben die Tafel schließt sie
+			settings_open = false
+			return
 		if details_open:
 			if details_palette_rect().has_point(pos2):
 				cycle_palette()
@@ -566,7 +489,7 @@ func _draw() -> void:
 	if details_open:
 		_draw_details()
 	if settings_open:
-		_draw_settings()
+		draw_rect(Rect2(Vector2.ZERO, size), Ui.a(BG, 0.72))
 	if help_open:
 		_draw_help()
 
@@ -814,33 +737,6 @@ func _draw_details() -> void:
 		caption(x, y, String(line), 11, MUTED)
 		y += 12.0
 
-func _draw_settings() -> void:
-	var r := settings_rect()
-	panel_box(r, BORDER_HI, PANEL, 0.95, 0.9)
-	draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), CYAN)
-	caption(r.position.x + 18.0, r.position.y + 28.0, "EINSTELLUNGEN", 15, TEXT)
-	caption(r.position.x, r.position.y + 28.0, "ESC", 11, MUTED, r.size.x - 16.0, HORIZONTAL_ALIGNMENT_RIGHT)
-	for row in range(SETTINGS.size()):
-		var rr := settings_row_rect(row)
-		var hot: bool = hover_row == row or drag_row == row
-		var on := setting_value(row)
-		draw_rect(rr, Ui.a(PANEL_HI if hot else Color("#10141D"), 0.94))
-		draw_rect(rr, CYAN_HI if hot else BORDER, false, 1.0)
-		caption(rr.position.x + 12.0, rr.position.y + 22.0, String(SETTINGS[row].label), 12, TEXT)
-		if row < 2:
-			var sr := slider_rect(row)
-			var share: float = float(profile.data.music_vol if row == 0 else profile.data.sfx_vol)
-			draw_rect(sr, TRACK)
-			draw_rect(Rect2(sr.position, Vector2(sr.size.x * share, sr.size.y)), CYAN)
-			draw_rect(Rect2(sr.position.x + sr.size.x * share - 5.0, sr.position.y - 5.0, 10.0, 18.0), Color.WHITE)
-		elif ["full", "msaa", "detail", "fps"].has(String(SETTINGS[row].id)):
-			var sw := Rect2(rr.position.x + rr.size.x - 82.0, rr.position.y + 8.0, 34.0, 18.0)
-			draw_rect(sw, Ui.a(CYAN if on else TRACK, 0.95))
-			draw_rect(sw, CYAN_HI if on else BORDER_HI, false, 1.0)
-			var knob_x := sw.position.x + (sw.size.x - 14.0 if on else 2.0)
-			draw_rect(Rect2(knob_x, sw.position.y + 2.0, 12.0, 14.0), Color.WHITE if on else MUTED)
-		caption(rr.position.x, rr.position.y + 22.0, setting_text(row), 12, CYAN_HI if on or row >= 2 else MUTED, rr.size.x - 10.0, HORIZONTAL_ALIGNMENT_RIGHT)
-
 func _draw_help() -> void:
 	draw_rect(Rect2(0, 0, size.x, size.y), Ui.a(BG, 0.74))
 	var r := help_rect()
@@ -859,11 +755,11 @@ func _draw_help() -> void:
 			"Shift nach Wegschleudern = Verfolgen · J/K auf Distanz = Sprintangriff · C halten = Aufladen",
 			"Q Ziel wechseln · F Zielerfassung an/aus · L Block/Parry · T Relay",
 			"E Aufheben · G Wurf · P Overdrive, dann nochmal P = Ultimate",
-			"Tab Menü · R Neustart · N Tipp überspringen · H Tipps ausblenden · Esc Hauptmenü"
+			"Esc Pause · F1 Technik-Details · R Neustart · N Tipp überspringen · H Tipps an/aus · Tab Leiste"
 		]],
 		["COMBAT LAB", [
 			"WASD · J/K/I · 1/2/3 Specials · L Block/Parry · E Aufheben",
-			"O Weapon Break · P Overdrive · F1 Hilfe · F2 Zuschauen · T Modus · R Reset"
+			"O Weapon Break · P Overdrive · F1 Hilfe · F2 Zuschauen · F3 Leiste · T Modus · R Reset"
 		]],
 		["HAUPTMENÜ", [
 			"↑/↓ Auswahl · Enter Bestätigen · ←/→ oder 1-5 Kämpfer · P Palette",

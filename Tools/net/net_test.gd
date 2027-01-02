@@ -84,6 +84,16 @@ func host() -> void:
 	check("neustart", await until(6.0, func(): return not r.match_over))
 	check("figuren_bleiben", String(r.fighters[1].char) == "Yuna" and String(r.fighters[2].char) == "Ren")
 	await create_timer(3.0).timeout
+	# Abbruch: Host verschwindet kurz und kommt wieder, die Mitspieler verbinden sich von selbst neu
+	var old: Array = r.net_peer_slots.keys()
+	net.close()
+	for id in old:
+		r._on_net_peer_left(id)
+	await create_timer(2.5).timeout
+	check("host_zurueck", net.host_game(int(arg("port", "7777"))))
+	check("alle_wieder_da", await until(20.0, func(): return r.net_heroes.size() == 2))
+	check("ping", net.ping_ms() >= 0)
+	await create_timer(3.0).timeout
 
 func client() -> void:
 	var first := role == "c1"
@@ -108,3 +118,7 @@ func client() -> void:
 	check("ergebnis", not r.last_rewards.is_empty())
 	check("neustart", await until(8.0, func(): return not r.match_over and r.sim_tick < 600))
 	check("noch_am_platz", int(r.player.id) == slot and String(r.player.body) == ("Yuna" if first else "Ren"))
+	check("warnung", await until(12.0, func(): return r.net_warning().contains("VERLOREN")))
+	check("neu_verbunden", await until(20.0, func(): return r.net_warning() == "" and net.is_connected_to_host() and r.net_quiet < 0.5))
+	check("ping", net.ping_ms() >= 0)
+	await create_timer(6.0).timeout      # dableiben, bis der Host beide gezählt hat

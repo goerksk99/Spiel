@@ -76,3 +76,31 @@ static func build_theme() -> Theme:
 	theme.set_color("font_disabled_color", "PopupMenu", Color("#5A6480"))
 	theme.set_color("font_color", "Label", TEXT)
 	return theme
+
+# Flache, kantige Knöpfe in der HUD-Schrift (Pause, Einstellungen, Combat Lab)
+const GAME_FONT = preload("res://art/fonts/RussoOne-Regular.ttf")
+
+static func pill(button: Button, size := 14, accent := CYAN_HI) -> Button:
+	button.add_theme_font_override("font", GAME_FONT)
+	button.add_theme_font_size_override("font_size", size)
+	button.add_theme_color_override("font_color", TEXT)
+	button.add_theme_color_override("font_focus_color", TEXT)
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var hot: bool = state in ["hover", "pressed", "focus"]
+		var box := stylebox(Color(0.10, 0.13, 0.19, 0.95) if hot else Color(0.0, 0.0, 0.0, 0.62), accent, 0, 0, 14.0, 7.0)
+		box.border_width_bottom = 3 if hot else 2
+		box.border_color = accent if hot else a(accent, 0.35)
+		box.skew = Vector2(0.14, 0.0)
+		box.draw_center = state != "focus"
+		button.add_theme_stylebox_override(state, box)
+	return button
+
+# Farbenblind-Modus: Blau/Orange statt Cyan/Rot, Status zusätzlich als Zeichen
+static var color_blind := false
+static var own := CYAN_HI
+static var foe := Color("#ff5468")
+
+static func set_color_blind(on: bool) -> void:
+	color_blind = on
+	own = Color("#5cb3ff") if on else CYAN_HI
+	foe = Color("#ff9d1e") if on else Color("#ff5468")

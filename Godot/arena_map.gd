@@ -10,6 +10,7 @@ const FLAT := 21.0                 # bis hier bleibt der Boden eben
 const TEMPLE := Vector3(0.0, 4.4, -44.5)
 const POND := Vector3(29.0, -0.45, 4.0)
 const POND_R := 6.4
+const FALLS := Vector3(33.0, 4.0, -70.0)
 
 # Grafikstufe (Menü → Einstellungen): 1 = hoch, 0 = niedrig
 static var detail := 1
@@ -99,7 +100,7 @@ func _setup_atmosphere() -> void:
 		sun.look_at(Vector3.ZERO, Vector3.UP)
 		sun.light_color = Color("#ffcda2")
 		sun.light_energy = 2.5
-		sun.light_specular = 0.28
+		sun.light_specular = 0.10      # sonst harter Glanzfleck auf nassem Pflaster im Gegenlicht
 		sun.light_volumetric_fog_energy = 0.7
 		sun.directional_shadow_max_distance = 78.0 if detail > 0 else 45.0
 		sun.directional_shadow_split_1 = 0.09
@@ -416,6 +417,18 @@ func masks(x: float, z: float) -> Vector3:
 	var dirt := _smooth(0.50, 0.66, n1 * 0.55 + n2 * 0.45 + (1.0 - _smooth(8.5, 13.0, r)) * 0.26 - _smooth(20.0, 28.0, r) * 0.3)
 	var leaf := _smooth(0.52, 0.68, n2 * 0.5 + (1.0 - n1) * 0.42 + _smooth(12.0, 27.0, r) * 0.24)
 	return Vector3(maxf(plaza, maxf(north, cross)), dirt, leaf)
+
+# Worauf man läuft (für die Schrittgeräusche)
+func surface(x: float, z: float) -> String:
+	var r := Vector2(x, z).length()
+	if r < 6.28:
+		return "wood"
+	var m := masks(x, z)
+	if r > 6.8 and m.x + m.y > 0.5 and _sample(Vector2(x, z) / 14.0 + Vector2(0.31, 0.31), 1) > 0.80:
+		return "wet"      # Pfütze
+	if m.x > 0.5 or r < 6.8:
+		return "stone"
+	return "dirt" if m.y > 0.5 else "grass"
 
 # ---------------------------------------------------------------- Kampfring
 

@@ -2,6 +2,7 @@ extends Node3D
 
 const Roster = preload("res://roster.gd")
 const Fx = preload("res://fx.gd")
+const LabUi = preload("res://ui_theme.gd")
 const CharRig = preload("res://char_rig.gd")
 
 # Startup, active, recovery, damage, hit stop.
@@ -59,6 +60,7 @@ var spectating := false
 var replay_delay := 0
 var selector := OptionButton.new()
 var watch := Button.new()
+var lab_bar: Array = []          # Bedienelemente, F3 blendet sie aus
 var mora: Node3D
 var ren: Node3D
 var rival: Node3D
@@ -197,11 +199,21 @@ func _ready() -> void:
 	speedlines = Fx.add_speedlines(overlay)
 	hud.lab = self
 	overlay.add_child(hud)
-	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	LabUi.set_color_blind(int(hud.profile.data.cb) > 0)
+	hud.fit()
+	var column := VBoxContainer.new()      # Bedienleiste unten rechts, F3 blendet sie aus
+	overlay.add_child(column)
+	lab_bar.append(column)
+	column.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	column.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	column.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	column.offset_right = -24.0
+	column.offset_bottom = -20.0
+	column.alignment = BoxContainer.ALIGNMENT_END
+	column.add_theme_constant_override("separation", 8)
 	var controls := HBoxContainer.new()
-	overlay.add_child(controls)
-	controls.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	controls.position = Vector2(816, 616)
+	controls.alignment = BoxContainer.ALIGNMENT_END
+	controls.add_theme_constant_override("separation", 8)
 	controls.add_child(selector)
 	for title in ["Kombo", "Abwehr", "Duell", "Sturmduell", "Survival", "Free-for-All"]:
 		selector.add_item(title)
@@ -210,15 +222,21 @@ func _ready() -> void:
 	watch.pressed.connect(toggle_watch)
 	var trainer := Button.new()
 	trainer.text = "Kombo-Trainer"
-	trainer.position = Vector2(816, 568)
+	trainer.size_flags_horizontal = Control.SIZE_SHRINK_END
 	trainer.focus_mode = Control.FOCUS_NONE
 	trainer.pressed.connect(func() -> void:
 		load("res://royale.gd").training_request = true
 		get_tree().change_scene_to_file("res://royale.tscn"))
-	overlay.add_child(trainer)
+	column.add_child(trainer)
+	column.add_child(controls)
 	var roster_bar := HBoxContainer.new()
 	overlay.add_child(roster_bar)
-	roster_bar.position = Vector2(902, 18)
+	lab_bar.append(roster_bar)
+	roster_bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	roster_bar.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	roster_bar.offset_right = -24.0
+	roster_bar.offset_top = 18.0
+	roster_bar.add_theme_constant_override("separation", 8)
 	for entry in Roster.CHARS:
 		char_select.add_item(entry)
 		enemy_select.add_item(entry)
@@ -227,7 +245,13 @@ func _ready() -> void:
 	char_select.item_selected.connect(select_character)
 	enemy_select.item_selected.connect(select_enemy)
 	roster_bar.add_child(char_select)
+	var versus := Label.new()
+	versus.text = "VS"
+	versus.add_theme_font_override("font", LabUi.GAME_FONT)
+	roster_bar.add_child(versus)
 	roster_bar.add_child(enemy_select)
+	for button in [selector, watch, trainer, char_select, enemy_select]:
+		LabUi.pill(button, 14, LabUi.CRIMSON if button == enemy_select else LabUi.CYAN_HI)
 	reset_lab()
 	if "--demo" in OS.get_cmdline_user_args():
 		toggle_watch()
@@ -637,6 +661,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_SHIFT: queue("Dash")
 		KEY_F1: hud.help = not hud.help
 		KEY_F2: toggle_watch()
+		KEY_F3:
+			for part in lab_bar:
+				part.visible = not part.visible
 		KEY_Q:
 			if mode == Mode.MELEE and reserve.hp > 0 and move.is_empty() and freeze == 0:
 				exchange_target()
