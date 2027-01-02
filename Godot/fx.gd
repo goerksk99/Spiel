@@ -3,6 +3,8 @@ extends RefCounted
 # NEON BREAKERS – gemeinsame visuelle Effekte (Environment, Vignette, Partikel).
 
 const TOON = preload("res://toon.gdshader")
+const ROYALE_TOON = preload("res://royale_toon.gdshader")
+const FOOT_RING = preload("res://foot_ring.gdshader")
 const VIGNETTE = preload("res://vignette.gdshader")
 const OUTLINE = preload("res://outline.gdshader")
 const SPEEDLINES = preload("res://speedlines.gdshader")
@@ -20,14 +22,48 @@ static func outline_material() -> ShaderMaterial:
 
 static func toon_material(color: Color, emission := 0.0, rim_strength := 0.35, rim_color := Color("#73f7e0"), outline := true) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
-	mat.shader = TOON
+	mat.shader = ROYALE_TOON
 	mat.set_shader_parameter("ink", color)
 	mat.set_shader_parameter("emission", emission)
 	mat.set_shader_parameter("rim_strength", rim_strength)
 	mat.set_shader_parameter("rim_color", rim_color)
+	mat.set_shader_parameter("use_texture", false)
 	if outline:
 		mat.next_pass = outline_material()
 	return mat
+
+static func toon_textured_material(color: Color, texture: Texture2D, emission := 0.0, rim_strength := 0.5, rim_color := Color("#73f7e0"), outline := true) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = ROYALE_TOON
+	mat.set_shader_parameter("ink", color)
+	mat.set_shader_parameter("rim_color", rim_color)
+	mat.set_shader_parameter("rim_strength", rim_strength)
+	mat.set_shader_parameter("emission", emission)
+	if texture != null:
+		mat.set_shader_parameter("use_texture", true)
+		mat.set_shader_parameter("albedo_tex", texture)
+	else:
+		mat.set_shader_parameter("use_texture", false)
+	if outline:
+		mat.next_pass = outline_material()
+	return mat
+
+static func foot_ring(rig: Node3D, color: Color, diameter := 1.55) -> MeshInstance3D:
+	var quad := QuadMesh.new()
+	quad.size = Vector2(diameter, diameter)
+	var mat := ShaderMaterial.new()
+	mat.shader = FOOT_RING
+	mat.set_shader_parameter("tint", color)
+	mat.set_shader_parameter("pulse", 0.6)
+	var node := MeshInstance3D.new()
+	node.name = "FootRing"
+	node.mesh = quad
+	node.material_override = mat
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.rotation.x = -PI / 2.0
+	node.position = Vector3(0.0, 0.035, 0.0)
+	rig.add_child(node)
+	return node
 
 static func add_speedlines(overlay: CanvasLayer) -> ColorRect:
 	var rect := ColorRect.new()
@@ -44,10 +80,10 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	var env := Environment.new()
 	# Nachthimmel mit Verlauf
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color("#12224a")
-	sky_mat.sky_horizon_color = Color("#c2739a")
-	sky_mat.ground_bottom_color = Color("#0c1018")
-	sky_mat.ground_horizon_color = Color("#8a527a")
+	sky_mat.sky_top_color = Color("#13204b")
+	sky_mat.sky_horizon_color = Color("#f08f7e")
+	sky_mat.ground_bottom_color = Color("#0d1018")
+	sky_mat.ground_horizon_color = Color("#8a5872")
 	sky_mat.sun_angle_max = 2.0
 	sky_mat.sun_curve = 0.2
 	var sky := Sky.new()
@@ -95,9 +131,9 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	# Mond-Key-Licht mit echten Schatten
 	var key := DirectionalLight3D.new()
 	key.name = "MoonKey"
-	key.rotation_degrees = Vector3(-52.0, 150.0, 0.0)
-	key.light_color = Color("#f0e4ff")
-	key.light_energy = 1.35
+	key.rotation_degrees = Vector3(-48.0, 140.0, 0.0)
+	key.light_color = Color("#ffe2c2")
+	key.light_energy = 1.5
 	key.shadow_enabled = true
 	key.shadow_blur = 1.4
 	key.directional_shadow_max_distance = 55.0
@@ -105,9 +141,9 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	# Warmes Gegenlicht (Torfackeln)
 	var fill := DirectionalLight3D.new()
 	fill.name = "TorchFill"
-	fill.rotation_degrees = Vector3(-28.0, -34.0, 0.0)
-	fill.light_color = Color("#ffb07a")
-	fill.light_energy = 0.22
+	fill.rotation_degrees = Vector3(-30.0, -40.0, 0.0)
+	fill.light_color = Color("#8fc6ff")
+	fill.light_energy = 0.5
 	fill.shadow_enabled = false
 	parent.add_child(fill)
 	return world_env

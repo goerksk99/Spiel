@@ -7,6 +7,11 @@ extends RefCounted
 
 const Fx = preload("res://fx.gd")
 const OUTLINE = preload("res://outline.gdshader")
+const AnimFSM = preload("res://anim_fsm.gd")
+const FSM_CLIPS := {
+	"idle": "Idle", "walk": "Run", "dash": "Dash", "jab": "Jab", "cross": "Cross",
+	"heavy": "Heavy", "kick": "Kick", "throw": "Throw", "block": "Block", "hit": "Hit", "downed": "Down"
+}
 
 const MODELS := {
 	"Kai": "res://models/vroid/Kai.vrm.glb",
@@ -50,10 +55,7 @@ static func build(char_key: String, color: Color) -> Node3D:
 	scene.name = "Model"
 	wrapper.add_child(scene)
 	scene.scale = Vector3.ONE * 1.02
-	# Anime-Outline über next_pass, Materialien bleiben texturiert/unshaded wie aus VRoid
-	var outline := ShaderMaterial.new()
-	outline.shader = OUTLINE
-	outline.set_shader_parameter("thickness", 0.008)
+	# Einheitlicher Kritika-Toon-Shader für alle VRoid-Flächen (Textur + Cel-Bänder + Rim + Outline)
 	for node in scene.find_children("*", "MeshInstance3D", true, false):
 		var mi: MeshInstance3D = node
 		if mi.mesh == null:
@@ -61,8 +63,12 @@ static func build(char_key: String, color: Color) -> Node3D:
 		for s in range(mi.mesh.get_surface_count()):
 			var mat = mi.mesh.surface_get_material(s)
 			if mat is StandardMaterial3D:
-				var copy: StandardMaterial3D = mat.duplicate()
-				copy.next_pass = outline
+				var tex: Texture2D = mat.albedo_texture
+				var copy := Fx.toon_textured_material(Color(1, 1, 1), tex, 0.0, 0.42, color.lightened(0.25), false)
+				var outl := ShaderMaterial.new()
+				outl.shader = OUTLINE
+				outl.set_shader_parameter("thickness", 0.007)
+				copy.next_pass = outl
 				mi.set_surface_override_material(s, copy)
 	# Skelett + Hand-Anker für Loot-Waffen
 	var sk: Skeleton3D = scene.find_child("Skeleton3D", true, false)
@@ -95,25 +101,15 @@ static func build(char_key: String, color: Color) -> Node3D:
 			cache.parent_inv[bone_name2] = parent_basis.inverse()
 			cache.parent_basis[bone_name2] = parent_basis
 		wrapper.set_meta("vroid_cache", cache)
-		_setup_animations(wrapper)
-	# Leuchtender Team-Fußring
-	var foot := TorusMesh.new()
-	foot.inner_radius = 0.46
-	foot.outer_radius = 0.56
-	foot.rings = 20
-	foot.ring_segments = 6
-	var foot_part := MeshInstance3D.new()
-	foot_part.name = "FootRing"
-	foot_part.mesh = foot
-	foot_part.material_override = Fx.toon_material(color, 0.85, 0.15, color.lightened(0.3), false)
-	wrapper.add_child(foot_part)
-	foot_part.position = Vector3(0, 0.045, 0)
+		_setup_animations(wrapper, scene)
+	# Dünner, halbtransparenter Team-Ring mit Puls
+	Fx.foot_ring(wrapper, color, 1.45)
 	Fx.add_blob_shadow(wrapper, 0.62)
 	return wrapper
 
 # Lädt die in Blender gebackenen Clips (Kai_anims.glb) und hängt sie als
 # AnimationPlayer an den Wrapper; Track-Pfade werden auf das Modell-Skelett umgeschrieben.
-static func _setup_animations(wrapper: Node3D) -> void:
+static func _setup_animations(wrapper: Node3D, model: Node3D) -> void:
 	if not ResourceLoader.exists(ANIM_SOURCE):
 		return
 	var packed = load(ANIM_SOURCE)
@@ -140,10 +136,11 @@ static func _setup_animations(wrapper: Node3D) -> void:
 	src.free()
 	var ap := AnimationPlayer.new()
 	ap.name = "VroidAnim"
-	wrapper.add_child(ap)
-	ap.root_node = NodePath("../Model")
+	model.add_child(ap)
+	ap.root_node = NodePath("..")
 	ap.add_animation_library("", lib)
 	wrapper.set_meta("vroid_anim_player", ap)
+	AnimFSM.attach(wrapper, model, ap, FSM_CLIPS)
 
 static func _clip_name_for(state: String) -> String:
 	match state:
@@ -167,23 +164,27 @@ static func _clip_name_for(state: String) -> String:
 	return "Idle"
 
 static func _animate_with_clips(wrapper: Node3D, ap: AnimationPlayer, state: String, t: float, frame: int) -> void:
-	var clip := _clip_name_for(state)
-	var prev_state: String = String(wrapper.get_meta("vroid_clip_state", ""))
-	var looping: bool = clip in ANIM_LOOPS
-	if looping:
-		if prev_state != clip:
-			ap.play(clip)
-			ap.speed_scale = 1.15 if clip == "Run" else 1.0
-		wrapper.set_meta("vroid_clip_state", clip)
-	else:
-		ap.play(clip)
-		ap.speed_scale = 1.0
-		var target_t := 0.0
-		if state.begins_with("move:"):
-			target_t = clampf(float(frame) / 60.0, 0.0, ap.current_animation_length)
-		ap.seek(target_t, true)
-		ap.pause()
-		wrapper.set_meta("vroid_clip_state", clip)
+	# AnimationTree-StateMachine mit Blend-Übergängen
+	var fsm_state := ""
+	match _clip_name_for(state):
+		"Idle": fsm_state = "idle"
+		"Run": fsm_state = "walk"
+		"Block": fsm_state = "block"
+		"Hit": fsm_state = "hit"
+		"Down": fsm_state = "downed"
+		"Dash": fsm_state = "dash"
+		"Jab": fsm_state = "jab"
+		"Cross": fsm_state = "cross"
+		"Heavy": fsm_state = "heavy"
+		"Kick": fsm_state = "kick"
+		"Throw": fsm_state = "throw"
+		_: fsm_state = "idle"
+	var prev_fsm := String(wrapper.get_meta("vroid_fsm_state", ""))
+	var prev_frame := int(wrapper.get_meta("vroid_fsm_frame", -1))
+	var restart: bool = fsm_state != prev_fsm or (state.begins_with("move:") and frame <= prev_frame)
+	wrapper.set_meta("vroid_fsm_state", fsm_state)
+	wrapper.set_meta("vroid_fsm_frame", frame)
+	AnimFSM.play(wrapper, fsm_state, restart)
 	var lunge := 0.0
 	var bob := 0.0
 	if state.begins_with("move:"):

@@ -74,18 +74,62 @@ for i in range(N_STONES):
         moss = [(x + random.randint(-3, 3), y + random.randint(-3, 3)) for x, y in pts]
         ad.polygon(moss, fill=(52, 94, 58))
 
-# --- Zentraler Steinring mit eingelassenem Emblem
-ad.ellipse([C - 4.6 * PX, C - 4.6 * PX, C + 4.6 * PX, C + 4.6 * PX], fill=(96, 90, 82))
-ad.ellipse([C - 4.1 * PX, C - 4.1 * PX, C + 4.1 * PX, C + 4.1 * PX], fill=(84, 78, 72))
+# --- Abgesetzter Kampfring: Steinband + Holzplanken in der Mitte
+ad.ellipse([C - 5.25 * PX, C - 5.25 * PX, C + 5.25 * PX, C + 5.25 * PX], fill=(96, 92, 88))
+for i in range(24):
+    a0 = math.tau * i / 24.0
+    a1 = math.tau * (i + 0.92) / 24.0
+    pts = []
+    for k in range(4):
+        a = a0 + (a1 - a0) * k / 3
+        pts.append(w2p(math.cos(a) * 5.15, math.sin(a) * 5.15))
+    for k in range(4):
+        a = a1 - (a1 - a0) * k / 3
+        pts.append(w2p(math.cos(a) * 4.35, math.sin(a) * 4.35))
+    ad.polygon(pts, fill=random.choice([(112, 108, 102), (98, 94, 90), (120, 114, 104)]))
+# Holzplanken (konzentrische Ringe + radiale Fugen)
+wood = [(122, 86, 52), (106, 74, 45), (134, 96, 58), (98, 68, 42)]
+radii = [4.35, 3.62, 2.9, 2.18, 1.46, 0.74, 0.0]
+for idx in range(len(radii) - 1):
+    r_o, r_i = radii[idx], radii[idx + 1]
+    base = wood[idx % len(wood)]
+    ad.ellipse([C - r_o * PX, C - r_o * PX, C + r_o * PX, C + r_o * PX], fill=base)
+    if idx > 0:
+        ad.ellipse([C - r_i * PX, C - r_i * PX, C + r_i * PX, C + r_i * PX], outline=(58, 40, 26), width=3)
+for i in range(20):
+    a = math.tau * i / 20.0 + (0.08 if i % 2 == 0 else 0.0)
+    x0, y0 = w2p(math.cos(a) * 0.8, math.sin(a) * 0.8)
+    x1, y1 = w2p(math.cos(a) * 4.3, math.sin(a) * 4.3)
+    ad.line([(x0, y0), (x1, y1)], fill=(66, 46, 30), width=3)
+# Steinband-Akzente + glühende Runen im Ring
+ad.ellipse([C - 5.25 * PX, C - 5.25 * PX, C + 5.25 * PX, C + 5.25 * PX], outline=(150, 140, 124), width=5)
+ad.ellipse([C - 4.35 * PX, C - 4.35 * PX, C + 4.35 * PX, C + 4.35 * PX], outline=(52, 46, 42), width=6)
+ed.ellipse([C - 5.2 * PX, C - 5.2 * PX, C + 5.2 * PX, C + 5.2 * PX], outline=(30, 110, 98), width=3)
+for i in range(16):
+    a = math.tau * i / 16.0
+    x0, y0 = w2p(math.cos(a) * 4.55, math.sin(a) * 4.55)
+    x1, y1 = w2p(math.cos(a) * 5.05, math.sin(a) * 5.05)
+    ed.line([(x0, y0), (x1, y1)], fill=(120, 220, 200), width=3)
+# Zentrales Emblem (dezent)
 for i in range(8):
     a = math.tau * i / 8.0
-    x0, y0 = w2p(math.cos(a) * 1.0, math.sin(a) * 1.0)
-    x1, y1 = w2p(math.cos(a) * 4.0, math.sin(a) * 4.0)
-    ad.line([(x0, y0), (x1, y1)], fill=(60, 56, 52), width=4)
-    ed.line([(x0, y0), (x1, y1)], fill=(28, 70, 64), width=3)
-ad.ellipse([C - 2.0 * PX, C - 2.0 * PX, C + 2.0 * PX, C + 2.0 * PX], outline=(60, 56, 52), width=5)
-ed.ellipse([C - 2.0 * PX, C - 2.0 * PX, C + 2.0 * PX, C + 2.0 * PX], outline=(36, 96, 84), width=4)
-# glühende Adern im Ring
+    x0, y0 = w2p(math.cos(a) * 0.7, math.sin(a) * 0.7)
+    x1, y1 = w2p(math.cos(a) * 3.4, math.sin(a) * 3.4)
+    ad.line([(x0, y0), (x1, y1)], fill=(58, 40, 28), width=4)
+    ed.line([(x0, y0), (x1, y1)], fill=(28, 66, 58), width=3)
+ad.ellipse([C - 1.5 * PX, C - 1.5 * PX, C + 1.5 * PX, C + 1.5 * PX], outline=(58, 40, 28), width=5)
+# Risse im Boden
+for i in range(26):
+    ang = random.uniform(0, math.tau)
+    rad = random.uniform(5.5, 18.5)
+    x, y = math.cos(ang) * rad, math.sin(ang) * rad
+    segs = random.randint(2, 4)
+    for _ in range(segs):
+        nx = x + random.uniform(-1.2, 1.2)
+        ny = y + random.uniform(-1.2, 1.2)
+        ad.line([w2p(x, y), w2p(nx, ny)], fill=(30, 26, 22), width=2)
+        x, y = nx, ny
+# glühende Adern im Grenzring
 for i in range(24):
     a = math.tau * i / 24.0 + 0.1
     x0, y0 = w2p(math.cos(a) * 19.55, math.sin(a) * 19.55)

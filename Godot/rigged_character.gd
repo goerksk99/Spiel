@@ -5,8 +5,15 @@ extends RefCounted
 # und den AnimationPlayer. Siehe Godot/models/rigged/README.md.
 
 const Fx = preload("res://fx.gd")
-const TOON_SKINNED = preload("res://toon_skinned.gdshader")
 const OUTLINE = preload("res://outline.gdshader")
+const AnimFSM = preload("res://anim_fsm.gd")
+
+const FSM_CLIPS := {
+	"idle": "Unarmed_Idle", "walk": "Running_A", "dash": "Dodge_Forward",
+	"jab": "Unarmed_Melee_Attack_Punch_A", "cross": "Unarmed_Melee_Attack_Punch_B",
+	"heavy": "2H_Melee_Attack_Chop", "kick": "Unarmed_Melee_Attack_Kick",
+	"throw": "Throw", "block": "Blocking", "hit": "Hit_A", "downed": "Lie_Idle"
+}
 
 const MODELS := {
 	"Kai": "Barbarian",
@@ -50,18 +57,12 @@ static func build(char_key: String, color: Color) -> Node3D:
 				var source := mi.mesh.surface_get_material(surf)
 				if source is StandardMaterial3D and source.albedo_texture != null:
 					texture = source.albedo_texture
-	# Toon-Textur-Material + Anime-Outline
-	var material := ShaderMaterial.new()
-	material.shader = TOON_SKINNED
-	if texture != null:
-		material.set_shader_parameter("albedo_tex", texture)
-	var tint := Color(1, 1, 1, 1).lerp(color, 0.10)
-	material.set_shader_parameter("tint", tint)
-	material.set_shader_parameter("rim_color", color.lightened(0.35))
-	material.set_shader_parameter("rim_strength", 0.32)
+	# Einheitlicher Kritika-Toon (royale_toon.gdshader) + dunkle Outline + Rim in Charakterfarbe
+	var tint := Color(1, 1, 1, 1).lerp(color, 0.08)
+	var material := Fx.toon_textured_material(tint, texture, 0.0, 0.5, color.lightened(0.35), false)
 	var outline := ShaderMaterial.new()
 	outline.shader = OUTLINE
-	outline.set_shader_parameter("thickness", 0.045)
+	outline.set_shader_parameter("thickness", 0.035)
 	material.next_pass = outline
 	for mesh_node in scene.find_children("*", "MeshInstance3D", true, false):
 		var mi2: MeshInstance3D = mesh_node
@@ -96,6 +97,7 @@ static func build(char_key: String, color: Color) -> Node3D:
 				if animation != null:
 					animation.loop_mode = Animation.LOOP_LINEAR
 		wrapper.set_meta("anim_player", anim)
+		AnimFSM.attach(wrapper, scene, anim, FSM_CLIPS)
 	# Hand-Bone-Attachments für Waffen
 	var skeleton: Skeleton3D = scene.find_child("Skeleton3D", true, false)
 	if skeleton == null:
@@ -116,36 +118,17 @@ static func build(char_key: String, color: Color) -> Node3D:
 			grip.name = "Grip"
 			grip.position = Vector3(0, 0.05, 0.02)
 			attach.add_child(grip)
-	# Leuchtender Team-Fußring (wie bei den prozeduralen Rigs)
-	var foot := TorusMesh.new()
-	foot.inner_radius = 0.50
-	foot.outer_radius = 0.62
-	foot.rings = 20
-	foot.ring_segments = 6
-	var foot_part := MeshInstance3D.new()
-	foot_part.name = "FootRing"
-	foot_part.mesh = foot
-	foot_part.material_override = Fx.toon_material(color, 0.85, 0.15, color.lightened(0.3), false)
-	wrapper.add_child(foot_part)
-	foot_part.position = Vector3(0, 0.045, 0)
+	# Dünner, halbtransparenter Team-Ring mit Puls
+	Fx.foot_ring(wrapper, color, 1.55)
 	Fx.add_blob_shadow(wrapper, 0.66)
 	return wrapper
 
 static func play(wrapper: Node3D, state: String, clip: String, speed := 1.0) -> void:
-	if String(wrapper.get_meta("anim_state", "")) == state:
-		var current: AnimationPlayer = wrapper.get_meta("anim_player", null)
-		if current != null:
-			current.speed_scale = speed
-		return
-	wrapper.set_meta("anim_state", state)
-	var anim: AnimationPlayer = wrapper.get_meta("anim_player", null)
-	if anim == null:
-		return
-	anim.speed_scale = speed
-	if anim.has_animation(clip):
-		anim.play(clip, 0.08)
-	elif anim.has_animation("Idle"):
-		anim.play("Idle", 0.08)
+	# Übergänge laufen über die AnimationTree-StateMachine (Blend ~0.1 s).
+	var prev := String(wrapper.get_meta("last_raw_state", ""))
+	var restart := state == prev and state.begins_with("move:")
+	wrapper.set_meta("last_raw_state", state)
+	AnimFSM.play(wrapper, state, restart)
 
 static func find_weapon_anchor(wrapper: Node3D, right := true) -> Node3D:
 	var name := "RightGlove" if right else "LeftGlove"

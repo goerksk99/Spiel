@@ -92,6 +92,7 @@ var camera_heading := Vector3(0, 0, 1)
 var cam_distance := 6.6
 var cam_look := Vector3(0, 1.15, 0)
 var hud = RoyaleHUD.new()
+var menu_bar: HBoxContainer
 var mode_select := OptionButton.new()
 var char_select := OptionButton.new()
 var restart_btn := Button.new()
@@ -178,7 +179,9 @@ func _ready() -> void:
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var bar := HBoxContainer.new()
 	overlay.add_child(bar)
-	bar.position = Vector2(24, 292)
+	bar.position = Vector2(24, 136)
+	bar.visible = false
+	menu_bar = bar
 	for title in ["Solo (12)", "Duos (6x2)", "Trios (4x3)"]:
 		mode_select.add_item(title)
 	mode_select.select(0)
@@ -247,6 +250,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_G: cmd = "throw"
 			KEY_P: cmd = "overdrive"
 			KEY_T: cmd = "relay"
+			KEY_TAB:
+				menu_bar.visible = not menu_bar.visible
 			KEY_ESCAPE:
 				_leave_net()
 				get_tree().change_scene_to_file("res://menu.tscn")
@@ -266,6 +271,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_G: queue("throw")
 		KEY_P: queue("overdrive")
 		KEY_T: queue("relay")
+		KEY_TAB: menu_bar.visible = not menu_bar.visible
 		KEY_R: start_match()
 		KEY_ESCAPE:
 			_leave_net()
@@ -758,71 +764,129 @@ func ring_disc(radius: float, height: float, y: float, color: Color) -> MeshInst
 	return solid(self, mesh, Vector3(0, y, 0), color)
 
 func make_tree(at: Vector3, s: float, variant: int) -> void:
-	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.22
-	trunk.bottom_radius = 0.42
-	trunk.height = 3.2
-	trunk.radial_segments = 8
-	var tpart := solid(self, trunk, at + Vector3.UP * (1.6 * s), Color("#5a4032") if variant % 2 == 0 else Color("#4c372b"))
-	tpart.scale = Vector3(s, s, s)
+	# Stilisierter, kantiger Baum: gebogener Stamm aus 3 Segmenten, Äste,
+	# mehrstufige asymetrische Krone aus 5–6-seitigen Kegeln (kein Kugel-Look).
+	var trunk_col := Color("#5a4032") if variant % 2 == 0 else Color("#4c372b")
+	var bend := (0.17 if variant % 2 == 0 else -0.15) * s
+	var seg_h := 1.3 * s
+	for i in range(3):
+		var cm := CylinderMesh.new()
+		cm.top_radius = (0.24 - float(i) * 0.05) * s
+		cm.bottom_radius = (0.40 - float(i) * 0.07) * s
+		cm.height = seg_h
+		cm.radial_segments = 6
+		cm.rings = 1
+		var part := solid(self, cm, at + Vector3(bend * float(i), seg_h * (0.5 + float(i)), (float(i) * 0.08 if variant % 2 == 0 else -float(i) * 0.08)), trunk_col.darkened(float(i) * 0.06))
+		part.rotation.z = (-0.12 if variant % 2 == 0 else 0.12) * (1.0 - float(i) * 0.3)
+	for k in range(2):
+		var ang := float(variant + k) * 1.9
+		var branch := CylinderMesh.new()
+		branch.top_radius = 0.05 * s
+		branch.bottom_radius = 0.12 * s
+		branch.height = 1.5 * s
+		branch.radial_segments = 5
+		branch.rings = 1
+		var bp := solid(self, branch, at + Vector3(bend * 1.4 + cos(ang) * 0.55 * s, 2.5 * s + float(k) * 0.55 * s, sin(ang) * 0.55 * s), trunk_col.darkened(0.08))
+		bp.rotation = Vector3(sin(ang) * 0.95, 0, -cos(ang) * 0.95)
+	# Wurzeln
 	for k in range(3):
-		var a := TAU * float(k) / 3.0 + float(variant) * 0.7
+		var ra := TAU * float(k) / 3.0 + float(variant) * 0.7
 		var root_mesh := BoxMesh.new()
-		root_mesh.size = Vector3(0.16, 0.22, 0.5)
-		var root_part := solid(self, root_mesh, at + Vector3(cos(a) * 0.35 * s, 0.12, sin(a) * 0.35 * s), Color("#4a362b"))
-		root_part.rotation.y = -a
+		root_mesh.size = Vector3(0.16, 0.22, 0.55)
+		var root_part := solid(self, root_mesh, at + Vector3(cos(ra) * 0.38 * s, 0.12, sin(ra) * 0.38 * s), Color("#4a362b"))
+		root_part.rotation.y = -ra
 		root_part.scale = Vector3(s, s, s)
+	# Farbpaletten: grün / türkis / sakura
 	var leaves: Array = [Color("#2f7a4a"), Color("#3f9a58"), Color("#256a45")]
 	if variant % 3 == 1:
 		leaves = [Color("#c46a92"), Color("#ff9ec7"), Color("#a8557c")]
 	elif variant % 3 == 2:
 		leaves = [Color("#3f8f6a"), Color("#59c5a0"), Color("#2f7f6a")]
-	var base_y := 3.1 * s
-	for k in range(4):
-		var ang := float(k) * 1.7 + float(variant)
-		var off := Vector3(cos(ang) * 0.9 * s, 0, sin(ang) * 0.9 * s) if k > 0 else Vector3.ZERO
-		var sph := SphereMesh.new()
-		var r := (1.7 - float(k) * 0.18) * s
-		sph.radius = r
-		sph.height = r * 1.75
-		sph.radial_segments = 10
-		sph.rings = 6
-		var c: Color = leaves[k % leaves.size()]
-		var leaf := solid(self, sph, at + Vector3(off.x, base_y + (0.5 + float(k) * 0.42) * s, off.z), c)
-		leaf.scale = Vector3(1.0, 0.82, 1.0)
-	var top := SphereMesh.new()
-	top.radius = 1.15 * s
-	top.height = 2.0 * s
-	top.radial_segments = 10
-	top.rings = 6
-	solid(self, top, at + Vector3(0.2 * s, base_y + 2.2 * s, 0.1 * s), leaves[1])
+	# Mehrstufige, kantige Krone
+	var base_y := 3.0 * s
+	for k in range(6):
+		var cone := CylinderMesh.new()
+		var r := (1.85 - float(k) * 0.26) * s
+		cone.top_radius = 0.0
+		cone.bottom_radius = r
+		cone.height = (1.65 - float(k) * 0.14) * s
+		cone.radial_segments = 6
+		cone.rings = 1
+		var ang2 := float(k) * 2.1 + float(variant) * 0.8
+		var off := Vector3(cos(ang2) * 0.9 * s, 0, sin(ang2) * 0.9 * s) if k > 0 else Vector3.ZERO
+		var col: Color = leaves[k % leaves.size()]
+		var cpart := solid(self, cone, at + Vector3(bend * 1.5 + off.x, base_y + float(k) * 0.72 * s, off.z), col)
+		cpart.rotation.y = ang2 * 0.7
+		cpart.rotation.z = 0.09 * (1.0 if k % 2 == 0 else -1.0)
+		cpart.scale = Vector3(1.0, 0.92, 1.0) if k % 2 == 0 else Vector3(0.82, 1.0, 0.82)
+	# Hängende Laterne an manchen Bäumen
+	if variant % 4 == 0:
+		var la := float(variant) * 1.3
+		var lpos := at + Vector3(cos(la) * 1.25 * s, 2.35 * s, sin(la) * 1.25 * s)
+		neon_box(lpos + Vector3(0, 0.32, 0), Vector3(0.03, 0.55, 0.03), Color("#3b2a22"), 0.0)
+		var lantern := neon_box(lpos, Vector3(0.34, 0.46, 0.34), Color("#ffd48a"), 1.5)
+		lantern.material_override = Fx.toon_material(Color("#ffd48a"), 1.7, 0.1, Color("#ffca65"), false)
+		glow_sprite(lpos, Color(1.0, 0.78, 0.45, 0.5), 1.8)
 
 func make_rock(at: Vector3, s: float, variant: int) -> void:
-	var sph := SphereMesh.new()
-	sph.radius = 0.85 * s
-	sph.height = 1.1 * s
-	sph.radial_segments = 7
-	sph.rings = 4
-	var rock := solid(self, sph, at + Vector3(0, 0.3 * s, 0), Color("#6f7480") if variant % 2 == 0 else Color("#5d6270"))
-	rock.rotation = Vector3(0.2 * variant, float(variant), 0.15)
-	rock.scale = Vector3(1.0, 0.8, 0.9)
+	# Kantige Felsen aus 5-seitigen Säulen/Prismen
+	for k in range(2):
+		var cm := CylinderMesh.new()
+		cm.top_radius = (0.36 - float(k) * 0.12) * s
+		cm.bottom_radius = (0.68 - float(k) * 0.1) * s
+		cm.height = (1.15 - float(k) * 0.3) * s
+		cm.radial_segments = 5
+		cm.rings = 1
+		var rock := solid(self, cm, at + Vector3((float(k) - 0.5) * 0.55 * s, (0.55 - float(k) * 0.14) * s, (float(k) - 0.5) * 0.25 * s), Color("#6f7480") if (variant + k) % 2 == 0 else Color("#5d6270"))
+		rock.rotation = Vector3(0.16 * float(variant + k), float(variant) * 1.3 + float(k), 0.12 * float(k))
 	if variant % 3 == 0:
-		var moss := SphereMesh.new()
-		moss.radius = 0.55 * s
-		moss.height = 0.4 * s
-		moss.radial_segments = 7
-		moss.rings = 3
-		solid(self, moss, at + Vector3(0.1 * s, 0.78 * s, -0.05 * s), Color("#3e8a52"))
+		var moss := CylinderMesh.new()
+		moss.top_radius = 0.0
+		moss.bottom_radius = 0.42 * s
+		moss.height = 0.28 * s
+		moss.radial_segments = 5
+		solid(self, moss, at + Vector3(0.08 * s, 1.12 * s, -0.05 * s), Color("#3e8a52"))
 
 func make_bush(at: Vector3, s: float, variant: int) -> void:
+	# Spitze, kantige Büsche (Kegel-Cluster)
 	var cols := [Color("#2f7a4a"), Color("#3f9a58"), Color("#4fb36a")]
 	for k in range(3):
-		var sph := SphereMesh.new()
-		sph.radius = (0.55 - float(k) * 0.1) * s
-		sph.height = sph.radius * 1.6
-		sph.radial_segments = 8
-		sph.rings = 4
-		solid(self, sph, at + Vector3((float(k) - 1.0) * 0.35 * s, 0.35 * s + float(k) * 0.1 * s, (float(k) - 1.0) * 0.15 * s), cols[(variant + k) % cols.size()])
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.0
+		cone.bottom_radius = (0.55 - float(k) * 0.08) * s
+		cone.height = (0.95 - float(k) * 0.12) * s
+		cone.radial_segments = 5
+		cone.rings = 1
+		var part := solid(self, cone, at + Vector3((float(k) - 1.0) * 0.38 * s, (0.48 - float(k) * 0.05) * s, (float(k) - 1.0) * 0.16 * s), cols[(variant + k) % cols.size()])
+		part.rotation.y = float(k) * 1.1 + float(variant)
+
+func make_mountains() -> void:
+	# Ferne Gebirgs-Silhouette rund um die Arena
+	var cols := [Color("#2b3158"), Color("#343a66"), Color("#3d3f70"), Color("#2f2b54")]
+	for i in range(16):
+		var a := TAU * float(i) / 16.0 + 0.13
+		var r := 62.0 + float((i * 7) % 5) * 4.0
+		var h := 16.0 + float((i * 11) % 7) * 3.6
+		var rad := 13.0 + float((i * 5) % 4) * 3.4
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.0
+		cm.bottom_radius = rad
+		cm.height = h
+		cm.radial_segments = 5 + (i % 2)
+		cm.rings = 1
+		var m := solid(self, cm, Vector3(cos(a) * r, h * 0.5 - 1.0, sin(a) * r), cols[i % cols.size()])
+		m.rotation.y = float(i) * 0.6
+		m.material_override = Fx.toon_material(cols[i % cols.size()], 0.12, 0.25, Color("#ff9e8a"), false)
+		# Schnee-/Lichtspitze
+		var cap := CylinderMesh.new()
+		cap.top_radius = 0.0
+		cap.bottom_radius = rad * 0.36
+		cap.height = h * 0.3
+		cap.radial_segments = 5 + (i % 2)
+		cap.rings = 1
+		var c := solid(self, cap, Vector3(cos(a) * r, h - 1.0 - h * 0.15, sin(a) * r), Color("#e9d7e8"))
+		c.rotation.y = float(i) * 0.6
+		c.material_override = Fx.toon_material(Color("#e9d7e8"), 0.35, 0.4, Color("#ffb4a0"), false)
 
 func make_lantern(at: Vector3) -> void:
 	box(self, at + Vector3(0, 0.22, 0), Vector3(0.8, 0.44, 0.8), Color("#5c5f6b"))
@@ -1023,6 +1087,10 @@ func build_arena() -> void:
 	make_floating_island(Vector3(-29, 12.0, -16), 1.4, 3)
 	make_floating_island(Vector3(28, 13.0, -20), 1.5, 4)
 	make_floating_island(Vector3(4, 19.0, -48), 1.6, 5)
+	# --- Ferne Gebirgs-Silhouette + Hintergrund-Torii
+	make_mountains()
+	make_torii(Vector3(-27.0, 0, -42.0))
+	make_torii(Vector3(27.0, 0, -42.0))
 	# --- Steinlaternen am Rand
 	for i in range(6):
 		var la := TAU * float(i) / 6.0 + PI / 6.0
@@ -1099,26 +1167,30 @@ func build_arena() -> void:
 	# --- Glühwürmchen + Pollen
 	Fx.ambient_motes(self, Color("#d8ff9a"), 44, 8.0, 18.0)
 	Fx.ambient_motes(self, Color("#ffb7d8"), 26, 10.0, 16.0)
-	# --- Fallende Blütenblätter
-	var petals := CPUParticles3D.new()
-	petals.amount = 46
+	# --- Fallende Kirschblüten (GPUParticles3D)
+	var petals := GPUParticles3D.new()
+	petals.name = "SakuraPetals"
+	petals.amount = 90
 	petals.lifetime = 9.0
 	petals.preprocess = 6.0
-	petals.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	petals.emission_box_extents = Vector3(19.0, 4.5, 19.0)
-	petals.direction = Vector3(0.25, -1.0, 0.15)
-	petals.spread = 25.0
-	petals.initial_velocity_min = 0.35
-	petals.initial_velocity_max = 0.85
-	petals.gravity = Vector3(0.15, -0.25, 0.05)
-	petals.angular_velocity_min = -70.0
-	petals.angular_velocity_max = 70.0
-	petals.scale_amount_min = 0.5
-	petals.scale_amount_max = 1.0
+	petals.visibility_aabb = AABB(Vector3(-24, -3, -24), Vector3(48, 16, 48))
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(19.0, 4.5, 19.0)
+	pm.direction = Vector3(0.25, -1.0, 0.15)
+	pm.spread = 25.0
+	pm.initial_velocity_min = 0.35
+	pm.initial_velocity_max = 0.85
+	pm.gravity = Vector3(0.15, -0.25, 0.05)
+	pm.angular_velocity_min = -70.0
+	pm.angular_velocity_max = 70.0
+	pm.scale_min = 0.5
+	pm.scale_max = 1.0
+	petals.process_material = pm
 	var petal_mesh := BoxMesh.new()
-	petal_mesh.size = Vector3(0.14, 0.02, 0.09)
-	petal_mesh.material = Fx.toon_material(Color("#ffc4de"), 0.7, 0.0, Color("#ffc4de"), false)
-	petals.mesh = petal_mesh
+	petal_mesh.size = Vector3(0.16, 0.02, 0.1)
+	petal_mesh.material = Fx.toon_material(Color("#ffd0e6"), 0.8, 0.0, Color("#ffc4de"), false)
+	petals.draw_pass_1 = petal_mesh
 	add_child(petals)
 	petals.position = Vector3(0, 5.5, 0)
 
@@ -2049,7 +2121,8 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			attacker.stagger = maxf(float(attacker.stagger), 24.0 / 60.0)
 			attacker.move = ""
 			attacker.hit_ids = {}
-			attacker.freeze = 0.0
+			attacker.freeze = maxf(float(attacker.freeze), 0.06)
+			target.freeze = maxf(float(target.freeze), 0.06)
 			attacker.combo_hits = 0
 			attacker.combo_timer = 0.0
 			impact = 1.0
@@ -2170,7 +2243,10 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			opened_relay = true
 	if opened_relay and int(attacker.team) == int(player.team) and int(attacker.id) != int(player.id) and not bool(player.eliminated):
 		_notice("T — RELAY! (20 Flow)")
-	attacker.freeze = float(data[4]) / 60.0
+	var fin_now: bool = String(attacker.move) == String(Roster.CHARACTERS[String(attacker.char)].overdrive.finisher)
+	attacker.freeze = maxf(float(data[4]) / 60.0, 0.06 if (heavy or fin_now) else 0.0)
+	if heavy and kind not in ["rush", "multi"] and int(target.hp) > 0:
+		target.freeze = maxf(float(target.freeze), 0.045)
 	target.combo_hits = combo_hits + 1
 	target.combo_timer = 3.0
 	target.combo_team = attacker.team
@@ -2566,9 +2642,10 @@ func _update_visuals(delta: float) -> void:
 		var foot: Node3D = rig.find_child("FootRing", true, false)
 		if foot != null:
 			var od_active: bool = float(f.od_ticks) > 0.0
-			foot.material_override.set_shader_parameter("emission", (1.7 + 0.55 * sin(elapsed * 10.0 + float(f.id))) if od_active else 0.85)
-			var ring_scale := (1.07 + 0.05 * sin(elapsed * 9.0 + float(f.id))) if od_active else 1.0
-			foot.scale = Vector3(ring_scale, 1.0, ring_scale)
+			if foot.material_override is ShaderMaterial:
+				foot.material_override.set_shader_parameter("pulse", 1.9 if od_active else 0.6)
+			var ring_scale := (1.08 + 0.05 * sin(elapsed * 9.0 + float(f.id))) if od_active else 1.0
+			foot.scale = Vector3(ring_scale, ring_scale, 1.0)
 		f.weapon_node.visible = String(f.weapon) != ""
 	# Treffer-Blitz
 	flash.visible = impact > 0.01
