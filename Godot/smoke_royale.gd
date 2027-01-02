@@ -613,6 +613,14 @@ func run() -> void:
 	r.start_match()
 	advance(r, 5)
 	check("team_edge", r.hud.teal_of(r.player) != r.hud.teal_of(r.fighters[5]) and r.VroidChar.TEAM_OWN != r.VroidChar.TEAM_FOE)
+	# Jede Technik hat ein eigenes Symbol, Waffen ebenso
+	var icons_ok := true
+	for name in Roster.CHARS:
+		for key in ["1", "2", "3", "od"]:
+			icons_ok = icons_ok and r.hud.icon("%s_%s" % [name.to_lower(), key]) != null
+	for key in Roster.WEAPON_ORDER:
+		icons_ok = icons_ok and r.hud.icon("weapon_" + key) != null
+	check("skill_icons", icons_ok)
 	# 25) Tipps im Match: erscheinen, lassen sich weiterschalten und abstellen
 	r.profile.data.tips_left = 3
 	r.start_match()

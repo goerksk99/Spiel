@@ -137,7 +137,7 @@ func drive_dummy(f: Dictionary, delta: float) -> void:
 # ---------------------------------------------------------------- Fortschritt
 
 func observe(delta: float) -> void:
-	if not active:
+	if not active or (not r.training and r.elapsed < r.RoyaleHUD.coach_delay):
 		return
 	clock += delta
 	if not r.training and not counted and r.elapsed > 20.0:

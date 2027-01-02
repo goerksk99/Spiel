@@ -201,7 +201,7 @@ func _ready() -> void:
 	var controls := HBoxContainer.new()
 	overlay.add_child(controls)
 	controls.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	controls.position = Vector2(28, 600)
+	controls.position = Vector2(816, 616)
 	controls.add_child(selector)
 	for title in ["Kombo", "Abwehr", "Duell", "Sturmduell", "Survival", "Free-for-All"]:
 		selector.add_item(title)
@@ -210,7 +210,7 @@ func _ready() -> void:
 	watch.pressed.connect(toggle_watch)
 	var trainer := Button.new()
 	trainer.text = "Kombo-Trainer"
-	trainer.position = Vector2(28, 552)
+	trainer.position = Vector2(816, 568)
 	trainer.focus_mode = Control.FOCUS_NONE
 	trainer.pressed.connect(func() -> void:
 		load("res://royale.gd").training_request = true
@@ -218,7 +218,7 @@ func _ready() -> void:
 	overlay.add_child(trainer)
 	var roster_bar := HBoxContainer.new()
 	overlay.add_child(roster_bar)
-	roster_bar.position = Vector2(470, 24)
+	roster_bar.position = Vector2(902, 18)
 	for entry in Roster.CHARS:
 		char_select.add_item(entry)
 		enemy_select.add_item(entry)
