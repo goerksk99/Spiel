@@ -29,10 +29,18 @@ const TRACK := Ui.TRACK
 const ITEMS := [
 	{"id": "royale", "label": "BATTLE ROYALE", "sub": "SOLO / DUO / TRIO"},
 	{"id": "lab", "label": "COMBAT LAB", "sub": ""},
+	{"id": "trainer", "label": "KOMBO-TRAINER", "sub": ""},
 	{"id": "lobby", "label": "ONLINE LOBBY", "sub": ""},
 	{"id": "fighters", "label": "KÄMPFER", "sub": ""},
 	{"id": "settings", "label": "EINSTELLUNGEN", "sub": ""},
 	{"id": "quit", "label": "BEENDEN", "sub": ""}
+]
+const SETTINGS := [
+	{"id": "music", "label": "MUSIK"}, {"id": "sfx", "label": "SOUNDEFFEKTE"},
+	{"id": "full", "label": "VOLLBILD"}, {"id": "msaa", "label": "KANTENGLÄTTUNG"},
+	{"id": "detail", "label": "HOHE GRAFIKDETAILS"}, {"id": "scale", "label": "RENDERAUFLÖSUNG"},
+	{"id": "fps", "label": "FPS-ANZEIGE"}, {"id": "bench", "label": "LEISTUNGSTEST (25 s)"},
+	{"id": "help", "label": "STEUERUNG / HILFE"}
 ]
 const PORTRAITS := {
 	"Kai": preload("res://art/portraits/kai_bust.png"),
@@ -45,8 +53,8 @@ const PORTRAITS := {
 const BTN_X := 56.0
 const BTN_W := 238.0
 const BTN_SKEW := 8.0
-const BTN_Y0 := 214.0
-const BTN_GAP := 11.0
+const BTN_Y0 := 212.0
+const BTN_GAP := 9.0
 const TILE_W := 88.0
 const TILE_H := 92.0
 const TILE_GAP := 6.0
@@ -65,6 +73,10 @@ var hover_item := -1
 var hover_tile := -1
 var hover_arrow := 0
 var hover_row := -1
+var drag_row := -1                # Lautstärkeregler, der gerade gezogen wird
+var unmute := [0.7, 0.8]          # Lautstärken vor dem Stummschalten mit M
+var address := LineEdit.new()
+var own_ip := ""
 
 func _ready() -> void:
 	face.font_names = PackedStringArray(["DejaVu Sans"])
@@ -76,10 +88,25 @@ func _ready() -> void:
 	showcase.name = "Showcase"
 	add_child(showcase)
 	audio = get_node_or_null("/root/Audio")
+	address.text = String(profile.data.last_ip)
+	address.placeholder_text = "IP des Hosts"
+	address.max_length = 64
+	address.visible = false
+	address.add_theme_font_size_override("font_size", 14)
+	address.text_submitted.connect(func(_text: String) -> void: start_join())
+	add_child(address)
+	for ip in IP.get_local_addresses():
+		if own_ip == "" and (ip.begins_with("192.168.") or ip.begins_with("10.")):
+			own_ip = ip
 	mouse_exited.connect(_on_mouse_exited)
 	_refresh_showcase()
 
 func _process(_delta: float) -> void:
+	address.visible = lobby_open and not help_open
+	if address.visible:
+		var ar := lobby_row_rect(1)
+		address.position = ar.position
+		address.size = ar.size
 	queue_redraw()
 
 func _on_mouse_exited() -> void:
@@ -100,11 +127,15 @@ func cur_index() -> int:
 func activate(i: int) -> void:
 	if i < 0 or i >= ITEMS.size():
 		return
+	_ui_sound("ui_ok")
 	match String(ITEMS[i].id):
 		"royale":
 			get_tree().change_scene_to_file("res://royale.tscn")
 		"lab":
 			get_tree().change_scene_to_file("res://lab.tscn")
+		"trainer":
+			RoyaleScript.training_request = true
+			get_tree().change_scene_to_file("res://royale.tscn")
 		"lobby":
 			lobby_open = not lobby_open
 			details_open = false
@@ -120,7 +151,19 @@ func activate(i: int) -> void:
 		"quit":
 			get_tree().quit()
 
+func _ui_sound(key: String) -> void:
+	if audio != null:
+		audio.play_sfx(key)
+
+func item_index(id: String) -> int:
+	for i in range(ITEMS.size()):
+		if String(ITEMS[i].id) == id:
+			return i
+	return -1
+
 func close_overlays() -> void:
+	_ui_sound("ui_back")
+	address.release_focus()
 	lobby_open = false
 	details_open = false
 	settings_open = false
@@ -134,6 +177,7 @@ func pick_char(index: int, allow_palette_toggle := true) -> void:
 		profile.cycle_palette(key)
 	else:
 		profile.select_char(key)
+	_ui_sound("ui_move")
 	_refresh_showcase()
 
 func step_char(dir: int) -> void:
@@ -154,48 +198,89 @@ func start_host() -> void:
 
 func start_join() -> void:
 	var net = get_node_or_null("/root/Net")
-	if net == null or not net.join_game("127.0.0.1", 7777):
+	var parts := address.text.strip_edges().split(":")
+	var ip := String(parts[0]) if parts[0] != "" else "127.0.0.1"
+	var port := int(parts[1]) if parts.size() == 2 and parts[1].is_valid_int() else 7777
+	profile.data.last_ip = ip if port == 7777 else "%s:%d" % [ip, port]
+	profile.save()
+	if net == null or not net.join_game(ip, port):
 		host_status = "JOIN FEHLER — Host nicht erreichbar?"
 		return
 	host_status = ""
 	get_tree().change_scene_to_file("res://royale.tscn")
 
+func setting_text(row: int) -> String:
+	match String(SETTINGS[row].id):
+		"music": return "%d %%" % int(round(float(profile.data.music_vol) * 100.0))
+		"sfx": return "%d %%" % int(round(float(profile.data.sfx_vol) * 100.0))
+		"scale": return "%d %%  ›" % int(round(ProfileScript.SCALES[int(profile.data.scale)] * 100.0))
+		"bench": return "START  ›"
+		"help": return "F1  ›"
+	return "AN" if setting_value(row) else "AUS"
+
 func setting_value(row: int) -> bool:
-	match row:
-		0:
-			return audio != null and bool(audio.music_enabled)
-		1:
-			return audio != null and bool(audio.sfx_enabled)
-		2:
-			return DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-		3:
-			return get_tree().root.msaa_3d != Viewport.MSAA_DISABLED
-		4:
-			return int(profile.data.detail) > 0
+	match String(SETTINGS[row].id):
+		"music": return float(profile.data.music_vol) > 0.0
+		"sfx": return float(profile.data.sfx_vol) > 0.0
+		"full": return DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+		"msaa": return int(profile.data.msaa) > 0
+		"detail": return int(profile.data.detail) > 0
+		"fps": return int(profile.data.fps) > 0
 	return false
 
 func toggle_setting(row: int) -> void:
-	match row:
-		0:
-			if audio != null:
-				audio.toggle_music()
-		1:
-			if audio != null:
-				audio.sfx_enabled = not bool(audio.sfx_enabled)
-		2:
+	_ui_sound("ui_ok")
+	match String(SETTINGS[row].id):
+		"full":
 			if DisplayServer.get_name() != "headless":
-				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
-		3:      # gilt bis zum Beenden; AUS hilft schwächeren Grafikkarten
-			var vp := get_tree().root
-			vp.msaa_3d = Viewport.MSAA_4X if vp.msaa_3d == Viewport.MSAA_DISABLED else Viewport.MSAA_DISABLED
-		4:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if setting_value(row) else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		"msaa":
+			profile.data.msaa = 1 - int(profile.data.msaa)
+		"detail":
 			profile.data.detail = 0 if int(profile.data.detail) > 0 else 1
-			profile.save()
 			showcase.rebuild_arena(int(profile.data.detail))
-		5:
+		"scale":
+			profile.data.scale = (int(profile.data.scale) + 1) % ProfileScript.SCALES.size()
+		"fps":
+			profile.data.fps = 1 - int(profile.data.fps)
+		"bench":
+			RoyaleScript.bench_request = true
+			get_tree().change_scene_to_file("res://royale.tscn")
+			return
+		"help":
 			settings_open = false
 			help_open = true
+			return
+	ProfileScript.apply_graphics(get_tree().root, profile.data)
+	profile.save()
+
+# Lautstärke 0..1 setzen; gespeichert wird beim Loslassen
+func set_volume(row: int, value: float) -> void:
+	value = snappedf(clampf(value, 0.0, 1.0), 0.05)
+	if String(SETTINGS[row].id) == "music":
+		profile.data.music_vol = value
+		if audio != null:
+			audio.set_music_volume(value)
+	else:
+		profile.data.sfx_vol = value
+		if audio != null:
+			audio.set_sfx_volume(value)
+
+func toggle_mute() -> void:
+	var loud: bool = float(profile.data.music_vol) > 0.0 or float(profile.data.sfx_vol) > 0.0
+	if loud:
+		unmute = [float(profile.data.music_vol), float(profile.data.sfx_vol)]
+	set_volume(0, 0.0 if loud else unmute[0])
+	set_volume(1, 0.0 if loud else unmute[1])
+	profile.save()
+
+func slider_rect(row: int) -> Rect2:
+	var rr := settings_row_rect(row)
+	return Rect2(rr.position.x + 146.0, rr.position.y + 13.0, 116.0, 8.0)
+
+func _drag_volume(at: Vector2) -> void:
+	var sr := slider_rect(drag_row)
+	set_volume(drag_row, (at.x - sr.position.x) / sr.size.x)
 
 # ------------------------------------------------------------------ Geometrie
 
@@ -247,32 +332,33 @@ func tile_at(pos: Vector2) -> int:
 	return -1
 
 func badge_rect() -> Rect2:
-	return Rect2(size.x - 250.0, 26.0, 224.0, 64.0)
+	return Rect2(size.x - 306.0, 22.0, 280.0, 68.0)
 
 func lobby_rect() -> Rect2:
-	var b := button_rect(2)
-	return Rect2(BTN_X + BTN_W + 20.0, b.position.y - 6.0, 240.0, 128.0)
+	var b := button_rect(item_index("lobby"))
+	return Rect2(BTN_X + BTN_W + 20.0, b.position.y - 6.0, 300.0, 176.0)
 
+# 0 = Hosten, 1 = Adressfeld, 2 = Beitreten
 func lobby_row_rect(row: int) -> Rect2:
 	var r := lobby_rect()
-	return Rect2(r.position.x + 8.0, r.position.y + 30.0 + float(row) * 32.0, r.size.x - 16.0, 30.0)
+	return Rect2(r.position.x + 10.0, r.position.y + 34.0 + float(row) * 38.0, r.size.x - 20.0, 34.0)
 
 func details_rect() -> Rect2:
-	return Rect2(size.x - 354.0, 104.0, 330.0, 436.0)
+	return Rect2(size.x - 394.0, 100.0, 370.0, 432.0)
 
 func details_palette_rect() -> Rect2:
 	var r := details_rect()
 	return Rect2(r.position.x + 14.0, r.position.y + 62.0, r.size.x - 28.0, 26.0)
 
 func settings_rect() -> Rect2:
-	return Rect2(size.x - 364.0, 108.0, 338.0, 356.0)
+	return Rect2(size.x - 372.0, 104.0, 346.0, 46.0 + SETTINGS.size() * 39.0 + 8.0)
 
 func settings_row_rect(row: int) -> Rect2:
 	var r := settings_rect()
-	return Rect2(r.position.x + 14.0, r.position.y + 48.0 + float(row) * 42.0, r.size.x - 28.0, 36.0)
+	return Rect2(r.position.x + 14.0, r.position.y + 46.0 + float(row) * 39.0, r.size.x - 28.0, 34.0)
 
 func help_rect() -> Rect2:
-	return Rect2(size.x * 0.5 - 400.0, size.y * 0.5 - 200.0, 800.0, 400.0)
+	return Rect2(size.x * 0.5 - 450.0, size.y * 0.5 - 265.0, 900.0, 530.0)
 
 # ------------------------------------------------------------------ Eingabe
 
@@ -310,7 +396,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				activate(focus_item)
 		KEY_L:
 			if not help_open:
-				get_tree().change_scene_to_file("res://lab.tscn")
+				activate(item_index("lab"))
+		KEY_T:
+			if not help_open:
+				activate(item_index("trainer"))
 		KEY_H:
 			if not help_open:
 				start_host()
@@ -318,14 +407,13 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			if not help_open:
 				start_join()
 		KEY_M:
-			if audio != null:
-				audio.toggle_music()
+			toggle_mute()
 		KEY_P:
 			if not help_open:
 				cycle_palette()
 		KEY_K:
 			if not help_open:
-				activate(3)
+				activate(item_index("fighters"))
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
 			if not help_open:
 				pick_char(int(event.physical_keycode - KEY_1))
@@ -333,7 +421,13 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		var pos: Vector2 = event.position
+		if drag_row >= 0:
+			_drag_volume(pos)
+			return
+		var before := hover_item
 		hover_item = -1 if help_open else item_at(pos)
+		if hover_item >= 0 and hover_item != before:
+			_ui_sound("ui_move")
 		hover_tile = -1 if help_open else tile_at(pos)
 		hover_arrow = 0
 		if not help_open:
@@ -343,34 +437,42 @@ func _gui_input(event: InputEvent) -> void:
 				hover_arrow = 1
 		hover_row = -1
 		if lobby_open:
-			for row in range(2):
+			for row in [0, 2]:
 				if lobby_row_rect(row).has_point(pos):
 					hover_row = row
 		elif settings_open:
-			for row in range(6):
+			for row in range(SETTINGS.size()):
 				if settings_row_rect(row).has_point(pos):
 					hover_row = row
 		elif details_open and details_palette_rect().has_point(pos):
 			hover_row = 0
+	elif event is InputEventMouseButton and not event.pressed and drag_row >= 0:
+		drag_row = -1
+		profile.save()
+		_ui_sound("ui_ok")      # Hörprobe der neuen Lautstärke
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var pos2: Vector2 = event.position
 		if help_open:
 			help_open = false
 			return
 		if lobby_open:
-			for row in range(2):
+			for row in [0, 2]:
 				if lobby_row_rect(row).has_point(pos2):
 					if row == 0:
 						start_host()
 					else:
 						start_join()
 					return
-			if not lobby_rect().has_point(pos2) and item_at(pos2) != 2:
+			if not lobby_rect().has_point(pos2) and item_at(pos2) != item_index("lobby"):
 				lobby_open = false
 		if settings_open:
-			for row in range(6):
+			for row in range(SETTINGS.size()):
 				if settings_row_rect(row).has_point(pos2):
-					toggle_setting(row)
+					if row < 2:
+						drag_row = row
+						_drag_volume(pos2)
+					else:
+						toggle_setting(row)
 					return
 			if not settings_rect().has_point(pos2):
 				settings_open = false
@@ -400,10 +502,10 @@ func _gui_input(event: InputEvent) -> void:
 # ------------------------------------------------------------------ Zeichen-Helfer
 
 func caption(x: float, y: float, value: String, height: int, tint := TEXT, width := -1.0, align := HORIZONTAL_ALIGNMENT_LEFT) -> void:
-	draw_string(face, Vector2(x, y), value, align, width, height, tint)
+	draw_string(face, Vector2(x, y), value, align, width, maxi(height, 11), tint)
 
 func text_w(value: String, height: int) -> float:
-	return face.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, height).x
+	return face.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(height, 11)).x
 
 func wrap_px(text: String, font_size: int, max_width: float) -> Array:
 	var lines: Array = []
@@ -551,14 +653,14 @@ func _draw_badge() -> void:
 	draw_circle(Vector2(icx, icy - 7.0), 6.0, MUTED)
 	draw_polygon(PackedVector2Array([Vector2(icx - 12.0, icy + 13.0), Vector2(icx - 10.0, icy + 5.0), Vector2(icx, icy + 2.0), Vector2(icx + 10.0, icy + 5.0), Vector2(icx + 12.0, icy + 13.0)]), PackedColorArray([MUTED, MUTED, MUTED, MUTED, MUTED]))
 	var tx := r.position.x + 66.0
-	caption(tx, r.position.y + 22.0, "PROFIL", 10, MUTED)
+	caption(tx, r.position.y + 20.0, "PROFIL", 11, MUTED)
 	var sel: String = profile.last_char()
 	var stats: Dictionary = profile.stats()
 	var lv_text := "LV. %d" % profile.level_of(sel)
 	var lv_w := text_w(lv_text, 14)
 	caption(tx, r.position.y + 40.0, lv_text, 14, GOLD)
 	caption(tx + lv_w + 2.0, r.position.y + 40.0, "  ·  %d SIEGE" % int(stats.wins), 14, TEXT)
-	caption(tx, r.position.y + 55.0, "%d Matches · %d K.O.s · %.0f%% Siege" % [int(stats.matches), int(stats.kos), profile.win_rate()], 9, MUTED)
+	caption(tx, r.position.y + 58.0, "%d Matches · %d K.O.s · %.0f%% Siege" % [int(stats.matches), int(stats.kos), profile.win_rate()], 11, MUTED)
 	# Host-Status / Fehlermeldung
 	var status := host_status
 	var status_col := CRIMSON
@@ -568,7 +670,7 @@ func _draw_badge() -> void:
 			status = "HOST AKTIV — PORT 7777"
 			status_col = GOLD
 	if status != "":
-		caption(size.x - 30.0, r.position.y + r.size.y + 16.0, status, 9, status_col, 220.0, HORIZONTAL_ALIGNMENT_RIGHT)
+		caption(size.x - 306.0, r.position.y + r.size.y + 18.0, status, 12, status_col, 280.0, HORIZONTAL_ALIGNMENT_RIGHT)
 
 func _draw_strip() -> void:
 	var sel_idx := cur_index()
@@ -604,7 +706,7 @@ func _draw_strip() -> void:
 		draw_rect(name_band, Ui.a(BG, 0.86))
 		draw_rect(Rect2(r.position.x + 1.0, r.position.y + r.size.y - 26.0, r.size.x - 2.0, 1.0), Ui.a(tint, 0.55))
 		var name_col := Color.WHITE if active else (TEXT if i == hover_tile else MUTED)
-		caption(r.position.x, r.position.y + r.size.y - 8.0, key.to_upper(), 10, name_col, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		caption(r.position.x, r.position.y + r.size.y - 8.0, key.to_upper(), 12, name_col, r.size.x, HORIZONTAL_ALIGNMENT_CENTER)
 		# Rahmen
 		if active:
 			draw_rect(r, GOLD, false, 2.0)
@@ -615,14 +717,14 @@ func _draw_strip() -> void:
 	var data: Dictionary = Roster.CHARACTERS[sel_key]
 	var name_part := "%s — " % sel_key.to_upper()
 	var rest := "%s / %s | LEVEL %d" % [String(data.role).to_upper(), String(data.title), profile.level_of(sel_key)]
-	var total := text_w(name_part + rest, 11)
+	var total := text_w(name_part + rest, 13)
 	var cx := x0 + (5.0 * TILE_W + 4.0 * TILE_GAP) * 0.5
 	var tx := cx - total * 0.5
 	var ty2 := size.y - 24.0
-	caption(tx + 1.0, ty2 + 1.0, name_part, 11, Color(0.0, 0.0, 0.0, 0.6))
-	caption(tx, ty2, name_part, 11, profile.color(sel_key).lightened(0.35))
-	caption(tx + text_w(name_part, 11) + 1.0, ty2 + 1.0, rest, 11, Color(0.0, 0.0, 0.0, 0.6))
-	caption(tx + text_w(name_part, 11), ty2, rest, 11, MUTED)
+	caption(tx + 1.0, ty2 + 1.0, name_part, 13, Color(0.0, 0.0, 0.0, 0.6))
+	caption(tx, ty2, name_part, 13, profile.color(sel_key).lightened(0.35))
+	caption(tx + text_w(name_part, 13) + 1.0, ty2 + 1.0, rest, 13, Color(0.0, 0.0, 0.0, 0.6))
+	caption(tx + text_w(name_part, 13), ty2, rest, 13, MUTED)
 
 func _draw_arrow(r: Rect2, dir: int, hot: bool) -> void:
 	var pts := Ui.quad(r.position.x, r.position.y, r.size.x, r.size.y, 5.0)
@@ -640,14 +742,14 @@ func _draw_lobby() -> void:
 	var r := lobby_rect()
 	panel_box(r, BORDER_HI, PANEL, 0.95, 0.9)
 	draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), CYAN)
-	caption(r.position.x + 14.0, r.position.y + 21.0, "ONLINE LOBBY", 11, CYAN_HI)
-	var labels := ["HOSTEN — PORT 7777  [H]", "JOINEN — 127.0.0.1  [C]"]
-	for row in range(2):
+	caption(r.position.x + 14.0, r.position.y + 21.0, "ONLINE LOBBY", 13, CYAN_HI)
+	var labels := ["HOSTEN  [H]", "", "BEITRETEN  [C]"]
+	for row in [0, 2]:
 		var rr := lobby_row_rect(row)
 		var hot: bool = hover_row == row
 		draw_rect(rr, Ui.a(PANEL_HI if hot else PANEL, 0.92))
 		draw_rect(rr, CYAN_HI if hot else BORDER, false, 1.0)
-		caption(rr.position.x + 12.0, rr.position.y + 20.0, String(labels[row]), 10, Color.WHITE if hot else TEXT)
+		caption(rr.position.x + 12.0, rr.position.y + 22.0, String(labels[row]), 13, Color.WHITE if hot else TEXT)
 	var status := host_status
 	var col := CRIMSON
 	if status == "":
@@ -656,9 +758,9 @@ func _draw_lobby() -> void:
 			status = "HOST AKTIV — PORT 7777"
 			col = GOLD
 		else:
-			status = "Bereit — Host/Join per Klick oder H / C"
+			status = "Deine Adresse: %s" % own_ip if own_ip != "" else "IP des Hosts eintragen, dann beitreten"
 			col = MUTED
-	caption(r.position.x + 12.0, r.position.y + r.size.y - 12.0, status, 8, col)
+	caption(r.position.x + 12.0, r.position.y + r.size.y - 10.0, status, 11, col)
 
 func _draw_details() -> void:
 	var r := details_rect()
@@ -671,75 +773,73 @@ func _draw_details() -> void:
 	var y := r.position.y + 32.0
 	caption(x, y, key.to_upper(), 24, tint.lightened(0.2))
 	caption(r.position.x, y, "LV %d" % profile.level_of(key), 13, GOLD, r.size.x - 16.0, HORIZONTAL_ALIGNMENT_RIGHT)
-	caption(x, y + 17.0, "%s / %s" % [String(data.role).to_upper(), String(data.title)], 10, MUTED)
+	caption(x, y + 17.0, "%s / %s" % [String(data.role).to_upper(), String(data.title)], 12, MUTED)
 	# Palette-Zeile (klickbar / P)
 	var pr := details_palette_rect()
 	draw_rect(pr, Ui.a(PANEL_HI if hover_row == 0 else PANEL, 0.95))
 	draw_rect(pr, CYAN_HI if hover_row == 0 else BORDER, false, 1.0)
 	draw_rect(Rect2(pr.position.x + 8.0, pr.position.y + 7.0, 12.0, 12.0), tint)
 	draw_rect(Rect2(pr.position.x + 8.0, pr.position.y + 7.0, 12.0, 12.0), Ui.a(TEXT, 0.5), false, 1.0)
-	caption(pr.position.x + 28.0, pr.position.y + 18.0, "PALETTE: %s" % profile.palette_name(key, profile.palette_index(key)), 10, TEXT)
-	caption(pr.position.x, pr.position.y + 18.0, "[P] WECHSELN", 9, MUTED, pr.size.x - 10.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	caption(pr.position.x + 28.0, pr.position.y + 18.0, "PALETTE: %s" % profile.palette_name(key, profile.palette_index(key)), 12, TEXT)
+	caption(pr.position.x, pr.position.y + 18.0, "[P] WECHSELN", 11, MUTED, pr.size.x - 10.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	# Passive
 	y = r.position.y + 112.0
-	caption(x, y, "PASSIV — %s" % String(data.passive).to_upper(), 11, GOLD)
-	y += 14.0
-	for line in wrap_px(String(data.passive_desc), 9, r.size.x - 32.0):
-		caption(x, y, String(line), 9, MUTED)
-		y += 12.0
-	y += 8.0
+	caption(x, y, "PASSIV — %s" % String(data.passive).to_upper(), 13, GOLD)
+	y += 19.0
+	for line in wrap_px(String(data.passive_desc), 11, r.size.x - 32.0):
+		caption(x, y, String(line), 11, MUTED)
+		y += 13.0
+	y += 6.0
 	draw_line(Vector2(x, y - 2.0), Vector2(r.position.x + r.size.x - 16.0, y - 2.0), Ui.a(BORDER, 0.9), 1.0)
 	# Specials
 	y += 12.0
-	caption(x, y, "SPECIALS", 11, tint.lightened(0.25))
-	y += 15.0
+	caption(x, y, "SPECIALS", 13, tint.lightened(0.25))
+	y += 22.0
 	var idx := 1
 	for spec in data.specials:
-		caption(x, y, "%d  %s  ·  %d FLOW" % [idx, String(spec.name).to_upper(), int(spec.cost)], 10, TEXT)
-		y += 12.0
-		for line in wrap_px(String(spec.desc), 9, r.size.x - 44.0):
-			caption(x + 14.0, y, String(line), 9, MUTED)
-			y += 11.5
-		y += 5.0
+		caption(x, y, "%d  %s  ·  %d FLOW" % [idx, String(spec.name).to_upper(), int(spec.cost)], 12, TEXT)
+		y += 16.0
+		for line in wrap_px(String(spec.desc), 11, r.size.x - 44.0):
+			caption(x + 14.0, y, String(line), 11, MUTED)
+			y += 14.0
+		y += 8.0
 		idx += 1
 	draw_line(Vector2(x, y - 2.0), Vector2(r.position.x + r.size.x - 16.0, y - 2.0), Ui.a(BORDER, 0.9), 1.0)
 	# Overdrive
 	y += 12.0
 	var od: Dictionary = data.overdrive
-	caption(x, y, "OVERDRIVE — %s" % String(od.name).to_upper(), 11, GOLD)
-	y += 14.0
-	for line in wrap_px(String(od.desc), 9, r.size.x - 32.0):
-		caption(x, y, String(line), 9, MUTED)
+	caption(x, y, "OVERDRIVE — %s" % String(od.name).to_upper(), 13, GOLD)
+	y += 19.0
+	for line in wrap_px(String(od.desc), 11, r.size.x - 32.0):
+		caption(x, y, String(line), 11, MUTED)
 		y += 12.0
-	draw_line(Vector2(x, r.position.y + r.size.y - 30.0), Vector2(r.position.x + r.size.x - 16.0, r.position.y + r.size.y - 30.0), Ui.a(BORDER, 0.9), 1.0)
-	caption(x, r.position.y + r.size.y - 12.0, "K oder Klick daneben schließt die Ansicht", 9, MUTED)
 
 func _draw_settings() -> void:
 	var r := settings_rect()
 	panel_box(r, BORDER_HI, PANEL, 0.95, 0.9)
 	draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), CYAN)
 	caption(r.position.x + 18.0, r.position.y + 28.0, "EINSTELLUNGEN", 15, TEXT)
-	caption(r.position.x, r.position.y + 28.0, "ESC", 9, MUTED, r.size.x - 16.0, HORIZONTAL_ALIGNMENT_RIGHT)
-	var labels := ["MUSIK", "SOUNDEFFEKTE", "VOLLBILD", "KANTENGLÄTTUNG", "HOHE GRAFIKDETAILS", "STEUERUNG / HILFE"]
-	for row in range(6):
+	caption(r.position.x, r.position.y + 28.0, "ESC", 11, MUTED, r.size.x - 16.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	for row in range(SETTINGS.size()):
 		var rr := settings_row_rect(row)
-		var hot: bool = hover_row == row
+		var hot: bool = hover_row == row or drag_row == row
+		var on := setting_value(row)
 		draw_rect(rr, Ui.a(PANEL_HI if hot else Color("#10141D"), 0.94))
 		draw_rect(rr, CYAN_HI if hot else BORDER, false, 1.0)
-		caption(rr.position.x + 12.0, rr.position.y + 23.0, String(labels[row]), 11, TEXT)
-		if row < 5:
-			var on := setting_value(row)
-			var val := "AN" if on else "AUS"
-			# kleiner Schalter
-			var sw := Rect2(rr.position.x + rr.size.x - 68.0, rr.position.y + 9.0, 34.0, 18.0)
+		caption(rr.position.x + 12.0, rr.position.y + 22.0, String(SETTINGS[row].label), 12, TEXT)
+		if row < 2:
+			var sr := slider_rect(row)
+			var share: float = float(profile.data.music_vol if row == 0 else profile.data.sfx_vol)
+			draw_rect(sr, TRACK)
+			draw_rect(Rect2(sr.position, Vector2(sr.size.x * share, sr.size.y)), CYAN)
+			draw_rect(Rect2(sr.position.x + sr.size.x * share - 5.0, sr.position.y - 5.0, 10.0, 18.0), Color.WHITE)
+		elif ["full", "msaa", "detail", "fps"].has(String(SETTINGS[row].id)):
+			var sw := Rect2(rr.position.x + rr.size.x - 82.0, rr.position.y + 8.0, 34.0, 18.0)
 			draw_rect(sw, Ui.a(CYAN if on else TRACK, 0.95))
 			draw_rect(sw, CYAN_HI if on else BORDER_HI, false, 1.0)
 			var knob_x := sw.position.x + (sw.size.x - 14.0 if on else 2.0)
 			draw_rect(Rect2(knob_x, sw.position.y + 2.0, 12.0, 14.0), Color.WHITE if on else MUTED)
-			caption(rr.position.x, rr.position.y + 23.0, val, 10, CYAN_HI if on else MUTED, rr.size.x - 10.0, HORIZONTAL_ALIGNMENT_RIGHT)
-		else:
-			caption(rr.position.x, rr.position.y + 23.0, "F1  ›", 10, CYAN_HI, rr.size.x - 10.0, HORIZONTAL_ALIGNMENT_RIGHT)
-	caption(r.position.x + 18.0, r.position.y + r.size.y - 10.0, "Klick auf eine Zeile schaltet um", 9, MUTED)
+		caption(rr.position.x, rr.position.y + 22.0, setting_text(row), 12, CYAN_HI if on or row >= 2 else MUTED, rr.size.x - 10.0, HORIZONTAL_ALIGNMENT_RIGHT)
 
 func _draw_help() -> void:
 	draw_rect(Rect2(0, 0, size.x, size.y), Ui.a(BG, 0.74))
@@ -749,7 +849,7 @@ func _draw_help() -> void:
 	var x := r.position.x + 28.0
 	var y := r.position.y + 40.0
 	caption(x, y, "STEUERUNG & HILFE", 20, TEXT)
-	caption(r.position.x, y, "F1 / ESC / ENTER schließt", 10, MUTED, r.size.x - 28.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	caption(r.position.x, y, "F1 / ESC / ENTER schließt", 12, MUTED, r.size.x - 28.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	y += 34.0
 	draw_line(Vector2(x, y - 14.0), Vector2(r.position.x + r.size.x - 28.0, y - 14.0), Ui.a(BORDER, 0.9), 1.0)
 	var sections := [
@@ -758,7 +858,8 @@ func _draw_help() -> void:
 			"J J J J Schlagfolge · K Heavy · I Launcher, danach J Luftkombo · 1 / 2 / 3 Specials",
 			"Shift nach Wegschleudern = Verfolgen · J/K auf Distanz = Sprintangriff · C halten = Aufladen",
 			"Q Ziel wechseln · F Zielerfassung an/aus · L Block/Parry · T Relay",
-			"E Aufheben · G Wurf · P Overdrive · Tab Menü · R Neustart · Esc Hauptmenü"
+			"E Aufheben · G Wurf · P Overdrive, dann nochmal P = Ultimate",
+			"Tab Menü · R Neustart · N Tipp überspringen · H Tipps ausblenden · Esc Hauptmenü"
 		]],
 		["COMBAT LAB", [
 			"WASD · J/K/I · 1/2/3 Specials · L Block/Parry · E Aufheben",
@@ -766,26 +867,26 @@ func _draw_help() -> void:
 		]],
 		["HAUPTMENÜ", [
 			"↑/↓ Auswahl · Enter Bestätigen · ←/→ oder 1-5 Kämpfer · P Palette",
-			"M Musik · K Kämpfer-Details · H Hosten · C Joinen · Esc Beenden"
+			"M Ton an/aus · K Kämpfer · L Lab · T Kombo-Trainer · H Hosten · C Beitreten · Esc Beenden"
 		]]
 	]
 	for sec in sections:
-		caption(x, y, String(sec[0]), 11, CYAN_HI)
+		caption(x, y, String(sec[0]), 14, CYAN_HI)
 		y += 18.0
 		for line in sec[1]:
-			caption(x + 10.0, y, String(line), 10, TEXT)
-			y += 16.0
+			caption(x + 10.0, y, String(line), 12, TEXT)
+			y += 19.0
 		y += 10.0
 	draw_line(Vector2(x, y - 8.0), Vector2(r.position.x + r.size.x - 28.0, y - 8.0), Ui.a(BORDER, 0.9), 1.0)
 	y += 6.0
-	caption(x, y, "WAFFEN", 11, GOLD)
+	caption(x, y, "WAFFEN", 13, GOLD)
 	var weapon_names: Array = []
 	for wk in Roster.WEAPON_ORDER:
 		weapon_names.append(String(Roster.WEAPONS[wk].short))
-	caption(x + 70.0, y, "  ·  ".join(weapon_names), 10, MUTED)
+	caption(x + 70.0, y, "  ·  ".join(weapon_names), 12, MUTED)
 	y += 19.0
-	caption(x, y, "BUFFS", 11, GOLD)
+	caption(x, y, "BUFFS", 13, GOLD)
 	var buff_names: Array = []
 	for bk in Roster.BUFFS.keys():
 		buff_names.append(String(Roster.BUFFS[bk].name))
-	caption(x + 70.0, y, "  ·  ".join(buff_names), 10, MUTED)
+	caption(x + 70.0, y, "  ·  ".join(buff_names), 12, MUTED)

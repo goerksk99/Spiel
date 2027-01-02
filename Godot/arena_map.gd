@@ -70,6 +70,7 @@ func build() -> void:
 
 func _process(delta: float) -> void:
 	_update_debris(delta)
+	_update_exposure(delta)
 	if absf(_tension - _tension_goal) > 0.002:
 		_tension = move_toward(_tension, _tension_goal, delta * 0.25)
 		_apply_tension()
@@ -98,8 +99,8 @@ func _setup_atmosphere() -> void:
 		sun.look_at(Vector3.ZERO, Vector3.UP)
 		sun.light_color = Color("#ffcda2")
 		sun.light_energy = 2.5
-		sun.light_specular = 0.55
-		sun.light_volumetric_fog_energy = 1.1
+		sun.light_specular = 0.28
+		sun.light_volumetric_fog_energy = 0.7
 		sun.directional_shadow_max_distance = 78.0 if detail > 0 else 45.0
 		sun.directional_shadow_split_1 = 0.09
 		sun.directional_shadow_split_2 = 0.22
@@ -122,7 +123,7 @@ func _setup_atmosphere() -> void:
 	env.ambient_light_sky_contribution = 0.35
 	env.ambient_light_color = Color("#98a4d8")
 	env.ambient_light_energy = 0.95
-	env.tonemap_exposure = 0.86
+	env.tonemap_exposure = EXPOSURE
 	env.adjustment_contrast = 1.10
 	env.adjustment_saturation = 1.12
 	env.fog_light_color = Color("#b98292")
@@ -140,6 +141,22 @@ func _setup_atmosphere() -> void:
 	env.volumetric_fog_emission_energy = 0.0
 	env.volumetric_fog_length = 62.0
 	env.volumetric_fog_sky_affect = 0.0
+
+# Blende: Blickt die Kamera in die Sonne, wird das Bild dunkler und das Leuchten schwächer –
+# wie ein Auge, das sich zusammenzieht. Rechnet nur aus der Blickrichtung, pumpt also nicht.
+var _iris := 0.0
+const EXPOSURE := 0.86
+
+func _update_exposure(delta: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if env == null or cam == null:
+		return
+	var look := -cam.global_transform.basis.z
+	var into := smoothstep(0.55, 0.97, look.dot(_sun_at(13.0)))
+	_iris = move_toward(_iris, into, delta * 1.6) if delta < 0.5 else into
+	env.tonemap_exposure = EXPOSURE * (1.0 - 0.24 * _iris)
+	env.glow_intensity = lerpf(0.55, 0.22, _iris)
+	env.glow_hdr_threshold = lerpf(1.25, 1.7, _iris)
 
 # Die Sonne steht schräg hinter dem Tempel (Gegenlicht); das Licht kommt etwas steiler als das Bild
 func _sun_at(elevation: float) -> Vector3:
@@ -420,7 +437,7 @@ func _build_ring() -> void:
 	m.normal_texture = _tex("res://art/arena/ring_pbr_normal.png")
 	m.normal_scale = 1.3
 	m.roughness_texture = _tex("res://art/arena/ring_pbr_rough.png")
-	m.metallic_specular = 0.22
+	m.metallic_specular = 0.09
 	m.emission_enabled = true
 	m.emission = Color.BLACK
 	m.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
@@ -1391,7 +1408,7 @@ func _build_weather() -> void:
 		var beam := MeshInstance3D.new()
 		beam.mesh = q
 		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		beam.material_override = _shader("shaft", {"seed": float(i) * 0.173, "strength": _rng.randf_range(0.10, 0.2)})
+		beam.material_override = _shader("shaft", {"seed": float(i) * 0.173, "strength": _rng.randf_range(0.07, 0.14)})
 		add_child(beam)
 		var z := dir.cross(side).normalized()
 		beam.transform = Transform3D(Basis(side, dir, side.cross(dir)) if z.length() > 0.0 else Basis.IDENTITY, foot + dir * 10.0)

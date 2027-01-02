@@ -34,8 +34,14 @@ jobs:
           unzip -q /tmp/godot.zip -d /tmp/godot
           chmod +x /tmp/godot/Godot_v4.8-stable_linux.x86_64
 
+      - name: Import assets
+        run: /tmp/godot/Godot_v4.8-stable_linux.x86_64 --headless --path Godot --import
+
       - name: Combat Lab smoke test
         run: /tmp/godot/Godot_v4.8-stable_linux.x86_64 --headless --quit-after 1200 --path Godot --script smoke.gd
 
       - name: Battle Royale smoke test
         run: /tmp/godot/Godot_v4.8-stable_linux.x86_64 --headless --quit-after 6000 --path Godot --script smoke_royale.gd
+
+      - name: Online test (host and two clients)
+        run: bash Tools/net/net_test.sh /tmp/godot/Godot_v4.8-stable_linux.x86_64

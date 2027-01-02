@@ -73,9 +73,19 @@ void fragment() {
     alb = mix(alb, rock, slope);
     alb *= mix(0.72, 1.12, texture(noise_tex, p / 27.0).r);
 
+    // Kampfbereich beruhigen: weniger Sprenkel, damit sich Figuren vom Boden abheben.
+    // Die grobe Zeichnung (Wege, Laubflächen) bleibt, nur das Kleinmuster tritt zurück.
+    float arena = 1.0 - smoothstep(15.0, 23.0, length(p));
+    float far = smoothstep(3.0, 9.0, length(VERTEX));
+    vec3 calm = textureLod(moss_alb, p / 3.4, 7.0).rgb * mix(vec3(0.52, 0.66, 0.34), vec3(0.80, 0.74, 0.34), macro) * w.x
+        + textureLod(gravel_alb, p / 2.6, 7.0).rgb * vec3(1.05, 0.86, 0.70) * w.y
+        + textureLod(leaves_alb, p / 2.9, 7.0).rgb * vec3(1.15, 0.58, 0.28) * w.z + sa * w.w;
+    alb = mix(alb, calm * mix(0.80, 1.05, texture(noise_tex, p / 27.0).r), arena * (1.0 - slope) * mix(0.35, 0.68, far));
+    alb = mix(alb, vec3(dot(alb, vec3(0.3, 0.55, 0.15))), arena * 0.14) * (1.0 - arena * 0.10);
+
     // Pfützen in Senken von Erde und Pflaster
     float pool = smoothstep(0.80, 0.86, texture(noise_tex, p / 14.0 + 0.31).g + (1.0 - stone_h) * 0.05 * m.x);
-    pool *= clamp(m.x + m.y, 0.0, 1.0) * (1.0 - w.z) * (1.0 - smoothstep(18.0, 24.0, length(p))) * step(0.9, wnrm.y) * wetness;
+    pool *= clamp(m.x + m.y, 0.0, 1.0) * (1.0 - w.z) * (1.0 - smoothstep(18.0, 24.0, length(p))) * step(0.9, wnrm.y) * wetness * (1.0 - arena * 0.55);
     float damp = smoothstep(0.68, 0.84, texture(noise_tex, p / 14.0 + 0.31).g) * wetness * (1.0 - slope);
     alb *= 1.0 - damp * 0.28 - pool * 0.34;
     rgh = mix(rgh, rgh * 0.72, damp);

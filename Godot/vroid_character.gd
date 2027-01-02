@@ -12,6 +12,7 @@ const HERO_OUTLINE = preload("res://hero_outline.gdshader")
 const AnimFSM = preload("res://anim_fsm.gd")
 const CombatClips = preload("res://combat_clips.gd")
 const HeroClips = preload("res://hero_clips.gd")
+const Gear = preload("res://accessories.gd")
 # Zustand der StateMachine -> Clip. Die in Blender gebackenen Clips werden durch
 # die Kampfposen aus combat_clips.gd ergänzt (Stance, Smash, Uppercut, …).
 const FSM_CLIPS := {
@@ -172,7 +173,8 @@ static func _apply_materials(scene: Node3D, color: Color, hero_mats: Array) -> v
 				mat.set_shader_parameter("rim_strength", 0.0)
 				line = 0.0
 			elif mname.contains("SKIN"):
-				mat.set_shader_parameter("shade_color", Color(0.95, 0.78, 0.78))
+				mat.set_shader_parameter("shade_color", Color(0.93, 0.70, 0.68))
+				mat.set_shader_parameter("skin", 0.48)
 				mat.set_shader_parameter("terminator", Vector3(0.07, 0.015, 0.0))
 				mat.set_shader_parameter("ambient_color", Vector3(1.0, 0.93, 0.92))
 				mat.set_shader_parameter("rim_strength", 0.45)
@@ -185,7 +187,7 @@ static func _apply_materials(scene: Node3D, color: Color, hero_mats: Array) -> v
 					mat.set_shader_parameter("shadow_receive", 0.40)
 					mat.set_shader_parameter("face_line_boost", 1.0)
 					mat.set_shader_parameter("face_line_ref", 0.857)
-					mat.set_shader_parameter("face_line_color", Color(0.50, 0.32, 0.30))
+					mat.set_shader_parameter("face_line_color", Color(0.36, 0.19, 0.18))
 					mask = _try_texture(prefix + "_N00_000_00_Face_00_out.png")
 					line = 0.0026
 				else:
@@ -231,7 +233,7 @@ static func build(char_key: String, color: Color) -> Node3D:
 	var scene: Node3D = packed.instantiate()
 	scene.name = "Model"
 	wrapper.add_child(scene)
-	scene.scale = Vector3.ONE * 1.02
+	scene.scale = Gear.build_of(char_key)
 	var hero_mats: Array = []      # für Kampfspuren, Trefferblitz und Energie
 	wrapper.set_meta("hero_mats", hero_mats)
 	_apply_materials(scene, color, hero_mats)
@@ -268,6 +270,7 @@ static func build(char_key: String, color: Color) -> Node3D:
 		wrapper.set_meta("vroid_cache", cache)
 		_setup_animations(wrapper, scene, _node_path_under(scene, sk))
 		_setup_springs(wrapper, sk)
+		Gear.attach(char_key, sk, color, hero_mats)
 	for node in scene.find_children("*", "MeshInstance3D", true, false):
 		if node.find_blend_shape_by_name("Fcl_ALL_Angry") >= 0:
 			wrapper.set_meta("face", node)
@@ -275,6 +278,22 @@ static func build(char_key: String, color: Color) -> Node3D:
 	Fx.foot_ring(wrapper, color, 1.45)
 	Fx.add_blob_shadow(wrapper, 0.62)
 	return wrapper
+
+# Teamkante: Cyan fürs eigene Team, Rot für Gegner, 0 = aus (Menü, Szenen)
+const TEAM_OWN := Color("#25d9ff")
+const TEAM_FOE := Color("#ff2438")
+
+static func set_team_edge(wrapper: Node3D, own: bool, amount: float) -> void:
+	var look := Vector2(1.0 if own else 0.0, amount)
+	if wrapper.get_meta("team_look", Vector2(-1, -1)) == look:
+		return
+	wrapper.set_meta("team_look", look)
+	var color := TEAM_OWN if own else TEAM_FOE
+	for mat in wrapper.get_meta("hero_mats", []):
+		for target in [mat, mat.next_pass]:
+			if target != null:
+				target.set_shader_parameter("team_color", color)
+				target.set_shader_parameter("team_edge", amount)
 
 # Lädt die in Blender gebackenen Clips (Kai_anims.glb) und hängt sie als
 # AnimationPlayer an den Wrapper; Track-Pfade werden auf das Modell-Skelett umgeschrieben.

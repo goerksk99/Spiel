@@ -20,6 +20,8 @@ uniform float shade_soft = 0.05;
 uniform float shadow_receive = 1.0;   // Gesicht: Schlagschatten der Haare abschwächen
 uniform vec3 terminator = vec3(0.0);  // farbiger Saum an der Schattenkante (Haut)
 uniform float key_level = 0.76;
+uniform float vertex_ink = 0.0;        // Ausrüstung: Farbe aus den Eckpunkten, Alpha = 1 - Leuchten
+uniform float skin = 0.0;              // Haut: Wärme und Sättigung auch in hellem Licht halten
 uniform float lift = 0.0;              // schwarzer Stoff: Falten bleiben sichtbar
 uniform float wear = 0.0;
 // Gesichtszüge (Nase, Mund, Brauen) aus der VRoid-Gesichtstextur hervorheben:
@@ -41,7 +43,7 @@ void fragment() {
     ALPHA_SCISSOR_THRESHOLD = 0.5;
     ALPHA_ANTIALIASING_EDGE = 0.35;
     ALPHA_TEXTURE_COORDINATE = UV * vec2(textureSize(albedo_tex, 0));
-    vec3 base = grade(tex.rgb * ink.rgb);
+    vec3 base = grade(tex.rgb * ink.rgb * mix(vec3(1.0), COLOR.rgb, vertex_ink));
     if (face_line_boost > 0.0) {
         float l = dot(base, vec3(0.299, 0.587, 0.114));
         // Nur deutlich dunklere Zeichnungen (Nase, Mund, Brauen, Lidschatten)
@@ -51,6 +53,11 @@ void fragment() {
         base = mix(base, base * face_line_color.rgb, k);
     }
     base += vec3(0.85, 0.9, 1.15) * lift * (1.0 - smoothstep(0.0, 0.25, max(base.r, max(base.g, base.b))));
+    if (skin > 0.0) {
+        // VRoid-Haut ist fast weiß; multipliziert mit sich selbst wird sie satter statt dunkler
+        vec3 warm = base * mix(vec3(1.0), base / max(max(base.r, max(base.g, base.b)), 0.01), 0.75);
+        base = mix(base, warm * vec3(0.95, 0.86, 0.80), skin);
+    }
     if (use_normal) {
         NORMAL_MAP = texture(normal_tex, UV).rgb;
         NORMAL_MAP_DEPTH = normal_depth;
@@ -76,10 +83,15 @@ void fragment() {
     vec3 v = normalize(VIEW);
     float ndv = clamp(dot(n, v), 0.0, 1.0);
     facing_k = ndv;
-    vec3 e = base * ambient_color * ambient;
+    vec3 e = base * ambient_color * ambient + base * (1.0 - COLOR.a) * vertex_ink * 0.9;
     if (shine > 0.0) {
         float band = texture(shine_tex, UV).r;
         e += shine_color.rgb * band * shine * smoothstep(0.15, 0.85, ndv);
+    }
+    if (skin > 0.0) {      // Kanten der Haut laufen warm und dunkler aus: Kinn, Nase und Hals bekommen Form
+        float turn = smoothstep(0.28, 0.80, 1.0 - ndv) * skin;
+        ALBEDO *= mix(vec3(1.0), vec3(0.80, 0.56, 0.52), turn);
+        e *= mix(vec3(1.0), vec3(0.86, 0.66, 0.62), turn);
     }
     e += overlay(ndv);
     EMISSION = e;

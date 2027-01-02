@@ -33,8 +33,15 @@ const HEAD := Rect2(161, 27, 190, 190)
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
+const SMALL := 11      # kleinste Schrift im HUD; darunter wird es bei 1100×680 unleserlich
+const FOE := Color("#ff5468")
+
+# Textbreite und Kürzen auf vorhandenen Platz
+func text_w(value: String, height: int) -> float:
+	return face.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, height).x
+
 func caption(x: float, y: float, value: String, height: int, tint := TEXT, width := -1.0, align := HORIZONTAL_ALIGNMENT_LEFT) -> void:
-	draw_string(face, Vector2(x, y), value, align, width, height, tint)
+	draw_string(face, Vector2(x, y), value, align, width, maxi(height, SMALL), tint)
 
 func _quad(x: float, y: float, w: float, h: float, skew := 9.0) -> PackedVector2Array:
 	return PackedVector2Array([Vector2(x + skew, y), Vector2(x + w, y), Vector2(x + w - skew, y + h), Vector2(x, y + h)])
@@ -74,18 +81,21 @@ func diamond(cx: float, cy: float, rad: float, fill: Color, accent: Color, line_
 	if accent.a > 0.0:
 		draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), accent, line_w, true)
 
+# Eigenes Team Cyan, alle anderen Rot – dieselbe Sprache wie die Kante an den Figuren
 func team_color(team: int) -> Color:
-	var palette := [TEAL, Color("#ff7a59"), Color("#c78bff"), Color("#ffca65"), Color("#7ad3ff"), Color("#ff8dc7"), Color("#a6f06b"), Color("#e8eef7")]
-	return palette[team % palette.size()]
+	return TEAL if int(royale.player.team) == team else FOE
 
 func teal_of(f: Dictionary) -> Color:
-	if f.is_player:
-		return TEAL
-	return team_color(int(f.team)).lightened(0.15)
+	return team_color(int(f.team))
+
+func draw_fps(profile) -> void:
+	if profile != null and int(profile.data.fps) > 0:
+		caption(8.0, 14.0, "%d FPS" % Engine.get_frames_per_second(), 12, Color(1, 1, 1, 0.75))
 
 func _draw() -> void:
 	if not royale or not royale.is_node_ready() or royale.player.is_empty():
 		return
+	draw_fps(royale.profile)
 	if royale.cinematic_timer > 0.0:      # Nahaufnahme: nur Kinobalken und Schriftzug
 		_draw_cutin()
 		return
@@ -121,52 +131,53 @@ func _draw() -> void:
 		draw_colored_polygon(poly, Color.WHITE, uvs, bust)
 	draw_polyline(PackedVector2Array([Vector2(dc.x, dc.y - 56.0), Vector2(dc.x + 56.0, dc.y), Vector2(dc.x, dc.y + 56.0), Vector2(dc.x - 56.0, dc.y), Vector2(dc.x, dc.y - 56.0)]), Color(0.122, 0.651, 0.722, 0.9), 2.4, true)
 	# Namensplatte
-	solid_panel(128.0, 18.0, 252.0, 100.0, Color(0.122, 0.651, 0.722, 0.85))
-	caption(146.0, 44.0, String(p.char).to_upper(), 22, TEXT)
-	caption(146.0, 58.0, String(info.passive).to_upper(), 8, GOLD)
-	skew_meter(146.0, 64.0, 216.0, 11.0, float(p.hp) / 1000.0, Color("#2FB4C4"))
-	caption(250.0, 73.0, "%d / 1000 HP" % int(ceilf(float(p.hp))), 9, Color(1, 1, 1, 0.95), 106.0, HORIZONTAL_ALIGNMENT_RIGHT)
-	caption(146.0, 92.0, "FLOW: %d%%" % int(clampf(float(p.flow), 0.0, 100.0)), 8, MUTED)
-	skew_meter(212.0, 86.0, 150.0, 6.0, float(p.flow) / 100.0, Color("#2C8FA8"))
-	caption(146.0, 108.0, "BLUTRAUSCH x%d%s" % [int(p.bloodrush), " (MAX)" if int(p.bloodrush) >= 5 else ""], 8, GOLD if int(p.bloodrush) > 0 else MUTED)
-	# Blutrausch-Pips
+	solid_panel(128.0, 18.0, 256.0, 108.0, Color(0.122, 0.651, 0.722, 0.85))
+	caption(146.0, 43.0, String(p.char).to_upper(), 22, TEXT)
+	caption(146.0, 42.0, String(info.passive).to_upper(), 11, GOLD, 222.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	skew_meter(146.0, 52.0, 222.0, 16.0, float(p.hp) / 1000.0, Color("#2FB4C4") if float(p.hp) >= 300.0 else PINK)
+	caption(146.0, 64.5, "%d HP" % int(ceilf(float(p.hp))), 12, Color(1, 1, 1, 0.97), 216.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	caption(146.0, 87.0, "FLOW", 11, MUTED.lightened(0.2))
+	skew_meter(190.0, 78.0, 178.0, 9.0, float(p.flow) / 100.0, Color("#3f8dff"))
+	caption(146.0, 112.0, "BLUTRAUSCH", 11, GOLD if int(p.bloodrush) > 0 else MUTED.lightened(0.2))
 	for i in range(5):
 		var on: bool = i < int(p.bloodrush)
-		diamond(272.0 + i * 13.0, 103.0, 4.6, GOLD if on else Color("#223346"), GOLD if on else Color(1, 1, 1, 0.15), 1.0)
-	solid_panel(128.0, 124.0, 148.0, 22.0, Color(0.122, 0.651, 0.722, 0.55), INK_SOFT, 7.0)
-	caption(144.0, 139.0, "TEAM %d · %s" % [int(p.team) + 1, royale.mode_title()], 9, TEXT)
-	# Guard-Balken klein unter der Team-Platte
-	skew_meter(128.0, 150.0, 148.0, 4.0, float(p.guard_meter) / 100.0, GOLD if float(p.guard_meter) > 30.0 else PINK)
+		diamond(244.0 + i * 16.0, 107.5, 5.6, GOLD if on else Color("#223346"), GOLD if on else Color(1, 1, 1, 0.15), 1.0)
+	# Deckung unter der Platte; Beschriftung nur, wenn sie gerade zählt
+	skew_meter(128.0, 132.0, 160.0, 6.0, float(p.guard_meter) / 100.0, GOLD if float(p.guard_meter) > 30.0 else PINK)
 	if bool(p.blocking):
-		caption(282.0, 139.0, "L BLOCK %d" % int(ceilf(float(p.guard_meter))), 9, GOLD)
+		caption(296.0, 140.0, "BLOCK %d" % int(ceilf(float(p.guard_meter))), 12, GOLD)
 	elif bool(p.bounty):
-		caption(282.0, 139.0, "BOUNTY-JACKPOT", 9, GOLD)
+		caption(296.0, 140.0, "BOUNTY", 12, GOLD)
 	# --- Team-Liste kompakt darunter
 	var members: Array = royale.player_team_members()
 	if members.size() > 1:
-		var ty := 162.0
-		solid_panel(24.0, ty, 252.0, 10.0 + members.size() * 20.0, Color(0.122, 0.651, 0.722, 0.45), INK_SOFT, 7.0)
+		var ty := 148.0
+		solid_panel(24.0, ty, 268.0, 10.0 + members.size() * 23.0, Color(0.122, 0.651, 0.722, 0.45), INK_SOFT, 7.0)
 		for i in range(members.size()):
 			var m: Dictionary = members[i]
-			var y2 := ty + 6.0 + i * 20.0
+			var y2 := ty + 6.0 + i * 23.0
 			var tint2 := teal_of(m)
-			caption(40.0, y2 + 11.0, String(m.label), 10, tint2 if not bool(m.eliminated) else MUTED)
+			caption(40.0, y2 + 15.0, String(m.label), 12, tint2 if not bool(m.eliminated) else MUTED, 86.0)
 			if bool(m.eliminated):
-				caption(114.0, y2 + 11.0, "AUSGESCHIEDEN", 9, MUTED)
+				caption(130.0, y2 + 15.0, "AUSGESCHIEDEN", 11, MUTED)
 			elif bool(m.downed):
-				caption(114.0, y2 + 11.0, "DOWN %.0fs" % float(m.bleed), 9, PINK)
-				meter(186.0, y2 + 4.0, 80.0, 5.0, float(m.revive_meter) / 100.0, TEAL)
+				caption(130.0, y2 + 15.0, "DOWN %.0fs" % float(m.bleed), 11, PINK)
+				meter(200.0, y2 + 7.0, 78.0, 7.0, float(m.revive_meter) / 100.0, TEAL)
 			else:
-				meter(114.0, y2 + 4.0, 130.0, 5.0, float(m.hp) / 1000.0, tint2)
-				caption(246.0, y2 + 11.0, "%d" % int(ceilf(float(m.hp))), 9, tint2)
+				meter(130.0, y2 + 7.0, 112.0, 7.0, float(m.hp) / 1000.0, tint2)
+				caption(246.0, y2 + 15.0, "%d" % int(ceilf(float(m.hp))), 11, tint2)
 	# ================= OBEN MITTE: Ribbon-Header + Storm-Panel
 	var cx := size.x * 0.5
-	solid_panel(cx - 150.0, 12.0, 300.0, 40.0, Color(0.122, 0.651, 0.722, 0.8), INK, 14.0)
-	caption(cx - 140.0, 29.0, royale.storm_status_text().to_upper(), 12, TEXT, 280.0, HORIZONTAL_ALIGNMENT_CENTER)
-	caption(cx - 140.0, 45.0, "TEAMS %d  ·  KÄMPFER %d/12" % [royale._alive_team_count(), royale.alive_fighter_count()], 10, MUTED.lightened(0.25), 280.0, HORIZONTAL_ALIGNMENT_CENTER)
+	if royale.training:
+		solid_panel(cx - 130.0, 12.0, 260.0, 30.0, GOLD, INK, 12.0)
+		caption(cx - 130.0, 32.0, "KOMBO-TRAINER", 15, GOLD, 260.0, HORIZONTAL_ALIGNMENT_CENTER)
+	else:
+		solid_panel(cx - 160.0, 12.0, 320.0, 44.0, Color(0.122, 0.651, 0.722, 0.8), INK, 14.0)
+		caption(cx - 150.0, 30.0, royale.storm_status_text().to_upper(), 13, TEXT, 300.0, HORIZONTAL_ALIGNMENT_CENTER)
+		caption(cx - 150.0, 48.0, "%s  ·  TEAMS %d  ·  KÄMPFER %d/12" % [royale.mode_title(), royale._alive_team_count(), royale.alive_fighter_count()], 11, MUTED.lightened(0.3), 300.0, HORIZONTAL_ALIGNMENT_CENTER)
 	if float(p.hp) > 0.0 and Vector2(float(p.pos.x), float(p.pos.z)).length() > royale.storm_radius:
-		solid_panel(cx - 48.0, 58.0, 96.0, 22.0, PINK, INK_SOFT, 8.0)
-		caption(cx - 48.0, 73.0, "IM STORM!", 11, PINK, 96.0, HORIZONTAL_ALIGNMENT_CENTER)
+		solid_panel(cx - 62.0, 62.0, 124.0, 24.0, PINK, INK_SOFT, 8.0)
+		caption(cx - 62.0, 79.0, "IM STORM!", 14, FOE, 124.0, HORIZONTAL_ALIGNMENT_CENTER)
 	# ================= OBEN RECHTS: Erfasster Gegner (gespiegelte Statusplatte)
 	var feed_y := 20.0
 	var foe = royale.lock_target()
@@ -181,21 +192,20 @@ func _draw() -> void:
 		var tint := Color(entry[2])
 		var ttl := float(entry[1])
 		var alpha := clampf(ttl / 0.9, 0.0, 1.0)
-		var fy := feed_y + i * 23.0
-		solid_panel(right - 252.0, fy, 252.0, 20.0, Color(tint.r, tint.g, tint.b, 0.8 * alpha), Color(INK.r, INK.g, INK.b, 0.62 * alpha), 7.0)
-		draw_rect(Rect2(right - 240.0, fy + 3.0, 14.0, 14.0), Color(tint.r, tint.g, tint.b, 0.45 * alpha))
-		draw_rect(Rect2(right - 240.0, fy + 3.0, 14.0, 14.0), Color(tint.r, tint.g, tint.b, 0.95 * alpha), false, 1.0)
-		caption(right - 220.0, fy + 14.0, text.substr(0, 32), 9, Color(tint.r, tint.g, tint.b, alpha))
+		var fy := feed_y + i * 25.0
+		solid_panel(right - 262.0, fy, 262.0, 22.0, Color(tint.r, tint.g, tint.b, 0.8 * alpha), Color(INK.r, INK.g, INK.b, 0.62 * alpha), 7.0)
+		draw_rect(Rect2(right - 250.0, fy + 6.0, 10.0, 10.0), Color(tint.r, tint.g, tint.b, 0.9 * alpha))
+		caption(right - 232.0, fy + 15.5, text, 11, Color(tint.r, tint.g, tint.b, alpha), 224.0)
 	# ================= MITTE RECHTS: Combo
 	if royale.player_combo >= 2 and float(royale.player_combo_timer) > 0.0:
 		_draw_combo(royale.player_combo, clampf((float(royale.player_combo_timer) - 2.75) / 0.25, 0.0, 1.0))
 	# ================= UNTEN MITTE: Skill-Karten
 	var specs: Array = info.specials
-	var cw := 92.0
-	var gap := 10.0
+	var cw := 104.0
+	var gap := 8.0
 	var total_w := cw * 5.0 + gap * 4.0
 	var bx0 := size.x * 0.5 - total_w * 0.5
-	var card_y := size.y - 128.0
+	var card_y := size.y - 130.0
 	for i in range(3):
 		var spec: Dictionary = specs[i]
 		var cd := float(p.cds[i])
@@ -240,11 +250,12 @@ func _draw() -> void:
 		if float(p.buffs.get(buff_key, 0.0)) > 0.0:
 			buff_lines.append(["%s %.0fs" % [String(Roster.BUFFS[buff_key].name).to_upper(), ceilf(float(p.buffs[buff_key]))], royale.buff_color(buff_key)])
 	for i in range(buff_lines.size()):
-		caption(bx0, card_y - 14.0 - i * 15.0, String(buff_lines[i][0]), 10, buff_lines[i][1])
+		caption(bx0, card_y - 18.0 - i * 17.0, String(buff_lines[i][0]), 12, buff_lines[i][1])
 	# ================= UNTEN RECHTS: Runde Minimap
 	var map_c := Vector2(size.x - 86.0, size.y - 90.0)
 	var map_r := 58.0
-	caption(size.x - 252.0, map_c.y - map_r - 10.0, "C Aufladen · Q Ziel · [TAB] Menü", 9, MUTED.lightened(0.2), 230.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	if royale.elapsed < 25.0 or royale.training:      # danach kennt man die drei Tasten
+		caption(size.x - 272.0, map_c.y - map_r - 14.0, "C Aufladen · Q Ziel · Tab Menü", 12, Color(1, 1, 1, 0.72), 250.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	draw_circle(map_c, map_r + 6.0, Color(0.03, 0.07, 0.11, 0.80))
 	draw_arc(map_c, map_r + 6.0, 0.0, TAU, 48, Color(0.122, 0.651, 0.722, 0.65), 1.5, true)
 	draw_circle(map_c, map_r, Color("#102334"))
@@ -295,48 +306,45 @@ func _draw() -> void:
 		var screen: Vector2 = royale.camera.unproject_position(world_anchor)
 		var dist_to_player: float = Vector2(float(f.pos.x) - float(p.pos.x), float(f.pos.z) - float(p.pos.z)).length()
 		var fade := 1.0
-		if not bool(f.is_player) and int(f.team) != int(p.team) and dist_to_player > 24.0:
-			fade = clampf(1.0 - (dist_to_player - 24.0) / 14.0, 0.35, 1.0)
-		markers.append({"f": f, "pos": screen, "a": fade})
+		if int(f.team) != int(p.team) and dist_to_player > 18.0:
+			fade = clampf(1.0 - (dist_to_player - 18.0) / 14.0, 0.45, 1.0)
+		markers.append({"f": f, "pos": screen, "a": fade, "near": dist_to_player < 11.0 or int(f.team) == int(p.team)})
 	markers.sort_custom(func(a, b): return a["pos"].y < b["pos"].y)
 	var placed_labels: Array = []
 	for m in markers:
 		var f2: Dictionary = m["f"]
 		var pos: Vector2 = m["pos"]
+		var named: bool = m["near"]      # Namen nur in der Nähe, in der Ferne reicht der Balken
 		# Bei Überlappung mit bereits platzierten Labels nach oben ausweichen
 		for attempt in range(4):
 			var clash := false
 			for other in placed_labels:
-				if absf(pos.x - float(other.x)) < 46.0 and absf(pos.y - float(other.y)) < 12.0:
+				if absf(pos.x - float(other.x)) < 64.0 and absf(pos.y - float(other.y)) < 20.0:
 					clash = true
 					break
 			if not clash:
 				break
-			pos.y -= 12.0
+			pos.y -= 20.0
 		placed_labels.append(pos)
 		var alpha_m: float = float(m["a"])
-		var tint4 := teal_of(f2) if int(f2.team) == int(p.team) else team_color(int(f2.team))
-		var label := String(f2.label).substr(0, 10)
-		var wlab := 52.0
-		# Dunkle Hinterlegung + Outline für Lesbarkeit
-		var pill := _quad(pos.x - wlab * 0.5, pos.y - 15.0, wlab, 11.0, 4.0)
-		draw_colored_polygon(pill, Color(0.02, 0.04, 0.08, 0.62 * alpha_m))
-		var dark := Color(0.01, 0.02, 0.05, 0.85 * alpha_m)
-		var lc := Color(tint4.r, tint4.g, tint4.b, alpha_m)
-		caption(pos.x - wlab * 0.5 + 1.0, pos.y - 5.5, label, 8, dark, wlab, HORIZONTAL_ALIGNMENT_CENTER)
-		caption(pos.x - wlab * 0.5, pos.y - 6.5, label, 8, lc, wlab, HORIZONTAL_ALIGNMENT_CENTER)
-		if bool(f2.downed):
-			meter(pos.x - 24.0, pos.y, 48.0, 3.0, float(f2.bleed) / 25.0, Color(PINK.r, PINK.g, PINK.b, alpha_m))
-		else:
-			meter(pos.x - 24.0, pos.y, 48.0, 3.0, float(f2.hp) / 1000.0, Color(tint4.r, tint4.g, tint4.b, alpha_m))
+		var tint4 := teal_of(f2)
+		if named:
+			var label := String(f2.label).substr(0, 12)
+			var wlab := text_w(label, 12) + 16.0
+			draw_colored_polygon(_quad(pos.x - wlab * 0.5, pos.y - 18.0, wlab, 16.0, 4.0), Color(0.02, 0.04, 0.08, 0.68 * alpha_m))
+			caption(pos.x - wlab * 0.5, pos.y - 5.5, label, 12, Color(1, 1, 1, alpha_m), wlab, HORIZONTAL_ALIGNMENT_CENTER)
+		var share := float(f2.bleed) / 25.0 if bool(f2.downed) else float(f2.hp) / 1000.0
+		meter(pos.x - 28.0, pos.y, 56.0, 5.0, share, Color(GOLD if bool(f2.downed) else tint4, alpha_m))
 		if bool(f2.bounty):
-			caption(pos.x + 30.0, pos.y + 1.0, "BOUNTY", 8, Color(GOLD.r, GOLD.g, GOLD.b, alpha_m))
+			caption(pos.x + 33.0, pos.y + 6.0, "BOUNTY", 11, Color(GOLD.r, GOLD.g, GOLD.b, alpha_m))
 	_draw_duel_prompts(p, foe)
+	_draw_coach()
+	_draw_intro()
 	# ================= Hinweis-/Meldungstext
 	if not royale.notice.is_empty() and float(royale.notice_timer) > 0.0:
-		var nw := 320.0
-		plate(size.x * 0.5 - nw * 0.5, 88.0, nw, 28.0, INK_SOFT, PINK, 10.0)
-		caption(size.x * 0.5 - nw * 0.5 + 18.0, 107.0, royale.notice, 12, TEXT, nw - 36.0, HORIZONTAL_ALIGNMENT_CENTER)
+		var nw := maxf(300.0, text_w(royale.notice, 14) + 48.0)
+		plate(size.x * 0.5 - nw * 0.5, 92.0, nw, 30.0, INK_SOFT, PINK, 10.0)
+		caption(size.x * 0.5 - nw * 0.5, 112.5, royale.notice, 14, TEXT, nw, HORIZONTAL_ALIGNMENT_CENTER)
 	# ================= Anime-Cut-in (Overdrive / Finisher)
 	if royale.cutin_timer > 0.0:
 		_draw_cutin()
@@ -356,16 +364,16 @@ func _draw() -> void:
 			draw_texture_rect_region(ebust, Rect2(px + 32.0, py + 42.0, 128.0, 128.0), Rect2(120, 0, 272, 272))
 		var tx := px + 186.0
 		caption(tx, py + 50.0, title, 28, tint5)
-		caption(tx, py + 80.0, "Modus: %s   Platz: %d   K.O.s: %d" % [royale.mode_title(), royale.player_place if royale.player_place > 0 else 1, int(p.kills)], 12)
-		caption(tx, py + 104.0, "Blutrausch x%d   Bounty: %s" % [int(p.bloodrush), "Ja" if bool(p.bounty) else "Nein"], 10, MUTED)
+		caption(tx, py + 80.0, "Modus: %s   Platz: %d   K.O.s: %d" % [royale.mode_title(), royale.player_place if royale.player_place > 0 else 1, int(p.kills)], 14)
+		caption(tx, py + 104.0, "Blutrausch x%d   Bounty: %s" % [int(p.bloodrush), "Ja" if bool(p.bounty) else "Nein"], 12, MUTED.lightened(0.2))
 		if not royale.last_rewards.is_empty():
 			var reward: Dictionary = royale.last_rewards
 			var level_text := "MEISTERSCHAFT LV %d" % int(reward.level)
 			if bool(reward.level_up):
 				level_text += "  ·  LEVEL UP!"
-			caption(tx, py + 128.0, "+%d XP  ·  %s" % [int(reward.xp), level_text], 10, GOLD)
-			caption(tx, py + 148.0, "Profil: %d Siege / %d Matches / %d K.O.s" % [int(royale.profile.data.wins), int(royale.profile.data.matches), int(royale.profile.data.kos)], 9, MUTED)
-		caption(tx, py + 186.0, "R = Neustart · Tab = Menü · Esc = Hauptmenü", 10, TEAL)
+			caption(tx, py + 128.0, "+%d XP  ·  %s" % [int(reward.xp), level_text], 13, GOLD)
+			caption(tx, py + 148.0, "Profil: %d Siege / %d Matches / %d K.O.s" % [int(royale.profile.data.wins), int(royale.profile.data.matches), int(royale.profile.data.kos)], 12, MUTED.lightened(0.2))
+		caption(tx, py + 186.0, "R = Neustart · Tab = Menü · Esc = Hauptmenü" if royale.net_mode != "client" else "Der Host startet gleich neu · Esc = Hauptmenü", 13, TEAL)
 
 func _draw_skill_card(x: float, y: float, w: float, h: float, key: String, title: String, value: String, tint: Color, fill_ratio: float, icon_kind: int) -> void:
 	plate(x, y, w, h, INK, Color(tint.r, tint.g, tint.b, 0.85), 9.0)
@@ -376,7 +384,7 @@ func _draw_skill_card(x: float, y: float, w: float, h: float, key: String, title
 		var overlay_h := (h - 30.0) * (1.0 - clampf(fill_ratio, 0.0, 1.0))
 		draw_rect(Rect2(x + 10.0, y + 8.0 + (h - 30.0 - overlay_h), w - 20.0, overlay_h), Color(0.0, 0.0, 0.0, 0.45))
 	# Status unten im Card
-	caption(x, y + h - 8.0, value, 9, tint, w, HORIZONTAL_ALIGNMENT_CENTER)
+	caption(x, y + h - 7.0, value, 12, tint, w, HORIZONTAL_ALIGNMENT_CENTER)
 	# Tasten-Badge oben auf der Karte
 	var kb := 22.0
 	var kx := x + w * 0.5 - kb * 0.5
@@ -385,12 +393,73 @@ func _draw_skill_card(x: float, y: float, w: float, h: float, key: String, title
 	draw_polyline(PackedVector2Array([Vector2(kx + 4.0, ky), Vector2(kx + kb, ky), Vector2(kx + kb - 4.0, ky + kb), Vector2(kx, ky + kb), Vector2(kx + 4.0, ky)]), Color(tint.r, tint.g, tint.b, 0.9), 1.4, true)
 	caption(kx, ky + 16.0, key, 12, TEXT, kb, HORIZONTAL_ALIGNMENT_CENTER)
 	# Name sauber zentriert unter der Karte, mit dunklem Schatten für Kontrast
-	var title_text := title.substr(0, 18)
-	var title_size := 9 if title.length() <= 13 else 8
-	var tx0 := x - 12.0
-	var tw := w + 24.0
-	caption(tx0 + 1.0, y + h + 17.0, title_text, title_size, Color(0.02, 0.04, 0.07, 0.90), tw, HORIZONTAL_ALIGNMENT_CENTER)
-	caption(tx0, y + h + 16.0, title_text, title_size, Color(1, 1, 1, 0.96), tw, HORIZONTAL_ALIGNMENT_CENTER)
+	# Lange Namen brechen zwischen den Wörtern in zwei Zeilen um
+	var lines: Array = [title]
+	if text_w(title, 12) > w + 2.0 and title.contains(" "):
+		var at := title.rfind(" ") if title.find(" ") < title.length() / 3 else title.find(" ")
+		lines = [title.substr(0, at), title.substr(at + 1)]
+	for i in range(lines.size()):
+		var fit := 12 if text_w(lines[i], 12) <= w + 8.0 else 11
+		caption(x - 11.0, y + h + 17.0 + i * 13.0, lines[i], fit, Color(0.02, 0.04, 0.07, 0.90), w + 24.0, HORIZONTAL_ALIGNMENT_CENTER)
+		caption(x - 12.0, y + h + 16.0 + i * 13.0, lines[i], fit, Color(1, 1, 1, 0.97), w + 24.0, HORIZONTAL_ALIGNMENT_CENTER)
+
+# Tipp-Karte (Match) bzw. Lektion (Trainer): Tasten, Erklärung, Fortschritt
+func _draw_coach() -> void:
+	var c = royale.coach
+	if c == null or not c.active or royale.match_over:
+		return
+	var x := 24.0
+	var y := 156.0 if royale.player_team_members().size() < 2 else 236.0
+	if c.finished:
+		if royale.training:
+			solid_panel(x, y, 330.0, 74.0, GOLD)
+			caption(x + 20.0, y + 30.0, "ALLES DRAUF!", 20, GOLD)
+			caption(x + 20.0, y + 55.0, "Freies Üben · R = von vorn · Esc = Menü", 13, TEXT)
+		return
+	var l: Dictionary = c.lesson()
+	var done: bool = c.praise > 0.0
+	var lines := _wrap(String(l.text), 13, 290.0)
+	var h := 92.0 + lines.size() * 17.0 + 22.0
+	var tint := Color("#7df0a0") if done else (GOLD if royale.training else TEAL)
+	solid_panel(x, y, 330.0, h, tint, Color(INK, 0.86))
+	caption(x + 20.0, y + 24.0, "GESCHAFFT!" if done else String(l.title), 15, tint)
+	if royale.training:
+		caption(x, y + 24.0, "%d / %d" % [c.index + 1, c.lessons().size()], 13, MUTED.lightened(0.3), 312.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	else:
+		caption(x, y + 24.0, "TIPP", 12, MUTED.lightened(0.3), 312.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	var kx := x + 20.0
+	var keys: Array = l.keys
+	for i in range(keys.size()):
+		var kw := maxf(36.0, text_w(String(keys[i]), 18) + 20.0)
+		var hit: bool = i < c.got
+		var next: bool = i == c.got and not done
+		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.007)
+		plate(kx, y + 36.0, kw, 34.0, Color("#1d5a3a") if hit else Color("#1b2436"), Color("#7df0a0") if hit else (Color(1, 1, 1, 0.45 + 0.5 * pulse) if next else MUTED), 5.0)
+		caption(kx, y + 59.5, String(keys[i]), 18, Color.WHITE, kw, HORIZONTAL_ALIGNMENT_CENTER)
+		kx += kw + 8.0
+	for i in range(lines.size()):
+		caption(x + 20.0, y + 91.0 + i * 17.0, lines[i], 13, TEXT)
+	caption(x + 20.0, y + h - 10.0, "N — Überspringen" if royale.training else "N — Weiter · H — Tipps ausblenden", 11, MUTED.lightened(0.2))
+
+func _wrap(text: String, height: int, width: float) -> Array:
+	var lines: Array = [""]
+	for word in text.split(" "):
+		var longer: String = word if lines[-1] == "" else lines[-1] + " " + word
+		if text_w(longer, height) <= width:
+			lines[-1] = longer
+		else:
+			lines.append(word)
+	return lines
+
+func _draw_intro() -> void:
+	var t: float = royale.elapsed
+	if royale.training or t > 1.9:
+		return
+	var second: bool = t > 1.0
+	var u := (t - 1.0) if second else t
+	var grow := 1.0 + maxf(0.0, 0.16 - u) * 4.0
+	var fade := clampf(((1.9 if second else 1.0) - t) / 0.2, 0.0, 1.0)
+	slant(size.x * 0.5 - 400.0, size.y * 0.40, "KAMPF!" if second else "BEREIT?", int((92.0 if second else 62.0) * grow), Color(GOLD if second else TEXT, fade), 800.0, HORIZONTAL_ALIGNMENT_CENTER)
 
 func _draw_skill_icon(cx: float, cy: float, kind: int, tint: Color) -> void:
 	var c := Color(tint.r, tint.g, tint.b, 0.95)
@@ -431,10 +500,10 @@ func _draw_target_panel(foe: Dictionary) -> void:
 	var x := size.x - 300.0
 	solid_panel(x, 18.0, 280.0, 60.0, Color(tint, 0.85), INK, -9.0)
 	caption(x + 14.0, 40.0, String(foe.label), 18, TEXT)
-	caption(x + 14.0, 40.0, String(Roster.CHARACTERS[String(foe.char)].title), 9, tint, 252.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	caption(x + 14.0, 40.0, String(Roster.CHARACTERS[String(foe.char)].title), 12, tint, 252.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	var hp := float(foe.hp) / 1000.0
-	skew_meter(x + 14.0, 47.0, 252.0, 11.0, hp, PINK if hp < 0.3 else tint)
-	skew_meter(x + 14.0, 63.0, 252.0, 4.0, float(foe.guard_meter) / 100.0, GOLD)
+	skew_meter(x + 14.0, 48.0, 252.0, 13.0, hp, PINK if hp < 0.3 else tint)
+	skew_meter(x + 14.0, 66.0, 252.0, 5.0, float(foe.guard_meter) / 100.0, GOLD)
 
 func _draw_combo(hits: int, pop: float) -> void:
 	var x := size.x - 250.0
@@ -478,7 +547,7 @@ func _draw_cutin() -> void:
 		draw_rect(Rect2(0, edge, size.x, 3.0), tone)
 		draw_rect(Rect2(0, size.y - edge - 3.0, size.x, 3.0), tone)
 		if not royale.cine.is_empty() and edge > 50.0:
-			caption(size.x - 262.0, size.y - 24.0, "LEERTASTE — ÜBERSPRINGEN", 11, Color(1, 1, 1, 0.55), 240.0, HORIZONTAL_ALIGNMENT_RIGHT)
+			caption(size.x - 262.0, size.y - 24.0, "LEERTASTE — ÜBERSPRINGEN", 13, Color(1, 1, 1, 0.65), 240.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	if royale.cutin_timer <= 0.0:
 		return
 	var total := 1.25

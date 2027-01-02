@@ -28,10 +28,10 @@ godot --path Godot
 F5 öffnet das Hauptmenü im Hero-Spotlight-Layout. Das **globale Farbschema** liegt zentral in `Godot/ui_theme.gd` (Konstanten: Hintergrund `#0B0D14`, Panels `#131722` @ 88–92 % mit 1-px-Rahmen `#262D40`, Text `#E8ECF4`, Nebenschrift `#7D87A3`, Cyan `#1FA6B8`, Gold `#E5A93C`, Krimson `#D93B54`) und als Godot-Theme `Godot/ui_theme.tres` (in `project.godot` als `gui/theme/custom` registriert) für alle Standard-Buttons, Popups und Panels.
 
 - **Hintergrund/Rechts:** Die 3D-Arena *Kurogane Grove* läuft im **Showcase-Modus** von `royale.gd` (nur Arena, Kamera, Licht – keine Spiel-Logik) mit warmer Dämmerung, leichtem Nebel und Tiefenunschärfe. Der gewählte Kämpfer steht groß in Idle-Pose auf dem Holzring (Rim-Light in Charakterfarbe; helle Texturen wie Kais Hoodie werden per Shader-`brightness`/`saturation` gedimmt).
-- **Links:** dunkles, angeschrägtes Panel mit Logo `NEON BREAKERS` (dezentem Cyan-Unterstrich) + Untertitel `12-SPIELER ANIME MELEE ROYALE` und sechs vertikalen Buttons: **BATTLE ROYALE** (Cyan-CTA, „SOLO / DUO / TRIO"), **COMBAT LAB** (Gold-Akzent), **ONLINE LOBBY** (klappt Host `H` / Join `C` auf), **KÄMPFER** (Detail-Panel mit Passiv/Specials/Overdrive/Palette, `K`), **EINSTELLUNGEN** (Musik, SFX, Vollbild, Hilfe), **BEENDEN**.
+- **Links:** dunkles, angeschrägtes Panel mit Logo `NEON BREAKERS` (dezentem Cyan-Unterstrich) + Untertitel `12-SPIELER ANIME MELEE ROYALE` und sieben vertikalen Buttons: **BATTLE ROYALE** (Cyan-CTA, „SOLO / DUO / TRIO"), **COMBAT LAB** (Gold-Akzent), **KOMBO-TRAINER** (`T`, geführte Lektionen), **ONLINE LOBBY** (Hosten `H`, Adressfeld für die IP des Hosts, Beitreten `C`, zeigt die eigene Adresse), **KÄMPFER** (Detail-Panel mit Passiv/Specials/Overdrive/Palette, `K`), **EINSTELLUNGEN** (Lautstärkeregler für Musik und Effekte, Vollbild, Kantenglättung, Grafikdetails, Renderauflösung 100/77/60 % mit FSR, FPS-Anzeige, Leistungstest, Hilfe; alles wird gespeichert), **BEENDEN**.
 - **Oben rechts:** kompaktes Profil-Badge (Icon, Level des gewählten Kämpfers, Siege, Matches/K.O.s/Siegquote).
 - **Unten Mitte:** Charakter-Leiste mit fünf Porträt-Kacheln (`KAI`, `MORA`, `YUNA`, `JINX`, `REN`), Pfeilen ‹ › und Infozeile `{NAME} — {ROLLE} / {TITEL} | LEVEL {X}`. Aktive Kachel hat einen Gold-Rahmen; das 3D-Modell wechselt sofort mit.
-- **Steuerung:** `↑/↓` + `Enter` (Auswahl/Bestätigen), `←/→` oder `1–5` (Kämpfer), `P` (Palette), `M` (Musik), `H`/`C` (Host/Join), `L` (Lab), `K` (Kämpfer-Details), **`F1`** öffnet die Hilfe-/Steuerungsübersicht (Royale-, Lab- und Menü-Tasten, Waffen & Buffs), `Esc` schließt Overlays bzw. beendet das Spiel.
+- **Steuerung:** `↑/↓` + `Enter` (Auswahl/Bestätigen), `←/→` oder `1–5` (Kämpfer), `P` (Palette), `M` (Ton an/aus), `H`/`C` (Host/Join), `L` (Lab), `K` (Kämpfer-Details), **`F1`** öffnet die Hilfe-/Steuerungsübersicht (Royale-, Lab- und Menü-Tasten, Waffen & Buffs), `Esc` schließt Overlays bzw. beendet das Spiel.
 
 In beiden Szenen führt `Esc` zurück ins Menü.
 
@@ -86,7 +86,10 @@ KI-Bots nutzen Specials, blocken/parrien gelegentlich und führen Relays aus; di
 ### Online-Multiplayer & Dedicated Server (`Godot/net.gd`, `royale.gd`)
 
 - **Host-authoritativ über ENet** (Port `7777`, bis zu 12 Kämpfer): Der Host simuliert das Match, Clients senden ihre Eingaben (Richtung, Block, Aktionen) und erhalten ca. 20×/s kompakte Zustands-Snapshots (Kämpfer, Loot, Pods, Storm, Feed, Match-Ende). Clients laufen ohne eigene Simulation; Kamera/HUD nutzen den bestätigten Zustand.
-- **Im Menü**: `ONLINE HOSTEN` (`H`) startet einen Host und öffnet das Royale; `JOIN` (`C`) verbindet sich mit `127.0.0.1:7777`. Nicht verbundene Slots bleiben KI-Bots; verbindet sich ein Client, übernimmt er den nächsten freien Kämpfer-Slot (im Duos-Modus z. B. Slot 1 als Teamkollege des Hosts, im Trios-Modus die weiteren Team-Slots), beim Trennen wird der Kämpfer wieder Bot. `Esc` trennt die Verbindung und kehrt ins Menü zurück.
+- **Im Menü**: `ONLINE HOSTEN` (`H`) startet einen Host und öffnet das Royale; `JOIN` (`C`) verbindet sich mit der eingetragenen Adresse (`IP` oder `IP:Port`). Nicht verbundene Slots bleiben KI-Bots; verbindet sich ein Client, übernimmt er den nächsten freien Kämpfer-Slot (im Duos-Modus z. B. Slot 1 als Teamkollege des Hosts, im Trios-Modus die weiteren Team-Slots), beim Trennen wird der Kämpfer wieder Bot. `Esc` trennt die Verbindung und kehrt ins Menü zurück.
+- **Eigene Figur:** Mitspieler bringen ihre gewählte Figur und Farbe mit. Meldungen, Kombozähler, Platzierung und Profilfortschritt gehören jedem selbst.
+- **Ultimates online:** Das Match läuft weiter. Angreifer und Ziel sind für die Dauer der Szene eingefroren und unverwundbar und sehen sie beide; alle anderen sehen die Ultimate von außen.
+- Nach dem Matchende startet der Host nach zwölf Sekunden von selbst neu. Datenmenge: rund 33 KB/s je Mitspieler (gemessen mit drei Kämpfern; mit zwölf aktiven mehr).
 - **Dedicated Server (headless)**: startet das Match mit KI für nicht besetzte Slots, erste Clients übernehmen Slot 0, 1, …:
 
 ```sh
@@ -137,9 +140,18 @@ godot --path Godot res://royale.tscn -- --join=192.168.1.20 --port=7777
 
 ### Audio (`Godot/audio.gd`, Autoload)
 
-- Prozedurale Audio-Engine ohne externe Asset-Dateien: erzeugt einen nahtlosen Synthwave-Loop (Am–F–C–G, Bass, Arpeggio, Pad, Hi-Hat) und Arcade-SFX (Punch, Heavy, Block, Parry, K.O., Pickup, Dash, Overdrive) als `AudioStreamWAV` zur Laufzeit.
-- Der Musik-Loop wird unter `user://neon_music_v1.tres` gecacht und läuft über Szenenwechsel hinweg weiter; im Menü schaltet `M` die Musik stumm/laut. Im Headless-Modus ist die Audioausgabe automatisch deaktiviert.
-- SFX-Hooks sitzen in Battle Royale (Treffer, Block/Parry, K.O., Dash, Loot, Overdrive) und im Combat Lab (Treffer, Block/Parry, K.O., Dash, Overdrive).
+- Echte Aufnahmen statt Synthesizer: rund 60 Effekte und drei Musikstücke (Menü, Kampf, letzte Sturmphase) unter `Godot/art/audio/`, alle aus CC0-Quellen. Herkunft und Lizenzen stehen in `Godot/art/audio/README.md`, gemischt werden sie mit `Tools/audio/build_audio.py`.
+- Jede Signature-Attacke und jede Ultimate hat einen eigenen Klang; Treffer, Schwünge und Schritte wechseln zwischen Varianten. Entfernte Kämpfe sind leiser. Während einer Ultimate geht die Musik kurz zurück.
+- Getrennte Lautstärkeregler in den Einstellungen, `M` schaltet im Menü alles stumm. Headless bleibt der Ton aus.
+
+### Einstieg (`Godot/coach.gd`)
+
+- **Tipps im Match:** In den ersten drei Matches erklärt eine kleine Karte Schlagfolge, Luftkombo, Sprintangriff, Verfolgen und Aufladen. `N` blättert weiter, `H` blendet die Tipps dauerhaft aus.
+- **Kombo-Trainer:** acht Lektionen gegen einen Übungspartner, ohne Sturm und ohne K.O. Die nächste Taste leuchtet, geschaffte werden grün. Erreichbar im Menü (`T`) und im Combat Lab.
+
+### Leistung messen (`Godot/bench.gd`)
+
+Einstellungen → LEISTUNGSTEST (oder `godot --path Godot res://royale.tscn -- --bench`) lässt zwölf Bots je zehn Sekunden in hohen und niedrigen Details kämpfen und zeigt mittlere Bildrate, langsamstes Prozent und eine Empfehlung.
 
 ### Combat-Labor (`Godot/lab.tscn`)
 
@@ -155,7 +167,7 @@ godot --headless --path Godot --script smoke.gd
 godot --headless --path Godot --script smoke_royale.gd
 ```
 
-`smoke.gd` prüft die bisherigen 25 Labor-Checks plus Roster-, Waffen-, Buff-, Blutrausch- und Gegner-Special-Tests (44 Checks). `smoke_royale.gd` prüft Aufbau (Solo/Duos/Trios), Bewegung, Angriffe, Specials, Loot, Pods, Downed/Revive inkl. Rettungsfortschritt, Block/Parry/Guard-Break/Mora-Gegengewicht, Tag-Relay, K.O./Blutrausch/Bounty/Drop, Storm, Match-Ende, Overdrive, Profil/Persistenz/Paletten, Snapshot-Roundtrip, Remote-Steuerung, geriggte KayKit-Animationen, MMO-Kamera-Bewegung einen längeren Bot-Kampf und das Arena-Fighter-Kampfsystem und die zerstörbare Arena, eigene Bewegungen je Kämpfer und alle Ultimate-Szenen (70 Checks). Host/Client und Dedicated-Server wurden zusätzlich als zwei getrennte Headless-Prozesse über ENet verifiziert (Slot-Zuweisung, erster Snapshot, Verlassen → Bot).
+`smoke.gd` prüft die bisherigen 25 Labor-Checks plus Roster-, Waffen-, Buff-, Blutrausch- und Gegner-Special-Tests (44 Checks). `smoke_royale.gd` prüft Aufbau (Solo/Duos/Trios), Bewegung, Angriffe, Specials, Loot, Pods, Downed/Revive inkl. Rettungsfortschritt, Block/Parry/Guard-Break/Mora-Gegengewicht, Tag-Relay, K.O./Blutrausch/Bounty/Drop, Storm, Match-Ende, Overdrive, Profil/Persistenz/Paletten, Snapshot-Roundtrip, Remote-Steuerung, geriggte KayKit-Animationen, MMO-Kamera-Bewegung einen längeren Bot-Kampf und das Arena-Fighter-Kampfsystem und die zerstörbare Arena, eigene Bewegungen je Kämpfer und alle Ultimate-Szenen sowie Sounds, Regler, Tipps, alle acht Trainer-Lektionen und die Auswertung des Leistungstests (87 Checks). `Tools/net/net_test.sh <godot>` startet einen Host und zwei Mitspieler als echte Prozesse und prüft Figurenwahl, Ultimate-Szenen, Ergebnis und Neustart (31 Checks). Host/Client und Dedicated-Server wurden zusätzlich als zwei getrennte Headless-Prozesse über ENet verifiziert (Slot-Zuweisung, erster Snapshot, Verlassen → Bot).
 
 Im Combat-Labor wählst du oben deinen Kämpfer (Kai, Mora, Yuna, Jinx, Ren) und den Gegner; alle 18 Specials, Waffen über `E` an den fünf Loot-Spots, Map-Buffs an den Pods sowie Overdrive-Finisher sind verfügbar. In den Duell-Modi nutzt der Gegner-Bot jetzt jeden dritten Angriff ein Charakter-Special seines gewählten Kämpfers (z. B. Moras Chain Snare/Concrete Embrace, Yunas Comet Step, Jinx' Rubberneck); Command-Grabs sind nicht blockbar, der Warnring färbt sich in der Kämpferfarbe.
 

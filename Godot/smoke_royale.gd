@@ -590,6 +590,91 @@ func run() -> void:
 	check("scene_reset", r.cine.is_empty() and r.cinematic_timer == 0.0 and r.arena.visible)
 	r.present_headless = false
 	r.select_character(0)
+	# 23) Alle im Code benutzten Klänge liegen als Datei vor
+	var audio = root.get_node("Audio")
+	var missing: Array = []
+	var pattern := RegEx.create_from_string("(?:_sfx|play_sfx|_ui_sound|_announce)\\(\"([a-z_0-9]+)\"(?:, \"([a-z_0-9]+)\")?")
+	for file in ["royale.gd", "lab.gd", "menu.gd", "signature.gd", "coach.gd"]:
+		for hit in pattern.search_all(FileAccess.get_file_as_string("res://" + file)):
+			var key := hit.get_string(2) if hit.get_string(2) != "" else hit.get_string(1)
+			if not audio.has_sound(key) and not missing.has(key):
+				missing.append(key)
+	for key in Sign.SOUND.values():
+		if not audio.has_sound(String(key)):
+			missing.append(key)
+	if not missing.is_empty():
+		print("fehlende Sounds: ", missing)
+	check("sounds_exist", missing.is_empty())
+	audio.set_music_volume(0.0)
+	var muted := AudioServer.is_bus_mute(AudioServer.get_bus_index("Music"))
+	audio.set_music_volume(0.7)
+	check("volume", muted and not AudioServer.is_bus_mute(AudioServer.get_bus_index("Music")))
+	# 24) Teamfarbe: eigene Figur und Gegner bekommen verschiedene Kanten
+	r.start_match()
+	advance(r, 5)
+	check("team_edge", r.hud.teal_of(r.player) != r.hud.teal_of(r.fighters[5]) and r.VroidChar.TEAM_OWN != r.VroidChar.TEAM_FOE)
+	# 25) Tipps im Match: erscheinen, lassen sich weiterschalten und abstellen
+	r.profile.data.tips_left = 3
+	r.start_match()
+	var tip_first: String = String(r.coach.lesson().id)
+	r.coach.skip()
+	var tip_second: String = String(r.coach.lesson().id)
+	r.coach.active = false
+	check("tips", tip_first == "string" and tip_second == "air")
+	# 26) Kombo-Trainer: jede Lektion ist mit den genannten Tasten schaffbar
+	r.training = true
+	r.start_match()
+	check("trainer_start", r.fighters.size() == 2 and r.coach.lessons().size() == 8)
+	var keys := {"string": ["light"], "air": ["launcher", "light"], "chase": ["heavy", "dash"], "homing": ["light"],
+		"special": ["special0", "special1", "special2"], "overdrive": ["overdrive"]}
+	for number in range(8):
+		var id: String = String(r.coach.lesson().id)
+		var step := 0
+		for i in range(1500):
+			if r.coach.index != number or r.coach.finished:
+				break
+			if r.coach.praise > 0.0:
+				pass
+			elif keys.has(id) and String(r.player.buffer) == "":
+				var list: Array = keys[id]
+				var cmd: String = list[mini(r.coach.got, list.size() - 1)]
+				if id == "special":
+					cmd = list[step % 3]
+				if id == "overdrive" and r.coach.got == 1 and r._flat_dist(r.player.pos, r.fighters[1].pos) > 2.0:
+					pass      # erst herankommen lassen
+				elif String(r.player.move) == "" or (id in ["string", "air", "chase"] and int(r.player.hits_done) > 0):
+					r.queue(cmd)
+					step += 1
+			r.tick(Vector3.ZERO, 1.0 / 60.0, id == "guard", id == "charge")
+		check("trainer_%s" % id, r.coach.index == number + 1)
+	check("trainer_done", r.coach.finished and not r.match_over)
+	r.training = false
+	r.start_match()
+	# 27) Leistungstest: Auswertung stimmt
+	var frames := PackedFloat32Array()
+	for i in range(99):
+		frames.append(0.01)
+	frames.append(0.05)
+	var bench: Dictionary = load("res://bench.gd").summary(frames)
+	check("bench_summary", int(bench.mean) == 96 and int(bench.worst) == 20)
+	# 28) Menü: Regler und Schalter
+	var menu = load("res://menu.tscn").instantiate()
+	root.add_child(menu)
+	menu.set_volume(0, 0.33)
+	var stepped: bool = is_equal_approx(float(menu.profile.data.music_vol), 0.35)
+	menu.toggle_mute()
+	var silent: bool = float(menu.profile.data.music_vol) == 0.0
+	menu.toggle_mute()
+	check("menu_volume", stepped and silent and is_equal_approx(float(menu.profile.data.music_vol), 0.35))
+	menu.set_volume(0, 0.7)
+	menu.profile.save()
+	var fits := true
+	for i in range(menu.ITEMS.size()):
+		fits = fits and menu.button_rect(i).end.y < 660.0
+	check("menu_fits", fits and menu.item_index("trainer") >= 0)
+	menu.queue_free()
+	await process_frame
+	await process_frame
 	var passed := 0
 	for v in results:
 		if v:

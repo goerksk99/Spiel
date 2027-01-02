@@ -1,35 +1,33 @@
-extends Control
+extends "res://royale_hud.gd"
 
-const Roster = preload("res://roster.gd")
-const Ui = preload("res://ui_theme.gd")
-# Cyber-Noir-Farbschema (zentral in ui_theme.gd)
-const INK := Color(0.043, 0.051, 0.078, 0.92)
-const TEAL := Ui.CYAN_HI
-const PINK := Ui.CRIMSON
-const GOLD := Ui.GOLD
-const MUTED := Ui.MUTED
-const TRACK := Ui.TRACK
-const TEXT := Ui.TEXT
-const BORDER := Ui.BORDER
+# HUD des Combat Lab: dieselben Bausteine wie im Battle Royale (royale_hud.gd),
+# nur mit den Werten aus lab.gd (Abklingzeiten in Ticks, Runden, Kombozähler).
+
+const ProfileScript = preload("res://profile.gd")
 var lab
 var help := false
 var notice := ""
-var face := SystemFont.new()
+var profile = ProfileScript.new()
+var combo_seen := 0
+var combo_pop := 0.0
+const HELP := [
+	["WASD", "Bewegung"], ["SHIFT", "Dash"], ["J", "Light"], ["K", "Heavy"], ["I", "Launcher"],
+	["1 2 3", "Specials"], ["L", "Block, im letzten Moment Parry"], ["E", "Waffe aufheben"], ["G", "Schild werfen"],
+	["O", "Weapon Break"], ["P", "Overdrive, dann Finisher"], ["TAB / Q", "Fixieren / Ziel wechseln"],
+	["R", "Neustart"], ["F2", "Zuschauen"], ["ESC", "Hauptmenü"]]
 
-func _ready() -> void:
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	face.font_names = PackedStringArray(["DejaVu Sans"])
-	face.font_weight = 700
-
-func caption(x: float, y: float, value: String, height: int, tint := TEXT) -> void:
-	draw_string(face, Vector2(x, y), value, HORIZONTAL_ALIGNMENT_LEFT, -1, height, tint)
-
-func plate(x: float, y: float, w: float, h: float, tint: Color) -> void:
-	draw_colored_polygon(PackedVector2Array([Vector2(x,y), Vector2(x+w,y), Vector2(x+w-9,y+h), Vector2(x,y+h)]), tint)
-
-func meter(x: float, y: float, w: float, h: float, ratio: float, tint: Color) -> void:
-	draw_rect(Rect2(x,y,w,h), TRACK)
-	draw_rect(Rect2(x,y,w*clampf(ratio,0,1),h), tint)
+func _bust(key: String, center: Vector2, radius: float, tint: Color) -> void:
+	diamond(center.x, center.y, radius + 7.0, Color("#0c1a2a"), Color(tint, 0.9), 2.4)
+	var bust: Texture2D = PORTRAITS.get(key, null)
+	if bust == null:
+		return
+	var poly := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	for p in [Vector2(0, -radius), Vector2(radius, 0), Vector2(0, radius), Vector2(-radius, 0)]:
+		poly.append(center + p)
+		uvs.append((HEAD.position + HEAD.size * (p / (radius * 2.0) + Vector2(0.5, 0.5))) / Vector2(bust.get_size()))
+	draw_colored_polygon(poly, tint.darkened(0.6))
+	draw_colored_polygon(poly, Color.WHITE, uvs, bust)
 
 func marker(actor: Node3D, health: int, tint: Color, selected: bool) -> void:
 	if not actor.visible or health <= 0:
@@ -38,91 +36,88 @@ func marker(actor: Node3D, health: int, tint: Color, selected: bool) -> void:
 	if lab.camera.is_position_behind(anchor):
 		return
 	var pos: Vector2 = lab.camera.unproject_position(anchor)
-	var maximum: int = lab.ROUND_HP[lab.round_index] if lab.mode == lab.Mode.SURVIVAL else 1000
-	meter(pos.x-26,pos.y,52,4,float(health)/maximum,tint)
+	meter(pos.x - 28.0, pos.y, 56.0, 5.0, float(health) / _max_hp(), tint)
 	if selected:
-		draw_colored_polygon(PackedVector2Array([pos+Vector2(-5,-9),pos+Vector2(5,-9),pos+Vector2(0,-3)]),Color.WHITE)
+		draw_colored_polygon(PackedVector2Array([pos + Vector2(-6, -11), pos + Vector2(6, -11), pos + Vector2(0, -3)]), Color.WHITE)
 
-func card(x: float, y: float, title: String, value: String, tint: Color, width := 118.0) -> void:
-	plate(x, y, width, 55, INK)
-	caption(x + 9, y + 20, title, 9, MUTED)
-	caption(x + 9, y + 45, value, 16, tint)
+func _max_hp() -> float:
+	return float(lab.ROUND_HP[lab.round_index]) if lab.mode == lab.Mode.SURVIVAL else 1000.0
+
+func _process(delta: float) -> void:
+	combo_pop = maxf(0.0, combo_pop - delta * 4.0)
 
 func _draw() -> void:
 	if not lab or not lab.is_node_ready():
 		return
-	var right := size.x - 24
-	var floor_y := size.y - 24
-	var enemy_color: Color = lab.enemy_color()
+	draw_fps(profile)
 	var info: Dictionary = lab.char_data()
-	plate(24,22,295,83,INK)
-	plate(24,22,58,4,TEAL)
-	caption(38,51,String(lab.char_name).to_upper(),25)
-	caption(112,49,String(info.passive).to_upper(),10,MUTED)
-	caption(208,49,"%d HP" % lab.player_hp,15,TEAL)
-	meter(38,61,258,11,lab.player_hp/1000.0,TEAL)
-	caption(38,92,"FLOW",11,MUTED)
-	meter(81,83,73,6,lab.flow/100.0,TEAL)
-	caption(166,92,"GUARD",11,MUTED)
-	meter(218,83,78,6,lab.guard_meter/100.0,GOLD)
-	var target_x := right - 240
-	plate(target_x,22,240,64,INK)
-	plate(target_x,22,58,4,enemy_color)
-	caption(target_x+14,51,String(lab.enemy_name()).to_upper(),22)
-	caption(target_x+151,50,"%d HP" % lab.hp,14,enemy_color)
-	var max_hp: int = lab.ROUND_HP[lab.round_index] if lab.mode == lab.Mode.SURVIVAL else 1000
-	meter(target_x+14,62,204,8,float(lab.hp)/max_hp,enemy_color)
-	marker(lab.dummy,lab.hp,enemy_color,lab.locked)
+	var accent := Color(0.122, 0.651, 0.722, 0.85)
+	# --- Oben links: eigene Figur
+	_bust(String(lab.char_name), Vector2(74.0, 72.0), 49.0, Color(info.color))
+	solid_panel(128.0, 18.0, 256.0, 108.0, accent)
+	caption(146.0, 43.0, String(lab.char_name).to_upper(), 22, TEXT)
+	caption(146.0, 42.0, String(info.passive).to_upper(), 11, GOLD, 222.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	skew_meter(146.0, 52.0, 222.0, 16.0, lab.player_hp / 1000.0, Color("#2FB4C4") if lab.player_hp >= 300 else PINK)
+	caption(146.0, 64.5, "%d HP" % lab.player_hp, 12, Color.WHITE, 216.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	caption(146.0, 87.0, "FLOW", 11, MUTED.lightened(0.2))
+	skew_meter(196.0, 78.0, 172.0, 9.0, lab.flow / 100.0, Color("#3f8dff"))
+	caption(146.0, 112.0, "GUARD", 11, MUTED.lightened(0.2))
+	skew_meter(196.0, 103.0, 172.0, 9.0, lab.guard_meter / 100.0, GOLD if lab.guard_meter > 30 else PINK)
+	# --- Oben rechts: Gegner
+	var foe_color := FOE
+	var x := size.x - 300.0
+	solid_panel(x, 18.0, 280.0, 62.0, Color(foe_color, 0.85), INK, -9.0)
+	caption(x + 14.0, 41.0, String(lab.enemy_name()).to_upper(), 18, TEXT)
+	caption(x + 14.0, 41.0, "%d HP" % lab.hp, 14, foe_color, 252.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	skew_meter(x + 14.0, 52.0, 252.0, 14.0, float(lab.hp) / _max_hp(), foe_color)
+	marker(lab.dummy, lab.hp, foe_color, lab.locked)
 	if lab.mode == lab.Mode.MELEE:
-		marker(lab.rival,lab.reserve.hp,GOLD if lab.rival == lab.ren else PINK,false)
+		marker(lab.rival, lab.reserve.hp, GOLD, false)
+	# --- Kombozähler
+	if lab.combo != combo_seen:
+		combo_pop = 1.0 if lab.combo > combo_seen else 0.0
+		combo_seen = lab.combo
 	if lab.combo >= 2:
-		caption(32,163,"%02d" % lab.combo,44,GOLD)
-		caption(98,158,"HITS",15)
+		var tint := GOLD if lab.combo < 6 else Color("#ff8a3c")
+		slant(size.x - 250.0, size.y * 0.47, "%d" % lab.combo, 64 + int(combo_pop * 26.0), tint, 120.0, HORIZONTAL_ALIGNMENT_RIGHT)
+		slant(size.x - 122.0, size.y * 0.47, "HITS", 24, TEXT)
 	if not notice.is_empty():
-		plate(24,179,340,36,INK)
-		caption(37,203,notice,16)
-	var specs: Array = info.specials
-	var start_x := right - 614
+		var nw := maxf(300.0, text_w(notice, 14) + 48.0)
+		plate(size.x * 0.5 - nw * 0.5, 92.0, nw, 30.0, INK_SOFT, PINK, 10.0)
+		caption(size.x * 0.5 - nw * 0.5, 112.5, notice, 14, TEXT, nw, HORIZONTAL_ALIGNMENT_CENTER)
+	# --- Unten: Karten wie im Royale
+	var cw := 104.0
+	var gap := 8.0
+	var bx0 := size.x - 24.0 - cw * 5.0 - gap * 4.0
+	var card_y := size.y - 130.0
 	for i in range(3):
-		var spec: Dictionary = specs[i]
-		var title := "%d  %s" % [i + 1, String(spec.name).to_upper()]
-		var value := "Bereit"
-		var tint := Color.WHITE
-		if lab.special_cds[i] > 0:
-			value = "%.1f s" % (lab.special_cds[i] / 60.0)
-			tint = MUTED
-		elif lab.flow < int(spec.cost):
-			value = "%d Flow" % int(spec.cost)
-			tint = PINK
-		card(start_x + i * 124, floor_y - 55, title, value, tint)
-	var weapon_value := "Fäuste"
-	var weapon_tint := Color.WHITE
-	var weapon_title := "E  WAFFE"
+		var spec: Dictionary = info.specials[i]
+		var cd := float(lab.special_cds[i]) / 60.0
+		var ready: bool = cd <= 0.0 and lab.flow >= int(spec.cost)
+		var value := "%d FLOW" % int(spec.cost) if cd <= 0.0 else "%.1fs" % cd
+		_draw_skill_card(bx0 + i * (cw + gap), card_y, cw, 74.0, str(i + 1), String(spec.name).to_upper(), value, TEAL if ready else MUTED, 1.0 if cd <= 0.0 else clampf(1.0 - cd / maxf(float(spec.cooldown), 0.01), 0.0, 1.0), i)
+	var weapon_title := "FÄUSTE"
+	var weapon_value := "BEREIT"
+	var weapon_tint := TEXT
 	if lab.weapon_uses > 0:
 		var bow: Dictionary = lab.active_weapon()
-		weapon_title = "E  " + String(bow.short).to_upper()
-		var durability := int(bow.durability)
+		weapon_title = String(bow.short).to_upper()
+		weapon_value = "%d/%d" % [lab.weapon_uses, int(bow.durability)]
 		if lab.weapon_uses <= 2:
-			weapon_value = "O  BRUCH"
-			weapon_tint = PINK
-		else:
-			weapon_value = "%d/%d" % [lab.weapon_uses, durability]
-	card(start_x + 372, floor_y - 55, weapon_title, weapon_value, weapon_tint)
+			weapon_value = "O — BRUCH"
+			weapon_tint = FOE
+	_draw_skill_card(bx0 + 3 * (cw + gap), card_y, cw, 74.0, "E", weapon_title, weapon_value, weapon_tint, 1.0, 3)
 	var od: Dictionary = info.overdrive
-	var od_value := "Bereit"
-	var od_tint := GOLD
+	var od_value := "%d%%" % lab.overdrive_charge
 	if lab.overdrive_ticks > 0:
-		od_value = "%.1f s" % (lab.overdrive_ticks / 60.0)
-		if lab.char_name == "Ren" and lab.parry_ready:
-			od_value = "FINISHER!"
-		elif lab.char_name == "Ren":
-			od_value = "Parry nötig"
-	else:
-		od_value = "BEREIT" if lab.overdrive_charge == 100 else "%d%%" % lab.overdrive_charge
-		if lab.overdrive_charge < 100:
-			od_tint = MUTED
-	card(start_x + 496, floor_y - 55, "P  OVERDRIVE", od_value, od_tint)
-	caption(start_x, floor_y - 64, "F1   Steuerung", 12, MUTED)
+		od_value = "%.1fs" % (lab.overdrive_ticks / 60.0)
+		if lab.char_name == "Ren":
+			od_value = "FINISHER!" if lab.parry_ready else "PARRY NÖTIG"
+	elif lab.overdrive_charge >= 100:
+		od_value = "BEREIT"
+	var od_ready: bool = lab.overdrive_charge >= 100 or lab.overdrive_ticks > 0
+	_draw_skill_card(bx0 + 4 * (cw + gap), card_y, cw, 74.0, "P", String(od.name).to_upper(), od_value, GOLD if od_ready else MUTED, 1.0 if od_ready else lab.overdrive_charge / 100.0, 4)
+	# --- Buffs
 	var buff_lines: Array = []
 	if lab.shrine_ticks > 0:
 		buff_lines.append(["ADRENALIN %.0f s" % ceili(lab.shrine_ticks / 60.0), TEAL])
@@ -130,11 +125,14 @@ func _draw() -> void:
 		if int(lab.buff_ticks.get(buff_key, 0)) > 0:
 			buff_lines.append(["%s %.0f s" % [String(Roster.BUFFS[buff_key].name).to_upper(), ceili(int(lab.buff_ticks[buff_key]) / 60.0)], lab.buff_color(buff_key)])
 	if lab.bloodrush > 0:
-		buff_lines.append(["BLUTRAUSCH x%d  +%d%% DMG" % [lab.bloodrush, lab.bloodrush * 2], GOLD])
+		buff_lines.append(["BLUTRAUSCH x%d  +%d%% SCHADEN" % [lab.bloodrush, lab.bloodrush * 2], GOLD])
 	for i in range(buff_lines.size()):
-		caption(372, 86 + i * 18, buff_lines[i][0], 13, buff_lines[i][1])
+		caption(bx0, card_y - 20.0 - i * 17.0, buff_lines[i][0], 13, buff_lines[i][1])
 	if help:
-		plate(24,229,389,238,INK)
-		var lines := ["STEUERUNG", "WASD Bewegung   Shift Dash", "J Light   K Heavy   I Launcher", "1/2/3 Specials (U = Special 2)", "L Block / Parry   E Aufheben", "G Schild werfen   O Weapon Break", "P Overdrive / Finisher", "Tab Fixieren   Q Ziel   R Neustart", "F1 Hilfe   F2 Zuschauen"]
-		for i in range(lines.size()):
-			caption(40,254+i*24,lines[i],15,TEAL if i==0 else TEXT)
+		solid_panel(24.0, 148.0, 360.0, 44.0 + HELP.size() * 21.0, TEAL, Color(INK, 0.95))
+		caption(46.0, 174.0, "STEUERUNG", 16, TEAL)
+		for i in range(HELP.size()):
+			caption(46.0, 200.0 + i * 21.0, HELP[i][0], 13, GOLD)
+			caption(130.0, 200.0 + i * 21.0, HELP[i][1], 13, TEXT)
+	else:
+		caption(28.0, size.y - 18.0, "F1 — Steuerung", 12, MUTED.lightened(0.3))

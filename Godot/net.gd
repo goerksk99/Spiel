@@ -13,6 +13,7 @@ signal peer_left(peer_id: int)
 signal input_received(peer_id: int, payload: Dictionary)
 signal snapshot_received(snapshot: Array)
 signal slot_assigned(fighter_id: int)
+signal hello_received(peer_id: int, payload: Dictionary)
 
 const DEFAULT_PORT := 7777
 const MAX_PEERS := 11
@@ -104,10 +105,20 @@ func send_input(payload: Dictionary) -> void:
 		return
 	input_received.emit(multiplayer.get_remote_sender_id(), payload)
 
-# Host -> Alle Clients: kompakter Zustands-Snapshot
-@rpc("authority", "call_remote", "reliable")
-func push_snapshot(snapshot: Array) -> void:
-	if is_client:
+# Client -> Host: gewählte Figur
+@rpc("any_peer", "call_remote", "reliable")
+func hello(payload: Dictionary) -> void:
+	if is_host:
+		hello_received.emit(multiplayer.get_remote_sender_id(), payload)
+
+# Host -> Alle Clients: gepackter Zustands-Snapshot. Darf verloren gehen, der nächste folgt
+# nach 50 ms; so staut ein fehlendes Paket nicht alle späteren auf.
+@rpc("authority", "call_remote", "unreliable_ordered")
+func push_snapshot(packed: PackedByteArray, raw_size: int) -> void:
+	if not is_client or raw_size <= 0 or raw_size > 1 << 20:
+		return
+	var snapshot = bytes_to_var(packed.decompress(raw_size, FileAccess.COMPRESSION_ZSTD))
+	if snapshot is Array:
 		snapshot_received.emit(snapshot)
 
 # Host -> Client: zugewiesener Kämpfer-Slot (0..11)

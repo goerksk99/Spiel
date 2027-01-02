@@ -8,6 +8,7 @@ extends Node3D
 const Roster = preload("res://roster.gd")
 const TOON = preload("res://toon.gdshader")
 const RoyaleHUD = preload("res://royale_hud.gd")
+const Coach = preload("res://coach.gd")
 const ProfileScript = preload("res://profile.gd")
 const Fx = preload("res://fx.gd")
 const Rigged = preload("res://rigged_character.gd")
@@ -145,6 +146,15 @@ var net_next_slot := 1
 var remote_inputs: Dictionary = {}
 var net_pending_cmds: Array = []
 var net_first_snapshot_logged := false
+var net_heroes: Dictionary = {}      # Slot -> gewählte Figur des Mitspielers
+var net_bytes := 0                   # gesendete bzw. empfangene Snapshot-Daten
+const NET_RESTART := 12.0            # nach dem Ende startet der Host von selbst neu
+# Kombo-Trainer und Tipps
+static var training_request := false
+static var bench_request := false
+var training := false
+var coach = null
+var announced := {}
 # Anime-Präsentation
 var speedlines: ColorRect = null
 var cutin_title := ""
@@ -184,11 +194,14 @@ func _ready() -> void:
 	profile = ProfileScript.new()
 	player_char = profile.last_char()
 	ArenaMap.detail = int(profile.data.detail)
+	_apply_graphics()
 	audio = get_node_or_null("/root/Audio")
 	if audio != null:
-		audio.start_music()
+		audio.start_music("menu" if showcase else "battle")
 	if showcase:
 		_setup_showcase()
+		for unused in [hud, mode_select, char_select, restart_btn]:      # im Menü nicht gebraucht
+			unused.queue_free()
 		return
 	Fx.add_environment(self)
 	build_arena()
@@ -244,11 +257,25 @@ func _ready() -> void:
 	bar.add_child(restart_btn)
 	rng.seed = 1337
 	_setup_net()
+	training = net_mode == "" and (training_request or "--trainer" in OS.get_cmdline_user_args())
+	training_request = false
+	coach = Coach.new(self)
 	if net_mode == "client":
 		mode_select.disabled = true
 		char_select.disabled = true
 		restart_btn.disabled = true
 	start_match()
+	if net_mode == "client" and int(net.my_slot) >= 0:      # Platz kam schon vor dem Szenenwechsel
+		_on_net_slot_assigned(int(net.my_slot))
+	if bench_request or "--bench" in OS.get_cmdline_user_args():
+		bench_request = false
+		add_child(load("res://bench.gd").new())
+
+# Kantenglättung und Renderauflösung aus dem Profil
+func _apply_graphics() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	ProfileScript.apply_graphics(get_tree().root, profile.data)
 
 func select_mode(index: int) -> void:
 	mode = index as Mode
@@ -305,6 +332,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_toggle_lock()
 			KEY_TAB:
 				menu_bar.visible = not menu_bar.visible
+			KEY_SPACE, KEY_ENTER:
+				cinematic_timer = minf(cinematic_timer, 0.02)
 			KEY_ESCAPE:
 				_leave_net()
 				get_tree().change_scene_to_file("res://menu.tscn")
@@ -331,6 +360,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_F: _toggle_lock()
 		KEY_TAB: menu_bar.visible = not menu_bar.visible
 		KEY_R: start_match()
+		KEY_N: coach.skip()
+		KEY_H: coach.hide_tips()
 		KEY_ESCAPE:
 			_leave_net()
 			get_tree().change_scene_to_file("res://menu.tscn")
@@ -386,7 +417,7 @@ func _setup_showcase() -> void:
 	camera = Camera3D.new()
 	camera.name = "ShowcaseCamera"
 	add_child(camera)
-	camera.fov = 30.0
+	camera.fov = 22.5      # enger Ausschnitt, damit Nase und Mund genug Pixel bekommen
 	camera.make_current()
 	# Leichte Tiefenunschärfe für den Hintergrund (Tempel/Bäume)
 	var attrs := CameraAttributesPractical.new()
@@ -396,7 +427,7 @@ func _setup_showcase() -> void:
 	attrs.dof_blur_amount = 0.05
 	camera.attributes = attrs
 	camera.position = Vector3(1.90, 1.20, 4.25)
-	camera.look_at(Vector3(-1.00, 0.88, 0.0), Vector3.UP)
+	camera.look_at(Vector3(-0.42, 1.10, 0.0), Vector3.UP)
 	camera.current = true
 	# Neutral-warmes Key-Licht von schräg vorn + farbiges Rim-Light von hinten
 	var key := SpotLight3D.new()
@@ -485,6 +516,8 @@ func _setup_net() -> void:
 		net.snapshot_received.connect(_on_net_snapshot)
 	if not net.slot_assigned.is_connected(_on_net_slot_assigned):
 		net.slot_assigned.connect(_on_net_slot_assigned)
+	if not net.hello_received.is_connected(_on_net_hello):
+		net.hello_received.connect(_on_net_hello)
 	if not net.server_closed.is_connected(_on_net_server_closed):
 		net.server_closed.connect(_on_net_server_closed)
 	if not net.connection_failed.is_connected(_on_net_connection_failed):
@@ -563,13 +596,14 @@ func _on_net_peer_joined(peer_id: int) -> void:
 		return
 	_assign_net_slot(peer_id)
 	if net != null:
-		net.push_snapshot.rpc(_encode_snapshot())
+		_push_snapshot()
 
 func _on_net_peer_left(peer_id: int) -> void:
 	var slot: int = int(net_peer_slots.get(peer_id, -1))
 	if slot >= 0:
 		net_peer_slots.erase(peer_id)
 		net_controlled.erase(slot)
+		net_heroes.erase(slot)
 		remote_inputs.erase(slot)
 		print("NET: Peer %d verlassen (Slot %d wird Bot)" % [peer_id, slot])
 
@@ -592,6 +626,13 @@ func _on_net_input(peer_id: int, payload: Dictionary) -> void:
 				f.buffer_ticks = 8
 				break
 
+# Zustand gepackt verschicken; verlorene Pakete ersetzt der nächste Stand
+func _push_snapshot() -> void:
+	var raw := var_to_bytes(_encode_snapshot())
+	var packed := raw.compress(FileAccess.COMPRESSION_ZSTD)
+	net_bytes += packed.size()
+	net.push_snapshot.rpc(packed, raw.size())
+
 func _on_net_snapshot(snapshot: Array) -> void:
 	if net_mode == "client":
 		if not net_first_snapshot_logged:
@@ -604,7 +645,22 @@ func _on_net_slot_assigned(fighter_id: int) -> void:
 		player = fighters[fighter_id]
 		player_char = String(player.char)
 		print("NET: Client steuert Slot %d (%s)" % [fighter_id, String(player.label)])
-		_notice("ONLINE — DU STEUERST %s (SLOT %d)" % [String(player.label), fighter_id + 1])
+		net.hello.rpc_id(1, {"char": profile.last_char(), "color": profile.color(profile.last_char()).to_rgba32()})
+		_notice("ONLINE — DU SPIELST %s AUF PLATZ %d" % [profile.last_char().to_upper(), fighter_id + 1])
+
+# Ein Mitspieler meldet sich mit seiner gewählten Figur
+func _on_net_hello(peer_id: int, payload: Dictionary) -> void:
+	var slot: int = int(net_peer_slots.get(peer_id, -1))
+	var wanted := String(payload.get("char", ""))
+	if net_mode != "host" or slot < 0 or not Roster.CHARS.has(wanted):
+		return
+	net_heroes[slot] = {"char": wanted, "color": Color.hex(int(payload.get("color", 0xffffffff))), "label": "%s · P%d" % [wanted.to_upper(), slot + 1]}
+	var f = _fighter_by_id(slot)
+	if f is Dictionary and not bool(f.eliminated):
+		_swap_body(f, wanted, net_heroes[slot].color)
+		f.label = net_heroes[slot].label
+		_start_move(f, "")
+	_add_feed("%s IST DABEI" % String(net_heroes[slot].label), Color("#49c6d6"))
 
 func _on_net_server_closed() -> void:
 	if net_mode == "client":
@@ -633,6 +689,10 @@ func _net_client_frame(delta: float) -> void:
 	impact = maxf(0.0, impact - delta * 5.5)
 	if cutin_timer > 0.0:
 		cutin_timer = maxf(0.0, cutin_timer - delta)
+	notice_timer = maxf(0.0, notice_timer - delta)
+	if match_over:
+		win_time += delta
+	_tick_online_scenes(delta)
 	_update_visuals(delta)
 	hud.queue_redraw()
 
@@ -655,6 +715,8 @@ func _encode_snapshot() -> Array:
 			int(f.combo_hits), float(f.combo_timer), int(f.combo_team),
 			String(f.spec_name), float(f.dash_dir.x), float(f.dash_dir.z), bool(f.blocked),
 			float(f.height), bool(f.flung), float(f.floor_time), bool(f.charging), float(f.chase_time), int(f.chase_id),
+			float(f.scene_time), String(f.scene_phase), int(f.scene_foe), int(f.scene_damage),
+			Color(f.color).to_rgba32(), int(f.place), int(f.note_id), String(f.note) if int(f.note_id) > 0 else "", int(f.run), float(f.run_time),
 		])
 	var wdata: Array = []
 	for key in Roster.WEAPON_ORDER:
@@ -678,6 +740,10 @@ func _encode_snapshot() -> Array:
 func _apply_snapshot(snap: Array) -> void:
 	if snap.size() < 22:
 		return
+	if net_mode == "client" and int(snap[0]) < sim_tick - 30:      # der Host hat neu gestartet
+		start_match()
+	var was_over := match_over
+	var fresh_scenes: Array = []
 	sim_tick = int(snap[0])
 	elapsed = float(snap[1])
 	mode = int(snap[2]) as Mode
@@ -686,13 +752,15 @@ func _apply_snapshot(snap: Array) -> void:
 	storm_radius = float(snap[5])
 	match_over = bool(snap[6])
 	winner_team = int(snap[7])
-	player_place = int(snap[8])
-	notice = String(snap[9])
-	notice_timer = float(snap[10])
-	player_combo = int(snap[11])
-	player_combo_timer = float(snap[12])
-	impact = float(snap[13])
-	flash_at = Vector3(float(snap[14]), float(snap[15]), float(snap[16]))
+	if net_mode != "client":      # Meldungen, Kombo und Wucht gelten nur für den Spieler am Host
+		player_place = int(snap[8])
+		notice = String(snap[9])
+		notice_timer = float(snap[10])
+		player_combo = int(snap[11])
+		player_combo_timer = float(snap[12])
+		impact = float(snap[13])
+		flash_at = Vector3(float(snap[14]), float(snap[15]), float(snap[16]))
+		last_rewards = snap[21].duplicate() if snap[21] is Dictionary else {}
 	var fdata: Array = snap[17]
 	for i in range(mini(fdata.size(), fighters.size())):
 		var d: Array = fdata[i]
@@ -701,6 +769,7 @@ func _apply_snapshot(snap: Array) -> void:
 		var f: Dictionary = fighters[i]
 		var old_hp := float(f.hp)
 		var was_out := bool(f.eliminated)
+		var before := [f.move, f.guard_meter, f.counter_stance, f.od_ticks, f.charging, f.flung]
 		f.id = int(d[0])
 		f.team = int(d[1])
 		f.char = String(d[2])
@@ -758,7 +827,26 @@ func _apply_snapshot(snap: Array) -> void:
 			f.charging = bool(d[54])
 			f.chase_time = float(d[55])
 			f.chase_id = int(d[56])
-		_client_feedback(f, old_hp, was_out)
+		if d.size() >= 67:
+			var left := float(d[57])
+			if left > float(f.scene_time) + 0.25:
+				fresh_scenes.append(f)
+				f.scene_last = float(Signature.scene_for(String(f.char), String(d[58])).len) - left
+			f.scene_time = left
+			f.scene_phase = String(d[58])
+			f.scene_foe = int(d[59])
+			f.scene_damage = int(d[60])
+			if net_mode == "client":
+				_swap_body(f, String(f.char), Color.hex(int(d[61])))
+			f.place = int(d[62])
+			if int(d[63]) != int(f.note_id):
+				f.note_id = int(d[63])
+				f.note = String(d[64])
+				if net_mode == "client" and net != null and int(f.id) == int(net.my_slot):
+					_notice(String(f.note))
+			f.run = int(d[65])
+			f.run_time = float(d[66])
+		_client_feedback(f, old_hp, was_out, before)
 		f.hit_ids = {}
 		f.wish = Vector3.ZERO
 	var wdata: Array = snap[18]
@@ -783,7 +871,6 @@ func _apply_snapshot(snap: Array) -> void:
 	for item in feed_data:
 		rebuilt.append([String(item[0]), float(item[1]), Color(String(item[2]))])
 	feed = rebuilt
-	last_rewards = snap[21].duplicate() if snap[21] is Dictionary else {}
 	if net_mode == "client":
 		var my_slot: int = int(net.my_slot) if net != null else -1
 		for f2 in fighters:
@@ -797,6 +884,14 @@ func _apply_snapshot(snap: Array) -> void:
 		if od_now > 0.0 and last_od_ticks <= 0.0:
 			_show_cutin(String(Roster.CHARACTERS[String(player.char)].overdrive.name), Color(Roster.CHARACTERS[String(player.char)].color))
 		last_od_ticks = od_now
+		player_combo = int(player.run)
+		player_combo_timer = float(player.run_time)
+		player_place = int(player.place)
+		for f3 in fresh_scenes:
+			_watch_scene(f3)
+		if match_over and not was_over:
+			win_time = 0.0
+			_record_profile(player_place if player_place > 0 else 1)
 		# Client zeigt nur den vom Host bestätigten Zustand, ohne eigene Simulation.
 		# Treffer-Feedback-Blitz läuft lokal über impact/flash_at aus dem Snapshot.
 
@@ -1031,6 +1126,7 @@ func start_match() -> void:
 	match_over = false
 	winner_team = -1
 	player_place = 0
+	announced = {}
 	player_in_storm = false
 	notice = ""
 	notice_timer = 0.0
@@ -1079,8 +1175,8 @@ func start_match() -> void:
 		pods[key].node.visible = true
 	var size_per_team := int(TEAM_SIZE[mode])
 	var bot_names: Array = CALLSIGNS.duplicate()
-	for slot in range(12):
-		var team := slot / size_per_team
+	for slot in range(2 if training else 12):
+		var team := slot if training else slot / size_per_team
 		var angle := -PI / 2.0 + TAU * float(slot) / 12.0
 		var pos := Vector3(cos(angle) * 14.0, 0.0, sin(angle) * 14.0)
 		var is_player := slot == 0
@@ -1089,33 +1185,47 @@ func start_match() -> void:
 		if not is_player:
 			char_key = Roster.CHARS[rng.randi() % Roster.CHARS.size()]
 			label = bot_names.pop_front()
+		var hero: Dictionary = net_heroes.get(slot, {}) if net_controlled.has(slot) else {}
+		if not hero.is_empty():
+			char_key = String(hero.char)
+			label = String(hero.label)
 		var f := make_fighter(slot, team, char_key, label, pos, is_player)
 		if is_player:
 			player = f
+		if not hero.is_empty():
+			_swap_body(f, char_key, hero.color)
+	if net_mode == "client" and net != null and int(net.my_slot) >= 0 and int(net.my_slot) < fighters.size():
+		for f in fighters:
+			f.is_player = int(f.id) == int(net.my_slot)
+		player = fighters[int(net.my_slot)]
 	_update_bounty()
+	if coach != null:
+		coach.begin()
 	_update_visuals(0.0)
 	hud.queue_redraw()
+	if not showcase:
+		if audio != null:
+			audio.start_music("battle")
+		_announce("ready", "say_ready")
+
+# Ansager und Jingles, je Match einmal
+func _announce(id: String, sound: String) -> void:
+	if announced.has(id) or training:
+		return
+	announced[id] = true
+	_sfx(sound)
 
 func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vector3, is_player: bool) -> Dictionary:
 	var color := Color(Roster.CHARACTERS[char_key].color)
 	if profile != null:
 		color = profile.color(char_key) if is_player else profile.palette_color(char_key, rng.randi() % 3)
-	var rig: Node3D
-	if VroidChar.has_model(char_key) and not char_key == "":
-		rig = VroidChar.build(char_key, color)
-	else:
-		rig = Rigged.build(char_key, color)
-	add_child(rig)
+	var body := _make_body(char_key, color)
+	var rig: Node3D = body[0]
+	var wnode: Node3D = body[1]
 	rig.position = pos
 	var forward := -pos
 	forward.y = 0.0
 	forward = forward.normalized() if forward.length() > 0.01 else Vector3(0, 0, 1)
-	var glove: Node3D = Rigged.find_weapon_anchor(rig, true)
-	if glove == null:
-		glove = rig.find_child("RightGlove", true, false)
-	var wnode := box(glove, Vector3(0, 0.27, 0.06), Vector3(0.10, 0.78, 0.10), Color("#e8cb68"))
-	wnode.rotation.x = 0.58
-	wnode.visible = false
 	var f := {
 		"id": id, "team": team, "char": char_key, "label": label, "is_player": is_player,
 		"node": rig, "color": color, "weapon_node": wnode,
@@ -1138,15 +1248,50 @@ func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vect
 		"height": 0.0, "vy": 0.0, "hover": 0.0, "kb": Vector3.ZERO, "flung": false, "slammed": false, "floor_time": 0.0,
 		"chase_id": -1, "chase_time": 0.0, "chases": 0, "homing_id": -1, "homing_cmd": "", "homing_cd": 0.0, "dodge_cd": 0.0,
 		"charging": false, "od_acc": 0.0, "ko_time": 0.0, "flash": 0.0, "trail": 0.0, "look": Vector4.ZERO, "aura": BattleFx.add_aura(rig, color),
+		# Online: laufende Ultimate-Szene, Platzierung und Meldungen je Kämpfer
+		"scene_time": 0.0, "scene_phase": "", "scene_foe": -1, "scene_damage": 0, "scene_last": 0.0,
+		"place": 0, "note": "", "note_id": 0, "run": 0, "run_time": 0.0, "body": char_key,
 	}
 	fighters.append(f)
 	return f
+
+func _make_body(char_key: String, color: Color) -> Array:
+	var rig: Node3D
+	if VroidChar.has_model(char_key) and not char_key == "":
+		rig = VroidChar.build(char_key, color)
+	else:
+		rig = Rigged.build(char_key, color)
+	add_child(rig)
+	var glove: Node3D = Rigged.find_weapon_anchor(rig, true)
+	if glove == null:
+		glove = rig.find_child("RightGlove", true, false)
+	var wnode := box(glove, Vector3(0, 0.27, 0.06), Vector3(0.10, 0.78, 0.10), Color("#e8cb68"))
+	wnode.rotation.x = 0.58
+	wnode.visible = false
+	return [rig, wnode]
+
+# Figur eines Kämpfers austauschen (Mitspieler bringen ihre eigene mit)
+func _swap_body(f: Dictionary, char_key: String, color: Color) -> void:
+	if String(f.body) == char_key and Color(f.color).to_rgba32() == color.to_rgba32():
+		return
+	var old: Node3D = f.node
+	var body := _make_body(char_key, color)
+	body[0].transform = old.transform
+	f.node = body[0]
+	f.weapon_node = body[1]
+	f.char = char_key
+	f.body = char_key
+	f.color = color
+	f.look = Vector4.ZERO
+	f.aura = BattleFx.add_aura(f.node, color)
+	remove_child(old)
+	old.queue_free()
 
 # ---------------------------------------------------------------- Simulation
 
 func tick(direction: Vector3, delta: float, block := false, charge := false) -> void:
 	# Nahaufnahme: Match steht still, nur der Auslöser bewegt sich
-	if cinematic_timer > 0.0:
+	if cinematic_timer > 0.0 and net_mode == "":
 		cinematic_timer = maxf(0.0, cinematic_timer - delta)
 		cutin_timer = maxf(0.0, cutin_timer - delta)
 		_tick_scene(delta)
@@ -1165,9 +1310,17 @@ func tick(direction: Vector3, delta: float, block := false, charge := false) -> 
 				hud.queue_redraw()
 				return
 			slow_accum -= 1.0
+	if net_mode != "":
+		_tick_online_scenes(delta)
 	if match_over:
 		impact = maxf(0.0, impact - delta * 5.5)
 		win_time += delta
+		if net_mode == "host" and net != null and not net_peer_slots.is_empty():
+			if Engine.get_physics_frames() % 6 == 0:      # auch das Ergebnis muss ankommen
+				_push_snapshot()
+			if win_time > NET_RESTART:
+				start_match()
+				return
 		_update_visuals(delta)
 		hud.queue_redraw()
 		return
@@ -1186,7 +1339,16 @@ func tick(direction: Vector3, delta: float, block := false, charge := false) -> 
 		player_combo_timer -= delta
 		if player_combo_timer <= 0.0:
 			player_combo = 0
-	_update_storm(delta)
+	if training:
+		coach.hold(delta)
+	else:
+		_update_storm(delta)
+	if storm_phase >= STORM_PHASES.size() - 2 and not training:
+		if audio != null:
+			audio.start_music("finale")
+		_announce("final", "say_final")
+	if elapsed > 1.0:
+		_announce("fight", "say_fight")
 	for f in fighters:
 		f.wish = Vector3.ZERO
 		if f.eliminated or f.downed:
@@ -1208,6 +1370,9 @@ func tick(direction: Vector3, delta: float, block := false, charge := false) -> 
 			if net_dedicated:
 				_tick_bot(f, delta)
 			continue
+		if training:
+			coach.drive_dummy(f, delta)
+			continue
 		_tick_bot(f, delta)
 	for f in fighters:
 		if f.eliminated or f.downed:
@@ -1222,7 +1387,8 @@ func tick(direction: Vector3, delta: float, block := false, charge := false) -> 
 	_check_team_wipes()
 	_check_match_end()
 	if net_mode == "host" and net != null and not net_peer_slots.is_empty() and sim_tick % 3 == 0:
-		net.push_snapshot.rpc(_encode_snapshot())
+		_push_snapshot()
+	coach.observe(delta)
 	_update_visuals(visual_delta)
 	hud.queue_redraw()
 
@@ -1315,8 +1481,7 @@ func _revive_fighter(f: Dictionary) -> void:
 	f.rescue_bonus = 0.0
 	f.rescue_damage = 0.0
 	_add_feed("%s WIEDERBELEBT" % String(f.label), Color("#62e2b9"))
-	if f.is_player:
-		_notice("WIEDERBELEBT — 300 HP")
+	_notice_for(f, "WIEDERBELEBT — 300 HP")
 
 func _down_fighter(victim: Dictionary, attacker, cause: String) -> void:
 	if victim.eliminated or victim.downed:
@@ -1349,8 +1514,7 @@ func _down_fighter(victim: Dictionary, attacker, cause: String) -> void:
 	if attacker is Dictionary:
 		victim.last_hit_by = attacker.id
 	_add_feed("%s  DOWN" % String(victim.label), Color("#ffb35c"))
-	if victim.is_player:
-		_notice("AM BODEN — VERBÜNDETER MUSS WIEDERBELEBEN!")
+	_notice_for(victim, "AM BODEN — VERBÜNDETER MUSS WIEDERBELEBEN!")
 
 func _eliminate(f: Dictionary, attacker, cause: String) -> void:
 	if f.eliminated:
@@ -1389,21 +1553,21 @@ func _eliminate(f: Dictionary, attacker, cause: String) -> void:
 					ally.hp = minf(1000.0, float(ally.hp) + 60.0)
 		_add_feed("%s  K.O.  %s" % [String(attacker.label), String(f.label)], Color("#ff6b8e"))
 		if attacker.is_player or bool(f.is_player) or _flat_dist(f.pos, player.pos) < 10.0:
-			_sfx("ko")
+			_sfx("ko", f.pos)
 		_update_bounty()
-		if attacker.is_player:
+		if _is_human(attacker):
 			var text := "K.O. — BLUTRAUSCH x%d  +120 HP" % int(attacker.bloodrush)
 			if had_bounty:
 				text = "BOUNTY-JACKPOT!  +100 HP, +1 Stapel, Buff-Drop"
-			_notice(text)
+			_notice_for(attacker, text)
 	else:
 		_add_feed("%s  (%s)" % [String(f.label), cause], Color("#9fb3d1"))
 		_update_bounty()
-		if f.is_player:
-			_notice("AUSGESCHIEDEN — Platz %d" % player_place)
+	if int(f.place) == 0:
+		f.place = _alive_team_count() + 1
 	if f.is_player and player_place == 0:
-		player_place = _alive_team_count() + 1
-		_notice("AUSGESCHIEDEN — Platz %d" % player_place)
+		player_place = int(f.place)
+	_notice_for(f, "AUSGESCHIEDEN — Platz %d" % int(f.place))
 
 func _fighter_by_id(id: int) -> Variant:
 	for f in fighters:
@@ -1442,7 +1606,7 @@ func _check_team_wipes() -> void:
 	pass
 
 func _check_match_end() -> void:
-	if match_over:
+	if match_over or training:
 		return
 	var teams: Array = []
 	for f in fighters:
@@ -1458,6 +1622,9 @@ func _check_match_end() -> void:
 		if f.team == player.team and not f.eliminated:
 			player_team_alive = true
 			break
+		if net_mode == "host" and not f.eliminated and (_is_human(f) or net_dedicated):
+			player_team_alive = true      # online läuft es weiter, solange noch jemand mitspielt
+			break
 	if not player_team_alive:
 		match_over = true
 		winner_team = -1
@@ -1469,8 +1636,13 @@ func _record_profile(place: int) -> void:
 	if profile_recorded or profile == null or player.is_empty():
 		return
 	profile_recorded = true
+	if net_dedicated:
+		return
 	var won: bool = int(winner_team) == int(player.team) and int(player_place) in [0, 1]
 	last_rewards = profile.record_match(won, place, int(player.kills), int(player.damage_dealt), player_char, mode_title())
+	_announce("end", "win" if won else "say_lose")
+	if won:
+		_announce("end2", "say_win")
 
 # ---------------------------------------------------------------- Spieler & Aktionen
 
@@ -1588,7 +1760,7 @@ func _try_homing(f: Dictionary, cmd: String, direction: Vector3) -> bool:
 	f.facing = dir
 	_start_move(f, "Homing")
 	if _near_player(f.pos, 16.0):
-		_sfx("dash")
+		_sfx("dash", f.pos)
 		BattleFx.dust(self, f.pos, 7, 0.8, 3.5, 0.5)
 		arena.leaf_burst(f.pos, 0.6)
 	return true
@@ -1622,7 +1794,7 @@ func _try_chase(f: Dictionary) -> bool:
 	_start_move(f, "Vanish Strike")
 	if near:
 		BattleFx.vanish(self, f.pos + Vector3.UP * float(f.height), Color(f.color))
-		_sfx("dash")
+		_sfx("vanish", f.pos)
 	return true
 
 # Energie sammeln (C halten): schneller Flow- und Overdrive-Aufbau, aber schutzlos.
@@ -1630,7 +1802,7 @@ func _tick_charge(f: Dictionary, delta: float) -> void:
 	if not bool(f.charging) and _near_player(f.pos, 14.0):
 		BattleFx.dust(self, f.pos, 8, 1.0, 3.4, 0.7)
 		if f.is_player:
-			_sfx("overdrive")
+			_sfx("charge")
 	f.charging = true
 	f.wish = Vector3.ZERO
 	f.flow = minf(100.0, float(f.flow) + CHARGE_FLOW * delta)
@@ -1728,8 +1900,7 @@ func _try_relay(f: Dictionary) -> bool:
 	if victims.is_empty():
 		return false
 	if float(f.flow) < 20.0:
-		if f.is_player:
-			_notice("RELAY BRAUCHT 20 FLOW")
+		_notice_for(f, "RELAY BRAUCHT 20 FLOW")
 		return false
 	var target: Dictionary = victims[0]
 	f.flow = float(f.flow) - 20.0
@@ -1741,16 +1912,14 @@ func _try_relay(f: Dictionary) -> bool:
 	f.stagger = 0.0
 	_start_move(f, "Relay Strike")
 	_add_feed("%s  RELAY  →  %s" % [String(f.label), String(target.label)], Color("#ffca65"))
-	if f.is_player:
-		_notice("RELAY STRIKE — KOMBO ÜBERNOMMEN")
+	_notice_for(f, "RELAY STRIKE — KOMBO ÜBERNOMMEN")
 	return true
 
 func _try_overdrive(f: Dictionary) -> bool:
 	var od: Dictionary = Roster.CHARACTERS[f.char].overdrive
 	if float(f.od_ticks) > 0.0:
 		if String(od.finisher) == "Silent Frame" and not bool(f.parry_ready):
-			if f.is_player:
-				_notice("SILENT FRAME — erst Treffer im Zeitfenster")
+			_notice_for(f, "SILENT FRAME — erst Treffer im Zeitfenster")
 			return true
 		f.od_ticks = 0.0
 		f.parry_ready = false
@@ -1771,7 +1940,7 @@ func _try_overdrive(f: Dictionary) -> bool:
 		if f.is_player:
 			_show_cutin(String(od.name), Color(Roster.CHARACTERS[String(f.char)].color))
 			_sfx("overdrive")
-			_start_scene(f, "awaken")
+		_open_scene(f, "awaken")
 		return true
 	return false
 
@@ -1889,8 +2058,7 @@ func _collect_weapon(f: Dictionary, key: String) -> void:
 	f.weapon_node.visible = true
 	f.weapon_node.material_override.set_shader_parameter("ink", Color(Roster.WEAPONS[key].color))
 	f.weapon_node.scale = weapon_scale(key)
-	if f.is_player:
-		_notice(String(Roster.WEAPONS[key].short).to_upper() + " AUFGEHOBEN")
+	_notice_for(f, String(Roster.WEAPONS[key].short).to_upper() + " AUFGEHOBEN")
 
 func _activate_buff(f: Dictionary, key: String) -> void:
 	pods[key].available = false
@@ -1901,8 +2069,7 @@ func _activate_buff(f: Dictionary, key: String) -> void:
 	f.buffs[key] = float(Roster.BUFFS[key].duration)
 	if key == "ghost":
 		f.ghost_cd = 0.0
-	if f.is_player:
-		_notice(String(Roster.BUFFS[key].name).to_upper() + " AKTIV")
+	_notice_for(f, String(Roster.BUFFS[key].name).to_upper() + " AKTIV")
 
 func _update_magnet(f: Dictionary, delta: float) -> void:
 	if float(f.buffs.magnet) <= 0.0:
@@ -2055,7 +2222,7 @@ func _land(f: Dictionary) -> void:
 			BattleFx.crater(self, f.pos, Color(f.color), 3.4, 14)
 			arena.leaf_burst(f.pos, 1.0)
 			_impact(f.pos, 0.9, bool(f.is_player))
-			_sfx("heavy")
+			_sfx("crash", f.pos)
 		else:
 			BattleFx.dust(self, f.pos, 8, 0.9, 2.6, 0.7)
 
@@ -2076,7 +2243,7 @@ func _wall_splat(f: Dictionary, kb: Vector3) -> void:
 		BattleFx.crater(self, f.pos, Color("#ffb060"), 3.0, 16)
 		arena.leaf_burst(f.pos, 1.0)
 		_spawn_popup(f.pos, "WALL SPLAT!", Color("#ffb35c"))
-		_sfx("heavy")
+		_sfx("crash", f.pos)
 	_impact(f.pos, 1.0, bool(f.is_player) or (thrower is Dictionary and bool(thrower.is_player)))
 
 # Overdrive-Aktivierung stößt nahe Gegner weg
@@ -2268,14 +2435,13 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			attacker.combo_timer = 0.0
 			_impact(target.pos, 0.8, bool(target.is_player) or bool(attacker.is_player))
 			if _near_player(target.pos, 12.0):
-				_sfx("parry")
+				_sfx("parry", target.pos)
 				BattleFx.hit(self, target.pos + target.facing * 0.5 + Vector3.UP * 1.25, Color("#69f6db"), target.facing, 1.1)
 			if target.is_player:
 				slowmo_timer = maxf(slowmo_timer, 0.45)
 			_spawn_popup(target.pos, "PARRY!", Color("#69f6db"))
 			_add_feed("%s  PARRY!  (%s)" % [String(target.label), String(attacker.label)], Color("#69f6db"))
-			if target.is_player:
-				_notice("PARRY! — KONTER BEREIT")
+			_notice_for(target, "PARRY! — KONTER BEREIT")
 			return
 		if front_block:
 			var guard_damage := 30.0 if heavy else 12.0
@@ -2287,7 +2453,7 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			_impact(target.pos, 0.35, false)
 			target.kb = _flat_dir(attacker.pos, target.pos) * (6.0 if heavy else 2.5)
 			if _near_player(target.pos, 12.0):
-				_sfx("block")
+				_sfx("block", target.pos)
 				BattleFx.sparks(self, target.pos + target.facing * 0.45 + Vector3.UP * 1.2, Color("#ffca65"), target.facing, 12, 9.0, 70.0, 0.25)
 			attacker.freeze = float(data[4]) / 60.0
 			if float(target.guard_meter) <= 0.0:
@@ -2295,11 +2461,11 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 				target.guard_rest = 0.0
 				target.stagger = maxf(float(target.stagger), 36.0 / 60.0)
 				_spawn_popup(target.pos, "GUARD BREAK!", Color("#ff668a"))
+				_sfx("guard_break", target.pos)
 				_add_feed("%s  DECKUNG GEBROCHEN" % String(target.label), Color("#ff668a"))
-				if target.is_player:
-					_notice("DECKUNG GEBROCHEN — 36 FRAMES VERWUNDBAR")
-			elif target.is_player:
-				_notice("GEBLOCKT — GUARD %d" % int(ceilf(float(target.guard_meter))))
+				_notice_for(target, "DECKUNG GEBROCHEN — 36 FRAMES VERWUNDBAR")
+			else:
+				_notice_for(target, "GEBLOCKT — GUARD %d" % int(ceilf(float(target.guard_meter))))
 			return
 	var combo_hits: int = int(target.combo_hits)
 	var scale := 100 - combo_hits * 10 if combo_hits < 3 else maxi(30, 70 - (combo_hits - 3) * 5)
@@ -2345,8 +2511,7 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 		if int(attacker.weapon_uses) == 0:
 			attacker.weapon = ""
 			attacker.weapon_node.visible = false
-			if attacker.is_player:
-				_notice("WAFFE ZERBROCHEN")
+			_notice_for(attacker, "WAFFE ZERBROCHEN")
 	if kind == "grab":
 		attacker.grab_bonus = 0
 	# Chain Pull zieht das Ziel heran
@@ -2382,6 +2547,8 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 	target.last_attacker_id = attacker.id
 	target.last_hit_by = attacker.id
 	target.last_hit_frame = sim_tick
+	attacker.run = int(target.combo_hits)
+	attacker.run_time = 3.0
 	if attacker.is_player:
 		player_combo = int(target.combo_hits)
 		player_combo_timer = 3.0
@@ -2393,12 +2560,10 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 	_apply_reaction(attacker, target, heavy, kind, fin_now)
 	target.flash = 1.0
 	# Ultimate: erst läuft die Szene, der große Einschlag kommt an ihrem Ende
-	if fin_now and involved and _start_scene(attacker, "ult", target):
-		cine["damage"] = actual
-	else:
+	if not (fin_now and _open_scene(attacker, "ult", target, actual)):
 		_impact(target.pos, 0.35 + power * 0.45, involved)
 		if involved or _near_player(target.pos, 12.0):
-			_sfx("heavy" if power >= 1.0 else "punch")
+			_sfx("hit_heavy" if power >= 1.0 else "hit", target.pos)
 			var energy: Color = BattleFx.energy_color(Color(attacker.color))
 			BattleFx.hit(self, chest - hit_dir * 0.25, energy.lerp(Color("#ffb45a"), 0.35), hit_dir, power)
 			Signature.hit(self, attacker, chest - hit_dir * 0.2, hit_dir, power)
@@ -2602,7 +2767,7 @@ func _update_storm(delta: float) -> void:
 			if f.eliminated or f.downed:
 				continue
 			var d: float = Vector2(float(f.pos.x), float(f.pos.z)).length()
-			if d > storm_radius:
+			if d > storm_radius and float(f.freeze) < 0.5:      # nicht während einer Ultimate-Szene
 				var dmg := dps * 0.5
 				if float(f.buffs.iron) > 0.0:
 					dmg *= 0.85
@@ -2635,13 +2800,32 @@ func player_team_members() -> Array:
 			members.append(f)
 	return members
 
+# Meldung für genau einen Kämpfer: hier auf dem Schirm oder beim Mitspieler im Netz
+func _notice_for(f: Dictionary, text: String) -> void:
+	if bool(f.is_player) and not net_dedicated:
+		_notice(text)
+	elif net_controlled.has(int(f.id)):
+		f.note = text
+		f.note_id = int(f.note_id) + 1
+
+func _is_human(f: Dictionary) -> bool:
+	return (bool(f.is_player) and not net_dedicated) or net_controlled.has(int(f.id))
+
 func _notice(text: String) -> void:
 	notice = text
 	notice_timer = 2.6
 
-func _sfx(key: String) -> void:
-	if audio != null:
-		audio.play_sfx(key)
+# Klang abspielen; mit Ort wird er leiser, je weiter weg er vom Spieler ist
+func _sfx(key: String, at = null) -> void:
+	if audio == null or showcase:
+		return
+	var db := 0.0
+	if at is Vector3 and not player.is_empty():
+		var dist := _flat_dist(at, player.pos)
+		if dist > 18.0:
+			return
+		db = -maxf(0.0, dist - 3.0) * 1.3
+	audio.play_sfx(key, db)
 
 func _local_presentation() -> bool:
 	# Zeitlupe/Nahaufnahme nur offline und mit Bild – online darf niemand das Match anhalten
@@ -2656,8 +2840,66 @@ func _start_cinematic(seconds: float) -> void:
 # Offline hält das Match an, während Angreifer und Ziel eine choreografierte Szene spielen
 # (Ablauf in signature.gd). Positionen und Werte der Simulation bleiben unberührt.
 
+# Online läuft das Match weiter: Angreifer und Ziel sind für die Dauer eingefroren und
+# unverwundbar, beide sehen die Szene, alle anderen sehen die Ultimate von außen.
+func _open_scene(f: Dictionary, phase: String, foe = null, damage := 0) -> bool:
+	if net_mode == "":
+		if not (bool(f.is_player) or (foe != null and bool(foe.is_player))) or not _start_scene(f, phase, foe):
+			return false
+		cine["damage"] = damage
+		return true
+	if net_mode != "host" or not (_is_human(f) or (foe != null and _is_human(foe))):
+		return false
+	var scene: Dictionary = Signature.scene_for(String(f.char), phase)
+	if scene.is_empty():
+		return false
+	f.scene_time = float(scene.len)
+	f.scene_phase = phase
+	f.scene_foe = int(foe.id) if foe != null else -1
+	f.scene_damage = damage
+	f.scene_last = -0.01
+	for who in [f, foe]:
+		if who != null:
+			who.freeze = float(scene.len)
+			who.invuln = maxf(float(who.invuln), 0.4)
+	_watch_scene(f)
+	return true
+
+# Spielt die Szene auf diesem Rechner ab, wenn der eigene Kämpfer beteiligt ist
+func _watch_scene(f: Dictionary) -> void:
+	var foe = _fighter_by_id(int(f.scene_foe)) if int(f.scene_foe) >= 0 else null
+	if net_dedicated or not (bool(f.is_player) or (foe != null and bool(foe.is_player))):
+		return
+	if String(f.scene_phase) == "ult" and bool(f.is_player):
+		_show_cutin(String(Roster.CHARACTERS[String(f.char)].overdrive.finisher), Color(f.color), String(f.char))
+	if _start_scene(f, String(f.scene_phase), foe):
+		cine["damage"] = int(f.scene_damage)
+
+func _tick_online_scenes(delta: float) -> void:
+	if cinematic_timer > 0.0:
+		cinematic_timer = maxf(0.0, cinematic_timer - delta)
+		_tick_scene(delta)
+	for f in fighters:
+		if float(f.scene_time) <= 0.0:
+			continue
+		var scene: Dictionary = Signature.scene_for(String(f.char), String(f.scene_phase))
+		f.scene_time = maxf(0.0, float(f.scene_time) - delta)
+		var t := float(scene.len) - float(f.scene_time)
+		var last := float(f.scene_last)
+		f.scene_last = maxf(last, t)
+		if (not cine.is_empty() and int(cine.who) == int(f.id)) or not _near_player(f.pos, 20.0):
+			continue
+		for cue in scene.cues:
+			if float(cue[0]) > last and float(cue[0]) <= t:
+				Signature.fire(self, f, String(cue[1]))
+		if scene.has("blast") and last < float(scene.blast) and t >= float(scene.blast):
+			var foe = _fighter_by_id(int(f.scene_foe))
+			_ult_blast(f, foe.pos if foe != null else f.pos + f.facing * 1.3, false)
+			if foe != null:
+				_spawn_popup(foe.pos, "%d!" % int(f.scene_damage), Color("#ffd24a"), 1.5)
+
 func _start_scene(f: Dictionary, phase: String, foe = null) -> bool:
-	if not _local_presentation():
+	if DisplayServer.get_name() == "headless" and not present_headless:
 		return false
 	var scene: Dictionary = Signature.scene_for(String(f.char), phase)
 	if scene.is_empty():
@@ -2735,7 +2977,8 @@ func _end_scene() -> void:
 			var at: Vector3 = Signature.foe_at(cine.scene, cinematic_total)[1]
 			foe.height = maxf(float(foe.height), minf(at.y, 1.6))
 			foe.node.position = Vector3(float(foe.pos.x), float(foe.height), float(foe.pos.z))
-		slowmo_timer = maxf(slowmo_timer, 0.35)
+		if net_mode == "":
+			slowmo_timer = maxf(slowmo_timer, 0.35)
 	_close_stage()
 	cine = {}
 
@@ -2758,7 +3001,9 @@ func _ult_blast(attacker: Dictionary, spot: Vector3, involved: bool) -> void:
 	if not involved and not _near_player(spot, 16.0):
 		return
 	var energy: Color = BattleFx.energy_color(Color(attacker.color))
-	_sfx("heavy")
+	_sfx("ultimate", null if involved else spot)
+	if involved and audio != null:
+		audio.duck(0.9)
 	BattleFx.hit(self, spot + Vector3.UP * 1.1, energy.lerp(Color.WHITE, 0.3), attacker.facing, 2.4)
 	Signature.hit(self, attacker, spot + Vector3.UP * 1.1, attacker.facing, 2.0)
 	Signature.flash(self, spot + Vector3.UP * 1.5, energy, 7.0, 13.0, 0.5)
@@ -2831,11 +3076,35 @@ func _impact(at: Vector3, strength: float, involved: bool) -> void:
 		impact = maxf(impact, strength * 0.35 * clampf(1.0 - _flat_dist(at, player.pos) / 9.0, 0.0, 1.0))
 
 # Effekte auf dem Client aus dem bestätigten Zustand ableiten
-func _client_feedback(f: Dictionary, old_hp: float, was_out: bool) -> void:
+func _client_feedback(f: Dictionary, old_hp: float, was_out: bool, old: Array) -> void:
 	if net_mode != "client":
 		return
 	if bool(f.eliminated) and not was_out:
 		f.ko_time = 1.5
+		_sfx("ko", f.pos)
+	# Was sich gegenüber dem letzten Stand geändert hat, wird hör- und sichtbar
+	if String(f.move) != String(old[0]):
+		match String(f.move):
+			"Dash", "Homing":
+				_sfx("dash", f.pos)
+				BattleFx.dust(self, f.pos, 6, 0.8, 3.0, 0.5)
+			"Vanish Strike":
+				_sfx("vanish", f.pos)
+				BattleFx.vanish(self, f.pos + Vector3.UP * float(f.height), Color(f.color))
+	if float(f.guard_meter) < float(old[1]) - 5.0 and _near_player(f.pos, 14.0):
+		_sfx("block", f.pos)
+		BattleFx.sparks(self, f.pos + f.facing * 0.45 + Vector3.UP * 1.2, Color("#ffca65"), f.facing, 12, 9.0, 70.0, 0.25)
+	if bool(f.blocking) and float(f.counter_stance) > float(old[2]) + 0.05 and _near_player(f.pos, 14.0):
+		_sfx("parry", f.pos)
+		BattleFx.hit(self, f.pos + f.facing * 0.5 + Vector3.UP * 1.25, Color("#69f6db"), f.facing, 1.1)
+	if float(f.od_ticks) > 0.0 and float(old[3]) <= 0.0 and _near_player(f.pos, 18.0):
+		_sfx("overdrive", f.pos)
+		BattleFx.crater(self, f.pos, Color(f.color), 4.4, 16)
+	if bool(f.charging) and not bool(old[4]) and _near_player(f.pos, 14.0):
+		_sfx("charge", f.pos)
+	if bool(old[5]) and not bool(f.flung) and not bool(f.eliminated) and _near_player(f.pos, 16.0):
+		_sfx("crash", f.pos)
+		BattleFx.crater(self, f.pos, Color(f.color), 2.6, 9)
 	if float(f.hp) < old_hp - 25.0 and _near_player(f.pos, 14.0):
 		f.flash = 1.0
 		var strong := old_hp - float(f.hp) >= 75.0
@@ -2843,7 +3112,7 @@ func _client_feedback(f: Dictionary, old_hp: float, was_out: bool) -> void:
 		var source = _nearest_enemy(f, 3.5)
 		if source != null and String(source.move) != "":
 			Signature.hit(self, source, f.pos + Vector3.UP * (1.2 + float(f.height)), -f.facing, 1.0 if strong else 0.5)
-		_sfx("heavy" if strong else "punch")
+		_sfx("hit_heavy" if strong else "hit", f.pos)
 		if bool(f.is_player):
 			punch = maxf(punch, 0.8 if strong else 0.4)
 
@@ -2933,6 +3202,8 @@ func _rigged_anim_info(f: Dictionary, moving: bool) -> Array:
 	var move_name := String(f.move)
 	if bool(f.downed) or float(f.floor_time) > 0.14:
 		return ["down", "Lie_Idle", 1.0]
+	if float(f.scene_time) > 0.0:
+		return ["clip:Awaken" if String(f.scene_phase) == "awaken" else "clip:Ult", "Cheer", 1.0]
 	if match_over and int(f.team) == winner_team and not bool(f.flung):
 		return ["clip:Win", "Cheer", 1.0]
 	if bool(f.flung) or (bool(f.eliminated) and float(f.ko_time) > 0.0):
@@ -3027,7 +3298,7 @@ func _update_visuals(delta: float) -> void:
 		if bool(rig.get_meta("vroid", false)):
 			_lean_rig(f, rig, delta)
 			var v_anim := _rigged_anim_info(f, walking)
-			var timing := {"frozen": float(f.freeze) > 0.0 or (paused and not bool(f.is_player))}
+			var timing := {"frozen": (float(f.freeze) > 0.0 and float(f.scene_time) <= 0.0) or (paused and net_mode == "" and not bool(f.is_player))}
 			if String(f.move) != "":
 				var md := _move_data(f, String(f.move))
 				timing["startup"] = float(int(md[0]) + 1) / 60.0
@@ -3183,13 +3454,33 @@ func _break_scenery(at: Vector3, velocity: Vector3) -> void:
 	if arena.strike(at, velocity) and _near_player(at, 16.0):
 		BattleFx.dust(self, at, 8, 0.9, 3.0, 0.7)
 		_impact(at, 0.35, false)
-		_sfx("heavy")
+		_sfx("break", at)
 
 # Aura, Kampfspuren, Trefferblitz, Nachbilder und Staubspuren je Kämpfer
+# Schritte und Landung, aus dem zurückgelegten Weg (gilt so auch für Mitspieler im Netz)
+func _ground_sounds(f: Dictionary) -> void:
+	var was: Vector3 = f.get("step_at", f.pos)
+	var air: bool = float(f.height) > 0.15
+	if bool(f.get("step_air", false)) and not air and not bool(f.eliminated) and _near_player(f.pos, 12.0):
+		_sfx("land", f.pos)
+	f.step_air = air
+	f.step_at = f.pos
+	if air or bool(f.downed) or bool(f.eliminated) or String(f.move) != "":
+		return
+	var way := _flat_dist(was, f.pos)
+	if way > 1.0:      # versetzt, nicht gelaufen
+		return
+	f.step_way = float(f.get("step_way", 0.0)) + way
+	if float(f.step_way) > 1.7:
+		f.step_way = 0.0
+		if _near_player(f.pos, 9.0):
+			_sfx("step", f.pos)
+
 func _update_fighter_fx(f: Dictionary, rig: Node3D, delta: float) -> void:
 	f.flash = maxf(0.0, float(f.flash) - delta * 9.0)
 	if cinematic_timer <= 0.0:
 		Signature.update(self, f)
+		_ground_sounds(f)
 	var od_active: bool = float(f.od_ticks) > 0.0
 	var spending: bool = not f.spec.is_empty() and String(f.move) != ""
 	var level := 0.0
@@ -3217,6 +3508,15 @@ func _update_fighter_fx(f: Dictionary, rig: Node3D, delta: float) -> void:
 			mat.set_shader_parameter("wear", look.y)
 			mat.set_shader_parameter("hit_flash", look.z)
 			mat.set_shader_parameter("brightness", look.w)
+	# Teamkante: eigenes Team Cyan, Gegner Rot; in Nahaufnahmen zählt das Gesicht, nicht die Farbe
+	if bool(rig.get_meta("vroid", false)) and not player.is_empty():
+		var own: bool = int(f.team) == int(player.team)
+		var edge := 0.0
+		if not close_up and not (match_over and int(f.team) == winner_team):
+			edge = 0.4 if bool(f.is_player) else 0.75
+			if bool(f.downed):
+				edge *= 0.5
+		VroidChar.set_team_edge(rig, own, edge)
 	# Wer durch Zaun oder Laternen geschleudert wird, zerlegt sie
 	if delta > 0.0 and bool(f.flung) and float(f.height) < 1.6 and f.kb.length() > 5.0:
 		_break_scenery(f.pos + Vector3.UP * float(f.height), f.kb)

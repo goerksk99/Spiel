@@ -153,7 +153,10 @@ func _ready() -> void:
 	audio = get_node_or_null("/root/Audio")
 	if audio != null:
 		audio.start_music()
-	Fx.add_environment(self)
+	# Die Halle hat einen ruhigen Abendhimmel; das HDRI beleuchtet weiter, blendet aber nicht mehr
+	var env := Fx.add_environment(self).environment
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color("#3a2a52")
 	build_courtyard()
 	fighter = robot(Color("#49f0e2"), false, "Kai")
 	dummy = robot(Color("#ff547e"), true, "Mora")
@@ -198,16 +201,24 @@ func _ready() -> void:
 	var controls := HBoxContainer.new()
 	overlay.add_child(controls)
 	controls.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	controls.position = Vector2(28, 622)
+	controls.position = Vector2(28, 600)
 	controls.add_child(selector)
 	for title in ["Kombo", "Abwehr", "Duell", "Sturmduell", "Survival", "Free-for-All"]:
 		selector.add_item(title)
 	selector.item_selected.connect(select_mode)
 	controls.add_child(watch)
 	watch.pressed.connect(toggle_watch)
+	var trainer := Button.new()
+	trainer.text = "Kombo-Trainer"
+	trainer.position = Vector2(28, 552)
+	trainer.focus_mode = Control.FOCUS_NONE
+	trainer.pressed.connect(func() -> void:
+		load("res://royale.gd").training_request = true
+		get_tree().change_scene_to_file("res://royale.tscn"))
+	overlay.add_child(trainer)
 	var roster_bar := HBoxContainer.new()
 	overlay.add_child(roster_bar)
-	roster_bar.position = Vector2(548, 26)
+	roster_bar.position = Vector2(470, 24)
 	for entry in Roster.CHARS:
 		char_select.add_item(entry)
 		enemy_select.add_item(entry)
@@ -976,7 +987,7 @@ func simulate(direction: Vector3, delta: float, block := false) -> void:
 				register_ko()
 			impact = 1.0
 			flash_at = dummy.position + Vector3.UP * 1.24
-			_sfx("heavy" if int(data[4]) >= 4 else "punch")
+			_sfx("hit_heavy" if int(data[4]) >= 4 else "hit")
 			_burst(dummy.position + Vector3.UP * 1.24, Color("#ff668a") if int(data[4]) >= 4 else Color("#ffd577"), 20 if int(data[4]) >= 4 else 11, 8.5 if int(data[4]) >= 4 else 5.5, 0.48 if int(data[4]) >= 4 else 0.36)
 			enemy_tick = 0
 			if kind not in ["rush", "multi"]:
@@ -1291,7 +1302,7 @@ func resolve_opponent_hit(toward: Vector3) -> void:
 		else:
 			defense_notice = "AUSGEWICHEN"
 	else:
-		_sfx("heavy" if enemy_heavy else "punch")
+		_sfx("hit_heavy" if enemy_heavy else "hit")
 		var incoming := enemy_attack_damage()
 		if int(buff_ticks.get("iron", 0)) > 0:
 			incoming = floori(float(incoming) * 0.85)

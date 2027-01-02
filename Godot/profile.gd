@@ -41,6 +41,13 @@ func _defaults() -> Dictionary:
 		"best_place": 0,
 		"last_char": "Kai",
 		"detail": 1,
+		"scale": 0,
+		"msaa": 1,
+		"fps": 0,             # Bildrate anzeigen
+		"music_vol": 0.7,
+		"sfx_vol": 0.8,
+		"tips_left": 3,       # so viele Matches lang gibt es noch Tipps
+		"last_ip": "127.0.0.1",
 		"mastery": mastery,
 	}
 
@@ -61,6 +68,14 @@ func _load() -> void:
 		for key in _defaults().mastery.keys():
 			if not data.mastery.has(key):
 				data.mastery[key] = _defaults().mastery[key]
+
+const SCALES := [1.0, 0.77, 0.6]      # Renderauflösung, hochgerechnet mit FSR
+
+static func apply_graphics(root: Window, values: Dictionary) -> void:
+	var share: float = SCALES[clampi(int(values.scale), 0, SCALES.size() - 1)]
+	root.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if share < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR
+	root.scaling_3d_scale = share
+	root.msaa_3d = Viewport.MSAA_4X if int(values.msaa) > 0 else Viewport.MSAA_DISABLED
 
 func save() -> void:
 	if not save_enabled:

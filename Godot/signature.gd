@@ -45,6 +45,15 @@ const CUES := {
 	"Silent Frame": [[1, "ren_calm"], [9, "ren_cut"]],
 }
 
+# Effekt -> Klang (Audio-Autoload). Effekte ohne Eintrag sind stumm.
+const SOUND := {
+	"kai_slip": "dash", "kai_cross": "kai", "kai_gather": "kai", "kai_tower": "kai_thunder", "kai_judgement": "kai_thunder", "kai_flurry": "kai", "kai_punch": "hit", "kai_clap": "hit_heavy", "kai_awaken": "kai_thunder",
+	"mora_chain": "mora_chains", "mora_yank": "mora", "mora_cage": "mora_chains", "mora_bind": "mora_chains", "mora_anchor": "mora_anchor", "mora_titan": "mora_anchor", "mora_quake": "crash", "mora_lash": "mora", "mora_awaken": "mora_chains",
+	"yuna_pillar": "yuna_comet", "yuna_comet": "yuna_comet", "yuna_orbit": "yuna_stars", "yuna_nova": "yuna_stars", "yuna_kick": "yuna", "yuna_burst": "hit_heavy", "yuna_lines": "yuna_stars", "yuna_fall": "yuna_comet", "yuna_rain": "yuna_comet", "yuna_awaken": "yuna_stars",
+	"jinx_ghost": "jinx", "jinx_decoy": "jinx_glitch", "jinx_sign": "jinx_glitch", "jinx_panel": "jinx_glitch", "jinx_hit": "hit_heavy", "jinx_wall": "jinx_glitch", "jinx_collapse": "jinx_collapse", "jinx_awaken": "jinx_glitch",
+	"ren_calm": "ren_ring", "ren_circle": "ren_ring", "ren_wall": "ren_ring", "ren_low": "ren_cut", "ren_cut": "ren_cut", "ren_through": "ren_cut", "ren_line": "ren", "ren_shatter": "ren_cut", "ren_awaken": "ren_ring",
+}
+
 # Ultimate-Szenen. Koordinaten in Metern aus Sicht des Angreifers: x links, y hoch, z nach vorn
 # (das Ziel steht bei z = 1.3).
 #   shots: [Beginn, Kamera von, Kamera bis, Blick von, Blick bis, Brennweite (FOV), Neigung]
@@ -546,6 +555,7 @@ static func swing(r: Node3D, f: Dictionary, heavy: bool) -> void:
 	var c: Color = o.color
 	var at: Vector3 = o.at + Vector3.UP * 1.15 + o.fwd * 0.35
 	var fist := _bone(o.rig, "J_Bip_R_Hand", at)
+	r._sfx("swing_heavy" if heavy else "swing", f.pos)
 	match String(f.char):
 		"Kai":      # kurzer, harter Strich plus Funken an der Faust
 			ribbon(r, PackedVector3Array([at - o.fwd * 0.7, at + o.fwd * 1.05]), 0.42 if heavy else 0.26, c, 0.16, {"taper": 1.0, "draw": 0.03})
@@ -575,6 +585,7 @@ static func swing(r: Node3D, f: Dictionary, heavy: bool) -> void:
 static func hit(r: Node3D, f: Dictionary, at: Vector3, dir: Vector3, power: float) -> void:
 	var c: Color = BattleFx.energy_color(Color(f.color))
 	var strong := power >= 1.0
+	r._sfx(String(f.char).to_lower(), at)
 	match String(f.char):
 		"Kai":
 			for k in range(4 if strong else 2):
@@ -596,6 +607,9 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 	if cue == "" or not _ready_for(r):
 		return
 	var o := _frame_of(f)
+	var sound := String(SOUND.get(cue, ""))
+	if sound != "":
+		r._sfx(sound, f.pos)
 	var at: Vector3 = o.at
 	var fwd: Vector3 = o.fwd
 	var c: Color = o.color
@@ -608,7 +622,6 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 			BattleFx.afterimage(r, rig, c, 0.32)
 			ribbon(r, PackedVector3Array([chest - fwd * 2.2, chest]), 0.5, c, 0.22, {"taper": 1.0})
 			bolt(r, at - fwd * 1.5 + Vector3.UP * 0.3, chest, c, 0.10, 0.18, 0.2, 2)
-			r._sfx("dash")
 		"kai_cross":
 			for k in range(3):
 				bolt(r, _bone(rig, "J_Bip_R_Hand", chest), chest + fwd * 2.4 + Vector3(randf_range(-0.7, 0.7), randf_range(-0.5, 0.6), randf_range(-0.7, 0.7)), c, 0.16, 0.2, 0.2, 2)
@@ -630,7 +643,6 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 					sky_bolt(r, foot + Vector3(sin(a), 0, cos(a)) * randf_range(1.8, 4.0), c, 0.28)
 			glyph(r, foot, VOLT, 4.2, c, 0.45, {"flat": true})
 			BattleFx.rocks(r, foot, 8, 7.0)
-			r._sfx("overdrive")
 		"kai_spiral":
 			var coil := PackedVector3Array()
 			for i in range(25):
@@ -644,12 +656,10 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 			if cue == "kai_punch":
 				BattleFx.hit(r, aim, c, fwd, 0.7)
 				r.punch = maxf(r.punch, 0.35)
-				r._sfx("punch")
 		"kai_clap":
 			glyph(r, chest + fwd * 0.45, VOLT, 2.2, c, 0.3, {"from": 0.1})
 			BattleFx.sparks(r, chest + fwd * 0.45, c, Vector3.UP, 22, 9.0, 180.0, 0.35)
 			flash(r, chest + fwd * 0.6, c, 3.0, 5.0)
-			r._sfx("parry")
 		"kai_awaken":
 			for k in range(6):
 				var a := TAU * float(k) / 6.0
@@ -663,7 +673,6 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 			for side in [-1.0, 1.0]:      # zwei Ketten, die sich um das Ziel schließen
 				chain(r, hand, aim, c, 0.07, 0.5, 1.1, -0.35, 0.85 * side)
 			glyph(r, aim, GEAR, 1.3, c, 0.4, {"spin": 2.0})
-			r._sfx("block")
 		"mora_yank":
 			var aim := _aim(r, f, 3.0, ground + fwd * 1.3)
 			BattleFx.dust(r, aim, 8, 1.0, 3.5, 0.6)
@@ -676,7 +685,6 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 				var a := TAU * float(k) / 5.0 + 0.3
 				var b := a + 2.2
 				chain(r, Vector3(centre.x + sin(a) * 1.7, 0.0, centre.z + cos(a) * 1.7), Vector3(centre.x + sin(b) * 0.28, 0.75 + 0.22 * k, centre.z + cos(b) * 0.28), c, 0.09, 0.6, 0.85)
-			r._sfx("block")
 		"mora_anchor":
 			anchor(r, ground + fwd * 1.5, c, 1.5, 0.16, 0.75)
 		"mora_titan":
@@ -689,7 +697,6 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 				var a := TAU * float(k) / 7.0
 				BattleFx.rocks(r, aim + Vector3(sin(a), 0, cos(a)) * 1.3, 3, 6.5)
 			r.impact = maxf(r.impact, 0.9)
-			r._sfx("heavy")
 		"mora_lash":
 			var aim := _aim(r, f, 4.0, ground + fwd * 1.3)
 			var a := randf() * TAU
@@ -697,7 +704,6 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 			chain(r, Vector3(aim.x + sin(a) * (4.5 if high else 2.6), 7.0 if high else 0.0, aim.z + cos(a) * (4.5 if high else 2.6)), aim + Vector3(0, randf_range(0.6, 1.4), 0), c, 0.09, 1.55, 1.25)
 			BattleFx.sparks(r, aim + Vector3.UP, c, Vector3.UP, 12, 8.0, 90.0, 0.3)
 			r.punch = maxf(r.punch, 0.3)
-			r._sfx("block")
 		"mora_awaken":
 			for k in range(8):
 				var a := TAU * float(k) / 8.0
@@ -715,7 +721,6 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 				ribbon(r, PackedVector3Array([foot + Vector3(0.18 * (k - 1), 0.1, 0), foot + Vector3(0.3 * (k - 1), 3.4 + 0.5 * k, 0)]), 0.24, c if k != 1 else c.lightened(0.5), 0.34, {"draw": 0.07, "taper": 1.0})
 			glyph(r, foot + Vector3.UP * 2.6, STAR, 2.0, c, 0.4, {"spin": 0.8})
 			stars(r, foot + Vector3.UP, c.lightened(0.4), 14, 8.0, 0.7, 0.95)
-			r._sfx("dash")
 		"yuna_comet":
 			BattleFx.afterimage(r, rig, c, 0.3)
 			ribbon(r, PackedVector3Array([chest - fwd * 2.6 + Vector3.UP * 0.5, chest - fwd * 1.0 + Vector3.UP * 0.18, chest + fwd * 0.5]), 0.75, c, 0.32, {"taper": 1.0})
@@ -738,7 +743,6 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 			if cue == "yuna_burst":
 				BattleFx.hit(r, aim, c, fwd, 1.0)
 				r.punch = maxf(r.punch, 0.5)
-				r._sfx("punch")
 		"yuna_lines":      # Sternbild um den schwebenden Gegner
 			var aim := _aim(r, f, 5.0, ground + fwd * 1.3) + Vector3.UP * 1.0
 			var spots: Array = []
@@ -748,7 +752,6 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 				glyph(r, spots[k], STAR, 1.0, c.lightened(0.5), 0.95, {"pop": true})
 			for k in range(7):
 				ribbon(r, PackedVector3Array([spots[k], spots[(k + 3) % 7]]), 0.05, c.lightened(0.3), 0.9, {"draw": 0.25})
-			r._sfx("parry")
 		"yuna_fall":
 			ribbon(r, PackedVector3Array([ground + Vector3.UP * 7.5, ground + Vector3.UP * 3.0, ground + fwd * 0.7]), 1.5, c, 0.5, {"draw": 0.16, "taper": 0.7})
 			ribbon(r, PackedVector3Array([ground + Vector3.UP * 7.5, ground + fwd * 0.7]), 0.5, Color.WHITE, 0.45, {"draw": 0.16, "taper": 0.7})
@@ -784,7 +787,6 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 			glyph(r, chest + fwd * 2.2, PANEL, 0.9, c, 0.45, {"pop": true})
 		"jinx_sign":
 			glyph(r, at + Vector3.UP * 2.25, PANEL, 1.25, c, 0.8, {"pop": true, "turn": 0.12})
-			r._sfx("parry")
 		"jinx_panel", "jinx_hit":
 			var aim := _aim(r, f, 3.0, ground + fwd * 1.1) + Vector3.UP * 1.1
 			panels(r, aim, 5, 1.1, 0.55, c, 0.4)
@@ -793,14 +795,12 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 			if cue == "jinx_hit":
 				BattleFx.hit(r, aim, PINK if randf() < 0.5 else CYAN, fwd, 1.0)
 				r.punch = maxf(r.punch, 0.6)
-				r._sfx("punch")
 		"jinx_wall":      # Tafeln stellen sich rings um den Gegner auf
 			var aim := _aim(r, f, 5.0, ground + fwd * 1.3)
 			for k in range(6):
 				var a := TAU * (float(k) + randf() * 0.6) / 6.0
 				glyph(r, aim + Vector3(sin(a) * 1.9, randf_range(0.4, 2.7), cos(a) * 1.9), PANEL, 1.15, [c, PINK, CYAN][k % 3], 1.5, {"yaw": a + PI, "pop": true, "turn": randf_range(-0.2, 0.2)})
 			r.glitch(f, 0.3)
-			r._sfx("block")
 		"jinx_collapse":
 			var aim := _aim(r, f, 5.0, ground + fwd * 1.3) + Vector3.UP * 1.1
 			for k in range(12):
@@ -826,16 +826,13 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 			for k in range(3):
 				glyph(r, chest + fwd * (0.55 + 0.22 * k), BRUSH, 1.9 + 0.4 * k, c, 0.5 + 0.08 * k, {"yaw": atan2(fwd.x, fwd.z), "spin": 0.5 * (k - 1)})
 			flash(r, chest + fwd, c, 1.4, 4.0)
-			r._sfx("parry")
 		"ren_low":
 			cut(r, ground + Vector3.UP * 0.22 + fwd * 0.9, o.side, 5.5, c, 0.4, 0.12)
 			for k in range(5):      # der Boden reißt in Schnittrichtung auf
 				_after(r, 0.03 * k, func() -> void: BattleFx.crater(r, ground + fwd * (0.8 + 0.55 * k), c, 1.3, 3))
-			r._sfx("dash")
 		"ren_cut":
 			for k in range(4):
 				_after(r, 0.035 * k, func() -> void: cut(r, chest + fwd * (0.9 + 0.2 * k), o.side * (1.0 if k % 2 == 0 else -1.0) + Vector3.UP * (0.8 - 0.45 * k), 7.0, c, 0.45, 0.11))
-			r._sfx("dash")
 		"ren_through":
 			cut(r, chest + fwd * 1.4, fwd, 11.0, c, 0.5, 0.2)
 			for k in range(4):
@@ -843,11 +840,9 @@ static func fire(r: Node3D, f: Dictionary, cue: String) -> void:
 					if is_instance_valid(rig):
 						BattleFx.afterimage(r, rig, c, 0.5))
 			r.impact_frame = 0.9
-			r._sfx("dash")
 		"ren_line":
 			var aim := _aim(r, f, 5.0, ground) + Vector3(randf_range(-0.2, 0.2), randf_range(0.5, 1.6), randf_range(-0.2, 0.2))
 			cut(r, aim, Vector3(randf_range(-1, 1), randf_range(-0.9, 0.9), randf_range(-1, 1)), 7.5, c, 1.0, 0.07)
-			r._sfx("parry")
 		"ren_shatter":
 			var aim := _aim(r, f, 5.0, ground) + Vector3.UP * 1.1
 			for k in range(14):

@@ -36,7 +36,7 @@ void sky() {
     vec3 dark = mix(vec3(0.55, 0.34, 0.42), vec3(0.30, 0.30, 0.50), smoothstep(0.05, 0.5, up));
     col = mix(col, mix(dark, lit * 1.15, rim), c * 0.88);
     float s = max(dot(d, normalize(sun_dir)), 0.0);
-    vec3 glow = vec3(1.0, 0.55, 0.25) * pow(s, 7.0) * 0.20 + vec3(1.0, 0.74, 0.42) * pow(s, 70.0) * 0.55 + vec3(1.0, 0.9, 0.7) * smoothstep(0.9990, 0.9996, s) * 3.0;
+    vec3 glow = vec3(1.0, 0.55, 0.25) * pow(s, 7.0) * 0.17 + vec3(1.0, 0.74, 0.42) * pow(s, 60.0) * 0.30 + vec3(1.0, 0.9, 0.7) * smoothstep(0.9988, 0.9996, s) * 1.1;
     vec3 storm = mix(vec3(0.07, 0.035, 0.10), vec3(0.72, 0.17, 0.10), smoothstep(0.30, 0.0, up) * 0.85 + c * rim * 0.30);
     storm *= mix(1.0, 0.55, c * (1.0 - rim));
     col = mix(col, storm, tension * 0.9);
