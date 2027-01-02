@@ -23,13 +23,15 @@ Das Godot-Projekt liegt in `Godot/`. Mit Godot 4.8 getestet. Im Editor `Godot/pr
 godot --path Godot
 ```
 
-### Startmenü (`Godot/menu.tscn`)
+### Startmenü (`Godot/menu.tscn`) – „Hero Spotlight" & Cyber-Noir-Theme
 
-F5 öffnet das Startmenü mit allen fünf Kämpfern (Kai, Mora, Yuna, Jinx, Ren), ihren Passiv-/Special-/Overdrive-Daten und den Modus-Buttons:
+F5 öffnet das Hauptmenü im Hero-Spotlight-Layout. Das **globale Farbschema** liegt zentral in `Godot/ui_theme.gd` (Konstanten: Hintergrund `#0B0D14`, Panels `#131722` @ 88–92 % mit 1-px-Rahmen `#262D40`, Text `#E8ECF4`, Nebenschrift `#7D87A3`, Cyan `#1FA6B8`, Gold `#E5A93C`, Krimson `#D93B54`) und als Godot-Theme `Godot/ui_theme.tres` (in `project.godot` als `gui/theme/custom` registriert) für alle Standard-Buttons, Popups und Panels.
 
-- **Battle Royale - Kurogane Grove** (`Enter`): 12 Kämpfer, **Solo (12)**, **Duos (6×2)** oder **Trios (4×3)**. Charakter und Modus werden oben links im Spiel gewählt.
-- **Combat Lab** (`L`): bisherige Trainingsarena mit allen Modi und Tests.
-- **Beenden** (`Esc`).
+- **Hintergrund/Rechts:** Die 3D-Arena *Kurogane Grove* läuft im **Showcase-Modus** von `royale.gd` (nur Arena, Kamera, Licht – keine Spiel-Logik) mit warmer Dämmerung, leichtem Nebel und Tiefenunschärfe. Der gewählte Kämpfer steht groß in Idle-Pose auf dem Holzring (Rim-Light in Charakterfarbe; helle Texturen wie Kais Hoodie werden per Shader-`brightness`/`saturation` gedimmt).
+- **Links:** dunkles, angeschrägtes Panel mit Logo `NEON BREAKERS` (dezentem Cyan-Unterstrich) + Untertitel `12-SPIELER ANIME MELEE ROYALE` und sechs vertikalen Buttons: **BATTLE ROYALE** (Cyan-CTA, „SOLO / DUO / TRIO"), **COMBAT LAB** (Gold-Akzent), **ONLINE LOBBY** (klappt Host `H` / Join `C` auf), **KÄMPFER** (Detail-Panel mit Passiv/Specials/Overdrive/Palette, `K`), **EINSTELLUNGEN** (Musik, SFX, Vollbild, Hilfe), **BEENDEN**.
+- **Oben rechts:** kompaktes Profil-Badge (Icon, Level des gewählten Kämpfers, Siege, Matches/K.O.s/Siegquote).
+- **Unten Mitte:** Charakter-Leiste mit fünf Porträt-Kacheln (`KAI`, `MORA`, `YUNA`, `JINX`, `REN`), Pfeilen ‹ › und Infozeile `{NAME} — {ROLLE} / {TITEL} | LEVEL {X}`. Aktive Kachel hat einen Gold-Rahmen; das 3D-Modell wechselt sofort mit.
+- **Steuerung:** `↑/↓` + `Enter` (Auswahl/Bestätigen), `←/→` oder `1–5` (Kämpfer), `P` (Palette), `M` (Musik), `H`/`C` (Host/Join), `L` (Lab), `K` (Kämpfer-Details), **`F1`** öffnet die Hilfe-/Steuerungsübersicht (Royale-, Lab- und Menü-Tasten, Waffen & Buffs), `Esc` schließt Overlays bzw. beendet das Spiel.
 
 In beiden Szenen führt `Esc` zurück ins Menü.
 
@@ -82,7 +84,7 @@ godot --path Godot res://royale.tscn -- --join=192.168.1.20 --port=7777
 - **Cel-Shading + Anime-Outlines**: Der Toon-Shader hat Rim-Light und Neon-Puls; jedes Material bekommt per `next_pass` eine Inverted-Hull-Outline (`outline.gdshader`) für den typischen Anime-/Comic-Look.
 - **Prozedurale Anime-Rigs im Combat Lab** (`Godot/char_rig.gd`): Kai, Mora, Yuna, Jinx und Ren haben eigene Silhouetten (Stachelhaare/Stirnband, Zopf, Zwillingsschwänze, Cap/Kopfhörer, Mantel/Schal), Anime-Gesicht, Jacke, Gürtel, Stiefel, leuchtenden Fußring und Charakterfarben. Arme, Beine und Kopf hängen an Gelenk-Pivots und werden im Lauf-, Schlag- und Idle-Zyklus animiert; im Lab werden Glove-Positionen und Pivots für Guard/Reichweite mitgeführt. Das Royale nutzt stattdessen die geriggten KayKit-Modelle (siehe unten).
 - **Anime-Präsentation im Royale**: Overdrive-/Finisher-Cut-in als schräges Banner mit Porträt, Namen, Fähigkeit und Speedline-Streifen; radiale Speedlines (`speedlines.gdshader`) bei Treffern, Dash und Cut-ins; Partikel-Bursts bei Treffern, Parry, Block, K.O., Loot und Overdrive; Kolosseum mit Runenkreis, Bannern, Feuerbecken, Tribünen-Publikum, Tor-Siegel, schwebenden Magiekristallen, flackernden Flammen, Mond/Sternen und Vignette. Die Kamera folgt in einer flacheren 3/4-Ansicht (FOV 62), damit Tribünen und Tor sichtbar bleiben.
-- **Menü**: Chromatic-Neon-Titel, gestylte Buttons (Hover/Focus), Karten mit Charakter-Porträt, Schatten und sauberem Textumbruch.
+- **Menü**: Hero-Spotlight-Layout mit 3D-Arena als Bühne, großem VRoid-Kämpfer, dunklem Seitenpanel, Profil-Badge und Charakter-Leiste (siehe oben); Farbschema zentral in `Godot/ui_theme.gd` / `Godot/ui_theme.tres`.
 - **Anime-Charakterporträts**: Die fünf VRoid-Modelle (`Godot/models/vroid/`) werden mit `Tools/render_portraits.gd` als transparente Bust-/Vollbild-Porträts gerendert (`Godot/art/portraits/<name>_bust.png`, `<name>_full.png`). Sie erscheinen auf den Menü-Karten, im Overdrive-/Finisher-Cut-in und auf dem Sieger-/Endbildschirm. (Die früheren CC0-Porträts von mint.gg sind damit ersetzt.)
 - **Geriggte 3D-Charaktere im Battle Royale**: Die Kämpfer nutzen die **KayKit Adventurers** (CC0, `Godot/models/rigged/`, Quellen/Lizenz in `Godot/models/rigged/README.md`) mit Skelett und 76 Animationen: Mora = Knight, Yuna = Rogue, Jinx = Rogue Hooded, Ren = Mage. `Godot/rigged_character.gd` bindet Modell, Toon-Textur-Shader (`toon_skinned.gdshader`) mit Outline, Fußring und Waffen-Anker an die Hand-Bones (`hand.r`/`hand.l`, `BoneAttachment3D`); `_rigged_anim_info()` in `royale.gd` mappt Jab/Cross/Heavy/Launcher/Specials/Block/Dash/Hit/Downed auf passende Clips (Punch, Kick, 2H-Chop/Spin, Throw, Blocking, Dodge, Hit, Lie_Idle). Nicht benötigte Pack-Accessoires (Waffen, Schilde, Hüte, Umhänge) werden ausgeblendet. Die Porträt-PNGs bleiben für Menü/Cut-ins/Endscreen erhalten.
 - **Alle fünf Kämpfer als VRoid-Avatare** (`Godot/models/vroid/`, VRM 1.0, in VRoid Studio gebaut und exportiert, Projektdateien `*.vroid`):

@@ -5,14 +5,18 @@ extends Control
 # Diamant-Porträt, Ribbon-Header, Skill-Karten mit Icons und runde Minimap.
 
 const Roster = preload("res://roster.gd")
-const INK := Color(0.035, 0.07, 0.12, 0.88)
-const INK_SOFT := Color(0.04, 0.08, 0.13, 0.72)
-const TEAL := Color("#69f6db")
-const CYAN := Color("#58d8f0")
-const PINK := Color("#ff668a")
-const GOLD := Color("#ffca65")
-const MUTED := Color("#becbda")
-const TRACK := Color("#122234")
+const Ui = preload("res://ui_theme.gd")
+# Cyber-Noir-Farbschema (zentral in ui_theme.gd)
+const INK := Color(0.043, 0.051, 0.078, 0.92)
+const INK_SOFT := Color(0.075, 0.090, 0.133, 0.91)
+const TEAL := Ui.CYAN_HI
+const CYAN := Ui.CYAN
+const PINK := Ui.CRIMSON
+const GOLD := Ui.GOLD
+const MUTED := Ui.MUTED
+const TEXT := Ui.TEXT
+const TRACK := Ui.TRACK
+const BORDER := Ui.BORDER
 const PORTRAITS := {
 	"Kai": preload("res://art/portraits/kai_bust.png"),
 	"Mora": preload("res://art/portraits/mora_bust.png"),
@@ -28,7 +32,7 @@ func _ready() -> void:
 	face.font_names = PackedStringArray(["DejaVu Sans"])
 	face.font_weight = 700
 
-func caption(x: float, y: float, value: String, height: int, tint := Color.WHITE, width := -1.0, align := HORIZONTAL_ALIGNMENT_LEFT) -> void:
+func caption(x: float, y: float, value: String, height: int, tint := TEXT, width := -1.0, align := HORIZONTAL_ALIGNMENT_LEFT) -> void:
 	draw_string(face, Vector2(x, y), value, align, width, height, tint)
 
 func _quad(x: float, y: float, w: float, h: float, skew := 9.0) -> PackedVector2Array:
@@ -92,29 +96,29 @@ func _draw() -> void:
 		draw_rect(Rect2(0.0, 0.0, size.x, size.y), Color(1.0, 0.12, 0.25, 0.16 + 0.20 * pulse), false, 24.0)
 	# ================= OBEN LINKS: Diamant-Porträt + Status
 	var dc := Vector2(74.0, 72.0)
-	diamond(dc.x, dc.y, 56.0, Color("#0c1a2a"), Color(0.35, 0.86, 0.95, 0.9), 2.6)
+	diamond(dc.x, dc.y, 56.0, Color("#0c1a2a"), Color(0.122, 0.651, 0.722, 0.9), 2.6)
 	diamond(dc.x, dc.y, 49.0, Color("#10283c"), Color(1, 1, 1, 0.18), 1.0)
 	var bust: Texture2D = PORTRAITS.get(String(p.char), null)
 	if bust != null:
 		var tw := float(bust.get_width())
 		var th := float(bust.get_height())
 		draw_texture_rect_region(bust, Rect2(dc.x - 25.0, dc.y - 31.0, 50.0, 60.0), Rect2(0, th * 0.02, tw, minf(th, tw * 60.0 / 50.0)), Color(1, 1, 1, 1))
-	draw_polyline(PackedVector2Array([Vector2(dc.x, dc.y - 56.0), Vector2(dc.x + 56.0, dc.y), Vector2(dc.x, dc.y + 56.0), Vector2(dc.x - 56.0, dc.y), Vector2(dc.x, dc.y - 56.0)]), Color(0.35, 0.86, 0.95, 0.9), 2.4, true)
+	draw_polyline(PackedVector2Array([Vector2(dc.x, dc.y - 56.0), Vector2(dc.x + 56.0, dc.y), Vector2(dc.x, dc.y + 56.0), Vector2(dc.x - 56.0, dc.y), Vector2(dc.x, dc.y - 56.0)]), Color(0.122, 0.651, 0.722, 0.9), 2.4, true)
 	# Namensplatte
-	solid_panel(128.0, 18.0, 252.0, 100.0, Color(0.35, 0.86, 0.95, 0.85))
-	caption(146.0, 44.0, String(p.char).to_upper(), 22, Color.WHITE)
+	solid_panel(128.0, 18.0, 252.0, 100.0, Color(0.122, 0.651, 0.722, 0.85))
+	caption(146.0, 44.0, String(p.char).to_upper(), 22, TEXT)
 	caption(146.0, 58.0, String(info.passive).to_upper(), 8, GOLD)
-	skew_meter(146.0, 64.0, 216.0, 11.0, float(p.hp) / 1000.0, Color("#3fe6c8"))
+	skew_meter(146.0, 64.0, 216.0, 11.0, float(p.hp) / 1000.0, Color("#2FB4C4"))
 	caption(250.0, 73.0, "%d / 1000 HP" % int(ceilf(float(p.hp))), 9, Color(1, 1, 1, 0.95), 106.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	caption(146.0, 92.0, "FLOW: %d%%" % int(clampf(float(p.flow), 0.0, 100.0)), 8, MUTED)
-	skew_meter(212.0, 86.0, 150.0, 6.0, float(p.flow) / 100.0, Color("#3fb9e6"))
+	skew_meter(212.0, 86.0, 150.0, 6.0, float(p.flow) / 100.0, Color("#2C8FA8"))
 	caption(146.0, 108.0, "BLUTRAUSCH x%d%s" % [int(p.bloodrush), " (MAX)" if int(p.bloodrush) >= 5 else ""], 8, GOLD if int(p.bloodrush) > 0 else MUTED)
 	# Blutrausch-Pips
 	for i in range(5):
 		var on: bool = i < int(p.bloodrush)
 		diamond(272.0 + i * 13.0, 103.0, 4.6, GOLD if on else Color("#223346"), GOLD if on else Color(1, 1, 1, 0.15), 1.0)
-	solid_panel(128.0, 124.0, 148.0, 22.0, Color(0.35, 0.86, 0.95, 0.55), INK_SOFT, 7.0)
-	caption(144.0, 139.0, "TEAM %d · %s" % [int(p.team) + 1, royale.mode_title()], 9, Color.WHITE)
+	solid_panel(128.0, 124.0, 148.0, 22.0, Color(0.122, 0.651, 0.722, 0.55), INK_SOFT, 7.0)
+	caption(144.0, 139.0, "TEAM %d · %s" % [int(p.team) + 1, royale.mode_title()], 9, TEXT)
 	# Guard-Balken klein unter der Team-Platte
 	skew_meter(128.0, 150.0, 148.0, 4.0, float(p.guard_meter) / 100.0, GOLD if float(p.guard_meter) > 30.0 else PINK)
 	if bool(p.blocking):
@@ -125,7 +129,7 @@ func _draw() -> void:
 	var members: Array = royale.player_team_members()
 	if members.size() > 1:
 		var ty := 162.0
-		solid_panel(24.0, ty, 252.0, 10.0 + members.size() * 20.0, Color(0.35, 0.86, 0.95, 0.45), INK_SOFT, 7.0)
+		solid_panel(24.0, ty, 252.0, 10.0 + members.size() * 20.0, Color(0.122, 0.651, 0.722, 0.45), INK_SOFT, 7.0)
 		for i in range(members.size()):
 			var m: Dictionary = members[i]
 			var y2 := ty + 6.0 + i * 20.0
@@ -145,16 +149,16 @@ func _draw() -> void:
 	draw_colored_polygon(PackedVector2Array([Vector2(ribbon[0].x + 4, ribbon[0].y + 4), Vector2(ribbon[1].x + 4, ribbon[1].y + 4), Vector2(ribbon[2].x + 4, ribbon[2].y + 4), Vector2(ribbon[3].x + 4, ribbon[3].y + 4), Vector2(ribbon[4].x + 4, ribbon[4].y + 4), Vector2(ribbon[5].x + 4, ribbon[5].y + 4)]), Color(0, 0, 0, 0.30))
 	draw_colored_polygon(ribbon, Color(0.04, 0.11, 0.17, 0.94))
 	var ribbon_closed := PackedVector2Array([ribbon[0], ribbon[1], ribbon[2], ribbon[3], ribbon[4], ribbon[5], ribbon[0]])
-	draw_polyline(ribbon_closed, Color(0.35, 0.86, 0.95, 0.95), 2.0, true)
-	draw_line(Vector2(cx - 150.0, 10.0), Vector2(cx - 60.0, 10.0), Color(0.35, 0.86, 0.95, 0.9), 2.0)
-	draw_line(Vector2(cx + 60.0, 10.0), Vector2(cx + 150.0, 10.0), Color(0.35, 0.86, 0.95, 0.9), 2.0)
-	caption(cx - 150.0, 37.0, "KUROGANE GROVE", 22, Color.WHITE, 300.0, HORIZONTAL_ALIGNMENT_CENTER)
+	draw_polyline(ribbon_closed, Color(0.122, 0.651, 0.722, 0.95), 2.0, true)
+	draw_line(Vector2(cx - 150.0, 10.0), Vector2(cx - 60.0, 10.0), Color(0.122, 0.651, 0.722, 0.9), 2.0)
+	draw_line(Vector2(cx + 60.0, 10.0), Vector2(cx + 150.0, 10.0), Color(0.122, 0.651, 0.722, 0.9), 2.0)
+	caption(cx - 150.0, 37.0, "KUROGANE GROVE", 22, TEXT, 300.0, HORIZONTAL_ALIGNMENT_CENTER)
 	# Storm-Panel
-	solid_panel(cx - 190.0, 52.0, 380.0, 24.0, Color(0.35, 0.86, 0.95, 0.75), INK_SOFT, 12.0)
-	caption(cx - 160.0, 68.0, royale.storm_status_text().to_upper(), 11, Color.WHITE, 320.0, HORIZONTAL_ALIGNMENT_CENTER)
+	solid_panel(cx - 190.0, 52.0, 380.0, 24.0, Color(0.122, 0.651, 0.722, 0.75), INK_SOFT, 12.0)
+	caption(cx - 160.0, 68.0, royale.storm_status_text().to_upper(), 11, TEXT, 320.0, HORIZONTAL_ALIGNMENT_CENTER)
 	# Teams-Zeile
-	draw_line(Vector2(cx - 128.0, 85.0), Vector2(cx - 118.0, 85.0), Color(0.35, 0.86, 0.95, 0.5), 1.0)
-	draw_line(Vector2(cx + 118.0, 85.0), Vector2(cx + 128.0, 85.0), Color(0.35, 0.86, 0.95, 0.5), 1.0)
+	draw_line(Vector2(cx - 128.0, 85.0), Vector2(cx - 118.0, 85.0), Color(0.122, 0.651, 0.722, 0.5), 1.0)
+	draw_line(Vector2(cx + 118.0, 85.0), Vector2(cx + 128.0, 85.0), Color(0.122, 0.651, 0.722, 0.5), 1.0)
 	caption(cx - 110.0, 89.0, "TEAMS: %d  ·  KÄMPFER: %d/12" % [royale._alive_team_count(), royale.alive_fighter_count()], 10, MUTED, 220.0, HORIZONTAL_ALIGNMENT_CENTER)
 	if float(p.hp) > 0.0 and Vector2(float(p.pos.x), float(p.pos.z)).length() > royale.storm_radius:
 		solid_panel(cx + 196.0, 52.0, 96.0, 24.0, PINK, INK_SOFT, 8.0)
@@ -176,7 +180,7 @@ func _draw() -> void:
 	if royale.player_combo >= 2 and float(royale.player_combo_timer) > 0.0:
 		var cbx := size.x * 0.66
 		caption(cbx, 210.0, "%02d" % royale.player_combo, 46, GOLD)
-		caption(cbx + 70.0, 206.0, "HITS", 14, Color.WHITE)
+		caption(cbx + 70.0, 206.0, "HITS", 14, TEXT)
 	# ================= UNTEN MITTE: Skill-Karten
 	var specs: Array = info.specials
 	var cw := 92.0
@@ -205,7 +209,7 @@ func _draw() -> void:
 		weapon_value = "%d/%d" % [int(p.weapon_uses), int(bow.durability)]
 		if String(p.weapon) == "sign":
 			weapon_value += " · G"
-	_draw_skill_card(bx0 + 3 * (cw + gap), card_y, cw, 74.0, "E", weapon_title, weapon_value, Color.WHITE, 1.0, 3)
+	_draw_skill_card(bx0 + 3 * (cw + gap), card_y, cw, 74.0, "E", weapon_title, weapon_value, TEXT, 1.0, 3)
 	# Overdrive
 	var od: Dictionary = info.overdrive
 	var od_value := "BEREIT"
@@ -234,15 +238,15 @@ func _draw() -> void:
 	var map_r := 58.0
 	caption(size.x - 252.0, map_c.y - map_r - 10.0, "WASD · RMB · [TAB] Menü", 8, MUTED, 230.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	draw_circle(map_c, map_r + 6.0, Color(0.03, 0.07, 0.11, 0.80))
-	draw_arc(map_c, map_r + 6.0, 0.0, TAU, 48, Color(0.35, 0.86, 0.95, 0.65), 1.5, true)
+	draw_arc(map_c, map_r + 6.0, 0.0, TAU, 48, Color(0.122, 0.651, 0.722, 0.65), 1.5, true)
 	draw_circle(map_c, map_r, Color("#102334"))
 	# Kompass-Marken
 	for i in range(8):
 		var ca := TAU * float(i) / 8.0
 		var p0 := map_c + Vector2(cos(ca), sin(ca)) * (map_r - (8.0 if i % 2 == 0 else 4.0))
 		var p1 := map_c + Vector2(cos(ca), sin(ca)) * map_r
-		draw_line(p0, p1, Color(0.35, 0.86, 0.95, 0.45), 1.0)
-	draw_arc(map_c, map_r, 0.0, TAU, 48, Color(0.35, 0.86, 0.95, 0.85), 1.8, true)
+		draw_line(p0, p1, Color(0.122, 0.651, 0.722, 0.45), 1.0)
+	draw_arc(map_c, map_r, 0.0, TAU, 48, Color(0.122, 0.651, 0.722, 0.85), 1.8, true)
 	var to_map := func(pos: Vector3) -> Vector2:
 		var v := Vector2(float(pos.x), float(pos.z)) / 22.0 * map_r
 		if v.length() > map_r:
@@ -323,7 +327,7 @@ func _draw() -> void:
 	if not royale.notice.is_empty() and float(royale.notice_timer) > 0.0:
 		var nw := 320.0
 		plate(size.x * 0.5 - nw * 0.5, 104.0, nw, 28.0, INK_SOFT, PINK, 10.0)
-		caption(size.x * 0.5 - nw * 0.5 + 18.0, 123.0, royale.notice, 12, Color.WHITE, nw - 36.0, HORIZONTAL_ALIGNMENT_CENTER)
+		caption(size.x * 0.5 - nw * 0.5 + 18.0, 123.0, royale.notice, 12, TEXT, nw - 36.0, HORIZONTAL_ALIGNMENT_CENTER)
 	# ================= Anime-Cut-in (Overdrive / Finisher)
 	if royale.cutin_timer > 0.0:
 		var total := 1.25
@@ -391,7 +395,7 @@ func _draw_skill_card(x: float, y: float, w: float, h: float, key: String, title
 	var ky := y - 10.0
 	draw_colored_polygon(_quad(kx, ky, kb, kb, 4.0), Color(0.03, 0.06, 0.10, 0.96))
 	draw_polyline(PackedVector2Array([Vector2(kx + 4.0, ky), Vector2(kx + kb, ky), Vector2(kx + kb - 4.0, ky + kb), Vector2(kx, ky + kb), Vector2(kx + 4.0, ky)]), Color(tint.r, tint.g, tint.b, 0.9), 1.4, true)
-	caption(kx, ky + 16.0, key, 12, Color.WHITE, kb, HORIZONTAL_ALIGNMENT_CENTER)
+	caption(kx, ky + 16.0, key, 12, TEXT, kb, HORIZONTAL_ALIGNMENT_CENTER)
 	# Name sauber zentriert unter der Karte, mit dunklem Schatten für Kontrast
 	var title_text := title.substr(0, 18)
 	var title_size := 9 if title.length() <= 13 else 8

@@ -12,6 +12,9 @@ uniform float emission : hint_range(0.0, 3.0) = 0.0;
 uniform float pulse_speed = 4.0;
 uniform float shade_mid : hint_range(0.0, 1.0) = 0.62;
 uniform float shade_dark : hint_range(0.0, 1.0) = 0.40;
+// Helligkeit/Sättigung (z. B. Spotlight im Hauptmenü: helle Texturen wie Kais Hoodie dimmen)
+uniform float brightness : hint_range(0.0, 2.0) = 1.0;
+uniform float saturation : hint_range(0.0, 2.0) = 1.0;
 
 void fragment() {
     vec3 base = ink.rgb;
@@ -22,6 +25,8 @@ void fragment() {
     } else {
         ALPHA = 1.0;
     }
+    float luma = dot(base, vec3(0.299, 0.587, 0.114));
+    base = mix(vec3(luma), base, saturation) * brightness;
     ALBEDO = base;
     ROUGHNESS = 1.0;
     SPECULAR = 0.0;

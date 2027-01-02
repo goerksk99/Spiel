@@ -136,6 +136,15 @@ var arena_flames: Array = []
 var arena_lights: Array = []
 var nature_cache: Dictionary = {}
 var slowmo_timer := 0.0
+# Hero-Spotlight fürs Hauptmenü: nur Arena + Kamera + ein großer Kämpfer,
+# keine Spiel-Logik/HUD/Physik (Showcase-Modus, vor add_child setzen).
+var showcase := false
+var showcase_node: Node3D = null
+var showcase_rim: OmniLight3D = null
+var showcase_key: String = ""
+var showcase_phase := 0.0
+const SHOWCASE_SPOT := Vector3(0.15, 0.0, 0.35)
+const SHOWCASE_YAW := 0.24
 
 func _ready() -> void:
 	profile = ProfileScript.new()
@@ -143,6 +152,9 @@ func _ready() -> void:
 	audio = get_node_or_null("/root/Audio")
 	if audio != null:
 		audio.start_music()
+	if showcase:
+		_setup_showcase()
+		return
 	Fx.add_environment(self)
 	build_arena()
 	build_loot()
@@ -235,6 +247,8 @@ func queue(command: String) -> void:
 		player.buffer_ticks = 8
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if showcase:
+		return
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
 	if net_mode == "client":
@@ -288,6 +302,8 @@ func _camera_relative(axes: Vector2) -> Vector3:
 	return (forward * (-axes.y) + right * axes.x).normalized()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if showcase:
+		return
 	if event is InputEventMouseMotion:
 		var motion: InputEventMouseMotion = event
 		if (motion.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
@@ -300,6 +316,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			cam_distance = clampf(cam_distance + 0.5, 4.6, 11.0)
 
 func _physics_process(delta: float) -> void:
+	if showcase:
+		return
 	if net_mode == "client":
 		_net_client_frame(delta)
 		return
@@ -312,6 +330,127 @@ func _physics_process(delta: float) -> void:
 		camera_heading = camera_heading.rotated(Vector3.UP, -orbit * delta * 2.4).normalized()
 	var direction := _camera_relative(axes)
 	tick(direction, delta, Input.is_physical_key_pressed(KEY_L))
+
+# ---------------------------------------------------------------- Hero-Spotlight (Hauptmenü)
+# Baut nur die Arena + Kamera + Licht. Der Kämpfer wird über
+# set_showcase_character() ausgetauscht und in _process im Idle animiert.
+
+func _setup_showcase() -> void:
+	var env_node := Fx.add_environment(self)
+	if env_node != null and env_node.environment != null:
+		var env := env_node.environment
+		env.fog_density = 0.0062
+		env.volumetric_fog_density = 0.0058
+		env.tonemap_exposure = 0.80
+		env.ambient_light_energy = 0.28
+	build_arena()
+	camera = Camera3D.new()
+	camera.name = "ShowcaseCamera"
+	add_child(camera)
+	camera.fov = 30.0
+	camera.make_current()
+	# Leichte Tiefenunschärfe für den Hintergrund (Tempel/Bäume)
+	var attrs := CameraAttributesPractical.new()
+	attrs.dof_blur_far_enabled = true
+	attrs.dof_blur_far_distance = 6.8
+	attrs.dof_blur_far_transition = 9.0
+	attrs.dof_blur_amount = 0.05
+	camera.attributes = attrs
+	camera.position = Vector3(1.90, 1.20, 4.25)
+	camera.look_at(Vector3(-1.00, 0.88, 0.0), Vector3.UP)
+	camera.current = true
+	# Neutral-warmes Key-Licht von schräg vorn + farbiges Rim-Light von hinten
+	var key := SpotLight3D.new()
+	key.name = "SpotKey"
+	key.light_color = Color("#f6f0e8")
+	key.light_energy = 1.6
+	key.spot_range = 9.0
+	key.spot_angle = 30.0
+	key.spot_attenuation = 0.9
+	key.shadow_enabled = true
+	add_child(key)
+	key.position = Vector3(3.4, 3.4, 4.2)
+	key.look_at(SHOWCASE_SPOT + Vector3(0.0, 1.15, 0.0), Vector3.UP)
+	showcase_rim = OmniLight3D.new()
+	showcase_rim.name = "ShowcaseRim"
+	showcase_rim.light_energy = 3.0
+	showcase_rim.omni_range = 4.0
+	showcase_rim.omni_attenuation = 1.2
+	add_child(showcase_rim)
+	showcase_rim.position = SHOWCASE_SPOT + Vector3(-0.9, 1.95, -1.35)
+	# Dezente warme Bühnen-Bodenlichter
+	for i in range(3):
+		var acc := OmniLight3D.new()
+		acc.light_color = [Color("#ffb46a"), Color("#ff9a5c"), Color("#ffcf8a")][i]
+		acc.light_energy = 0.32
+		acc.omni_range = 4.2
+		add_child(acc)
+		acc.position = SHOWCASE_SPOT + [Vector3(-2.4, 0.6, -1.4), Vector3(2.6, 0.5, 1.3), Vector3(0.4, 0.45, 2.4)][i]
+	set_showcase_character(player_char if player_char != "" else "Kai")
+
+func set_showcase_character(key: String) -> void:
+	if showcase_node != null and is_instance_valid(showcase_node):
+		showcase_node.queue_free()
+	showcase_node = null
+	showcase_key = key
+	var tint := Color.WHITE
+	if profile != null:
+		tint = profile.color(key)
+	if VroidChar.has_model(key):
+		showcase_node = VroidChar.build(key, tint)
+	elif Rigged.model_file(key) != "":
+		showcase_node = Rigged.build(key, tint)
+	else:
+		return
+	showcase_node.name = "ShowcaseFighter"
+	add_child(showcase_node)
+	showcase_node.position = SHOWCASE_SPOT
+	showcase_node.rotation.y = SHOWCASE_YAW
+	# Helle Texturen (z. B. Kais Hoodie) im Spotlight leicht dimmen/entsättigen,
+	# damit im warmen Key-Licht nichts ausbrennt.
+	for node in showcase_node.find_children("*", "MeshInstance3D", true, false):
+		var mi: MeshInstance3D = node
+		for s in range(mi.get_surface_override_material_count()):
+			var mat = mi.get_surface_override_material(s)
+			if mat is ShaderMaterial:
+				mat.set_shader_parameter("brightness", 0.64)
+				mat.set_shader_parameter("saturation", 0.84)
+				mat.set_shader_parameter("rim_strength", 0.8)
+				mat.set_shader_parameter("rim_color", tint.lightened(0.25))
+	if showcase_rim != null:
+		showcase_rim.light_color = tint.lightened(0.2)
+	if VroidChar.has_model(key):
+		VroidChar.animate(showcase_node, "idle", 0.0, 0)
+
+func _process(delta: float) -> void:
+	if not showcase:
+		return
+	elapsed += delta
+	showcase_phase += delta
+	# Kämpfer: Idle-Pose + leichtes Auf-/Abschwingen und Drehung zum Betrachter
+	if showcase_node != null and is_instance_valid(showcase_node):
+		var t := elapsed + 0.6
+		if bool(showcase_node.get_meta("vroid", false)):
+			VroidChar.animate(showcase_node, "idle", t, int(elapsed * 60.0))
+		showcase_node.position = SHOWCASE_SPOT + Vector3(0.0, sin(showcase_phase * 1.1) * 0.012, 0.0)
+		showcase_node.rotation.y = SHOWCASE_YAW + sin(showcase_phase * 0.35) * 0.05
+	# Arena-Leben (Kristalle, Flammen, Laternen) weiterlaufen lassen
+	for crystal in arena_crystals:
+		var cnode: Node3D = crystal.node
+		if is_instance_valid(cnode):
+			cnode.position.y = float(crystal.base_y) + sin(elapsed * 1.9 + float(crystal.phase)) * 0.22
+			cnode.rotation.y = cnode.rotation.y + delta * 0.9
+	for flame_entry in arena_flames:
+		var fnode: Node3D = flame_entry.node
+		if is_instance_valid(fnode):
+			var flicker := 1.0 + 0.14 * sin(elapsed * 9.0 + float(flame_entry.phase)) + 0.06 * sin(elapsed * 17.0 + float(flame_entry.phase) * 2.0)
+			fnode.scale = Vector3(1.0, flicker, 1.0)
+			fnode.position.y = float(flame_entry.base_y) + (flicker - 1.0) * 0.35
+	for light_entry in arena_lights:
+		var lnode: OmniLight3D = light_entry.node
+		if is_instance_valid(lnode):
+			var lf := 0.86 + 0.10 * sin(elapsed * 7.0 + float(light_entry.phase)) + 0.05 * sin(elapsed * 15.0 + float(light_entry.phase) * 1.7)
+			lnode.light_energy = float(light_entry.base) * lf
 
 # ---------------------------------------------------------------- Netzwerk (Host / Client / Dedicated)
 

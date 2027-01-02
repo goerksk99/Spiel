@@ -1,12 +1,16 @@
 extends Control
 
 const Roster = preload("res://roster.gd")
-const INK := Color("#121624ed")
-const TEAL := Color("#69f6db")
-const PINK := Color("#ff668a")
-const GOLD := Color("#ffca65")
-const MUTED := Color("#becbda")
-const TRACK := Color("#354253")
+const Ui = preload("res://ui_theme.gd")
+# Cyber-Noir-Farbschema (zentral in ui_theme.gd)
+const INK := Color(0.043, 0.051, 0.078, 0.92)
+const TEAL := Ui.CYAN_HI
+const PINK := Ui.CRIMSON
+const GOLD := Ui.GOLD
+const MUTED := Ui.MUTED
+const TRACK := Ui.TRACK
+const TEXT := Ui.TEXT
+const BORDER := Ui.BORDER
 var lab
 var help := false
 var notice := ""
@@ -17,7 +21,7 @@ func _ready() -> void:
 	face.font_names = PackedStringArray(["DejaVu Sans"])
 	face.font_weight = 700
 
-func caption(x: float, y: float, value: String, height: int, tint := Color.WHITE) -> void:
+func caption(x: float, y: float, value: String, height: int, tint := TEXT) -> void:
 	draw_string(face, Vector2(x, y), value, HORIZONTAL_ALIGNMENT_LEFT, -1, height, tint)
 
 func plate(x: float, y: float, w: float, h: float, tint: Color) -> void:
@@ -133,4 +137,4 @@ func _draw() -> void:
 		plate(24,229,389,238,INK)
 		var lines := ["STEUERUNG", "WASD Bewegung   Shift Dash", "J Light   K Heavy   I Launcher", "1/2/3 Specials (U = Special 2)", "L Block / Parry   E Aufheben", "G Schild werfen   O Weapon Break", "P Overdrive / Finisher", "Tab Fixieren   Q Ziel   R Neustart", "F1 Hilfe   F2 Zuschauen"]
 		for i in range(lines.size()):
-			caption(40,254+i*24,lines[i],15,TEAL if i==0 else Color.WHITE)
+			caption(40,254+i*24,lines[i],15,TEAL if i==0 else TEXT)
