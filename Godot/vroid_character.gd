@@ -11,6 +11,7 @@ const HERO_FACE = preload("res://hero_face.gdshader")
 const HERO_OUTLINE = preload("res://hero_outline.gdshader")
 const AnimFSM = preload("res://anim_fsm.gd")
 const CombatClips = preload("res://combat_clips.gd")
+const HeroClips = preload("res://hero_clips.gd")
 # Zustand der StateMachine -> Clip. Die in Blender gebackenen Clips werden durch
 # die Kampfposen aus combat_clips.gd ergänzt (Stance, Smash, Uppercut, …).
 const FSM_CLIPS := {
@@ -221,6 +222,7 @@ static func build(char_key: String, color: Color) -> Node3D:
 	wrapper.set_meta("rigged", false)
 	var model_path := model_path_for(char_key)
 	wrapper.set_meta("vroid_path", model_path)
+	wrapper.set_meta("char_key", char_key)
 	if model_path == "":
 		return wrapper
 	var packed = load(model_path)
@@ -320,7 +322,7 @@ static func _setup_animations(wrapper: Node3D, model: Node3D, sk_path: String) -
 	var baked: Dictionary = _baked_cache.get(wrapper.get_meta("vroid_path"), {})
 	if baked.is_empty():
 		var reference: Animation = lib.get_animation("Jab") if lib.has_animation("Jab") else null
-		baked = CombatClips.bake(sk, sk_path, reference)
+		baked = CombatClips.bake(sk, sk_path, reference, String(wrapper.get_meta("char_key")))
 		_baked_cache[wrapper.get_meta("vroid_path")] = baked
 	for clip_name in ["Jab", "Cross", "Kick"]:
 		if lib.has_animation(clip_name):
@@ -329,14 +331,24 @@ static func _setup_animations(wrapper: Node3D, model: Node3D, sk_path: String) -
 		if lib.has_animation(clip_name):
 			CombatClips.make_fists(lib.get_animation(clip_name), sk, sk_path, false, true)
 	for clip_name in baked:
+		if lib.has_animation(clip_name):      # eigene Bewegung ersetzt die gemeinsame
+			lib.remove_animation(clip_name)
 		lib.add_animation(clip_name, baked[clip_name])
+	# Zustände der Figur: gemeinsame plus je einer pro eigenem Clip ("x:Jab" …)
+	var own := HeroClips.table(String(wrapper.get_meta("char_key")))
+	var states := FSM_CLIPS.duplicate()
+	var impacts := {}
+	for clip_name in own:
+		states["x:" + clip_name] = clip_name
+		impacts[clip_name] = float(own[clip_name].impact)
+	wrapper.set_meta("own_impacts", impacts)
 	var ap := AnimationPlayer.new()
 	ap.name = "VroidAnim"
 	model.add_child(ap)
 	ap.root_node = NodePath("..")
 	ap.add_animation_library("", lib)
 	wrapper.set_meta("vroid_anim_player", ap)
-	var tree := AnimFSM.attach(wrapper, model, ap, FSM_CLIPS)
+	var tree := AnimFSM.attach(wrapper, model, ap, states)
 	# Manuell weiterschalten: so friert die Figur im Hitstop wirklich ein und
 	# der Einschlag-Frame jedes Clips trifft exakt den aktiven Frame des Angriffs.
 	tree.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
@@ -380,7 +392,8 @@ const FACES := {
 	"block": {"Fcl_ALL_Angry": 0.8}, "dash": {"Fcl_ALL_Angry": 0.9}, "charge": {"Fcl_ALL_Angry": 1.0, "Fcl_MTH_A": 0.55},
 	"hit": {"Fcl_EYE_Close": 0.85, "Fcl_ALL_Sorrow": 0.5, "Fcl_MTH_E": 0.6},
 	"launched": {"Fcl_EYE_Close": 0.9, "Fcl_ALL_Sorrow": 0.5, "Fcl_MTH_O": 0.5},
-	"downed": {"Fcl_EYE_Close": 1.0, "Fcl_ALL_Sorrow": 0.4}
+	"downed": {"Fcl_EYE_Close": 1.0, "Fcl_ALL_Sorrow": 0.4},
+	"Awaken": {"Fcl_ALL_Angry": 1.0, "Fcl_MTH_A": 0.75}, "Ult": {"Fcl_ALL_Angry": 1.0, "Fcl_MTH_E": 0.35}, "Win": {"Fcl_ALL_Fun": 0.9}
 }
 const ATTACK_FACE := {"Fcl_ALL_Angry": 1.0, "Fcl_MTH_A": 0.4}
 const FACE_KEYS := ["Fcl_ALL_Angry", "Fcl_ALL_Fun", "Fcl_ALL_Sorrow", "Fcl_EYE_Close", "Fcl_MTH_A", "Fcl_MTH_E", "Fcl_MTH_O"]
@@ -406,7 +419,14 @@ static func _animate_face(wrapper: Node3D, fsm_state: String, is_move: bool, t: 
 			face.set_blend_shape_value(idx, shown)
 	wrapper.set_meta("face_now", now)
 
-static func state_for(state: String) -> String:
+static func state_for(state: String, own := {}) -> String:
+	# Angriffe ("move:…") und Szenen ("clip:Awaken") mit eigener Bewegung der Figur
+	if state.begins_with("move:") or state.begins_with("clip:"):
+		var wanted := state.substr(5)
+		if not own.has(wanted):
+			wanted = String(HeroClips.ALIAS.get(wanted, ""))
+		if own.has(wanted):
+			return "x:" + wanted
 	match state:
 		"run": return "walk"
 		"down": return "downed"
@@ -416,7 +436,9 @@ static func state_for(state: String) -> String:
 
 # timing (optional): {"startup": s, "total": s, "progress": 0..1} des laufenden Angriffs
 static func _animate_with_clips(wrapper: Node3D, state: String, t: float, frame: int, timing: Dictionary) -> void:
-	var fsm_state := state_for(state)
+	var own: Dictionary = wrapper.get_meta("own_impacts", {})
+	var fsm_state := state_for(state, own)
+	var is_own := fsm_state.begins_with("x:")
 	var prev_raw := String(wrapper.get_meta("vroid_raw_state", ""))
 	var prev_frame := int(wrapper.get_meta("vroid_fsm_frame", -1))
 	var is_move := state.begins_with("move:")
@@ -430,13 +452,13 @@ static func _animate_with_clips(wrapper: Node3D, state: String, t: float, frame:
 	var step := clampf(t - last_t, 0.0, 0.1)
 	if restart:
 		wrapper.set_meta("vroid_clip_t", 0.0)
-	_animate_face(wrapper, fsm_state, is_move, t, step)
+	_animate_face(wrapper, state.substr(5) if state.begins_with("clip:") else fsm_state, is_move, t, step)
 	var speed := 1.0
 	if fsm_state == "walk":
 		speed = 1.25
 	elif is_move and timing.has("startup"):
-		var clip := String(FSM_CLIPS[fsm_state])
-		var impact := CombatClips.impact_time(clip)
+		var clip := fsm_state.substr(2) if is_own else String(FSM_CLIPS[fsm_state])
+		var impact: float = float(own[clip]) if is_own else CombatClips.impact_time(clip)
 		var ap: AnimationPlayer = wrapper.get_meta("vroid_anim_player")
 		var length: float = ap.get_animation(clip).length
 		var clip_t := float(wrapper.get_meta("vroid_clip_t", 0.0))
@@ -451,7 +473,7 @@ static func _animate_with_clips(wrapper: Node3D, state: String, t: float, frame:
 	tree.advance(step * speed)
 	# Ganzkörper-Drehung für Wirbeltritte
 	var spin := 0.0
-	if is_move and SPIN_MOVES.has(state.substr(5)):
+	if is_move and not is_own and SPIN_MOVES.has(state.substr(5)):
 		var u := clampf(float(timing.get("progress", 0.0)), 0.0, 1.0)
 		spin = TAU * float(SPIN_MOVES[state.substr(5)]) * (1.0 - pow(1.0 - u, 2.0))
 	var model: Node3D = wrapper.get_node_or_null("Model")

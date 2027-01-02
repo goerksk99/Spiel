@@ -40,6 +40,7 @@ func _defaults() -> Dictionary:
 		"damage": 0,
 		"best_place": 0,
 		"last_char": "Kai",
+		"detail": 1,
 		"mastery": mastery,
 	}
 

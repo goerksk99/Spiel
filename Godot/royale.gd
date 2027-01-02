@@ -13,6 +13,8 @@ const Fx = preload("res://fx.gd")
 const Rigged = preload("res://rigged_character.gd")
 const VroidChar = preload("res://vroid_character.gd")
 const BattleFx = preload("res://battle_fx.gd")
+const ArenaMap = preload("res://arena_map.gd")
+const Signature = preload("res://signature.gd")
 
 enum Mode { SOLO, DUOS, TRIOS }
 const TEAM_SIZE := [1, 2, 3]
@@ -150,10 +152,8 @@ var cutin_sub := ""
 var cutin_color := Color.WHITE
 var cutin_timer := 0.0
 var last_od_ticks := 0.0
-var arena_crystals: Array = []
-var arena_flames: Array = []
+var arena: ArenaMap
 var arena_lights: Array = []
-var nature_cache: Dictionary = {}
 var slowmo_timer := 0.0
 var slow_accum := 0.0
 var anim_time := 0.0              # Uhr für Animationen (läuft in Zeitlupe langsamer)
@@ -162,6 +162,11 @@ var impact_frame := 0.0           # kurzer Schwarz-Weiß-Impact bei Finishern
 var screen_fx: ShaderMaterial = null
 var cinematic_timer := 0.0        # Nahaufnahme bei Overdrive/Finisher (pausiert offline das Match)
 var cinematic_total := 1.0
+var cine: Dictionary = {}          # laufende Ultimate-Szene: Angreifer, Ziel, Kameraplan, Bühne
+var present_headless := false      # Tests: Szenen auch ohne Bild abspielen
+var glitch_level := 0.0
+var face_light: OmniLight3D = null      # neutrales Aufhelllicht an der Szenenkamera, hält Gesichter lesbar
+var win_time := 0.0
 var lock_on := true
 var lock_id := -1
 var cam_free_timer := 0.0         # nach Maus-Drehung kurz nicht automatisch nachführen
@@ -178,6 +183,7 @@ const SHOWCASE_YAW := 0.24
 func _ready() -> void:
 	profile = ProfileScript.new()
 	player_char = profile.last_char()
+	ArenaMap.detail = int(profile.data.detail)
 	audio = get_node_or_null("/root/Audio")
 	if audio != null:
 		audio.start_music()
@@ -195,12 +201,18 @@ func _ready() -> void:
 	bounty_ring = solid(self, ring, Vector3.ZERO, Color("#ffca65"))
 	bounty_ring.material_override = Fx.toon_material(Color("#ffca65"), 1.2, 0.2)
 	bounty_ring.visible = false
-	var storm_shape := TorusMesh.new()
-	storm_shape.inner_radius = 0.985
-	storm_shape.outer_radius = 1.0
-	storm_shape.rings = 64
-	storm_ring = solid(self, storm_shape, Vector3.UP * 0.05, Color("#f24592"))
-	storm_ring.material_override = Fx.toon_material(Color("#f24592"), 1.25, 0.3)
+	# Glitch-Storm als Energiewand (Zylinder mit Radius 1, wird auf den Sturmradius skaliert)
+	var storm_shape := CylinderMesh.new()
+	storm_shape.top_radius = 1.0
+	storm_shape.bottom_radius = 1.0
+	storm_shape.height = 12.0
+	storm_shape.radial_segments = 96
+	storm_shape.rings = 1
+	storm_shape.cap_top = false
+	storm_shape.cap_bottom = false
+	storm_ring = solid(self, storm_shape, Vector3.UP * 6.0, Color("#f24592"))
+	storm_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	storm_ring.material_override = arena._shader("storm_wall")
 	camera = Camera3D.new()
 	add_child(camera)
 	camera.fov = 50.0
@@ -300,6 +312,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if cmd != "":
 			net_pending_cmds.append(cmd)
 		return
+	if cinematic_timer > 0.0 and event.physical_keycode in [KEY_SPACE, KEY_ENTER]:
+		cinematic_timer = minf(cinematic_timer, 0.02)      # Szene überspringen
+		return
 	match event.physical_keycode:
 		KEY_J: queue("light")
 		KEY_K: queue("heavy")
@@ -366,13 +381,7 @@ func _physics_process(delta: float) -> void:
 # set_showcase_character() ausgetauscht und in _process im Idle animiert.
 
 func _setup_showcase() -> void:
-	var env_node := Fx.add_environment(self)
-	if env_node != null and env_node.environment != null:
-		var env := env_node.environment
-		env.fog_density = 0.0046
-		env.volumetric_fog_density = 0.0040
-		env.tonemap_exposure = 0.86
-		env.ambient_light_energy = 0.40
+	Fx.add_environment(self)
 	build_arena()
 	camera = Camera3D.new()
 	camera.name = "ShowcaseCamera"
@@ -453,18 +462,7 @@ func _process(delta: float) -> void:
 			VroidChar.animate(showcase_node, "idle", t, int(elapsed * 60.0))
 		showcase_node.position = SHOWCASE_SPOT + Vector3(0.0, sin(showcase_phase * 1.1) * 0.012, 0.0)
 		showcase_node.rotation.y = SHOWCASE_YAW + sin(showcase_phase * 0.35) * 0.05
-	# Arena-Leben (Kristalle, Flammen, Laternen) weiterlaufen lassen
-	for crystal in arena_crystals:
-		var cnode: Node3D = crystal.node
-		if is_instance_valid(cnode):
-			cnode.position.y = float(crystal.base_y) + sin(elapsed * 1.9 + float(crystal.phase)) * 0.22
-			cnode.rotation.y = cnode.rotation.y + delta * 0.9
-	for flame_entry in arena_flames:
-		var fnode: Node3D = flame_entry.node
-		if is_instance_valid(fnode):
-			var flicker := 1.0 + 0.14 * sin(elapsed * 9.0 + float(flame_entry.phase)) + 0.06 * sin(elapsed * 17.0 + float(flame_entry.phase) * 2.0)
-			fnode.scale = Vector3(1.0, flicker, 1.0)
-			fnode.position.y = float(flame_entry.base_y) + (flicker - 1.0) * 0.35
+	# Laternen flackern
 	for light_entry in arena_lights:
 		var lnode: OmniLight3D = light_entry.node
 		if is_instance_valid(lnode):
@@ -804,31 +802,6 @@ func _apply_snapshot(snap: Array) -> void:
 
 # ---------------------------------------------------------------- Aufbau
 
-# PBR-Material aus den Poly-Haven-Sets in res://art/pbr/ (wood / stone).
-# triplanar = true nutzt Weltkoordinaten (für Kisten, Pfosten, Stufen, Felsen).
-func pbr_material(kind: String, uv_scale := Vector3.ONE, triplanar := false, tint := Color.WHITE, rough_mult := 1.0, normal_scale := 1.0) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	if kind == "wood":
-		mat.albedo_texture = load("res://art/pbr/wood/japanese_wooden_wall_diff_2k.jpg")
-		mat.normal_texture = load("res://art/pbr/wood/japanese_wooden_wall_nor_gl_2k.png")
-		mat.roughness_texture = load("res://art/pbr/wood/japanese_wooden_wall_rough_2k.png")
-	else:
-		mat.albedo_texture = load("res://art/pbr/stone/stone_tiles_diff_2k.jpg")
-		mat.normal_texture = load("res://art/pbr/stone/stone_tiles_nor_gl_2k.png")
-		mat.roughness_texture = load("res://art/pbr/stone/stone_tiles_rough_2k.png")
-	mat.albedo_color = tint
-	mat.normal_enabled = true
-	mat.normal_scale = normal_scale
-	mat.roughness = rough_mult
-	mat.metallic = 0.0
-	mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
-	mat.uv1_scale = uv_scale
-	if triplanar:
-		mat.uv1_triplanar = true
-		mat.uv1_world_triplanar = true
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	return mat
-
 func box(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
 	var shape := BoxMesh.new()
@@ -884,16 +857,6 @@ func make_rig(color: Color) -> Node3D:
 	var foot_ring := solid(model, foot, Vector3(0, 0.045, 0), color.lightened(0.15))
 	foot_ring.material_override = Fx.toon_material(color, 0.85, 0.15, color.lightened(0.3))
 	return model
-
-func neon_box(at: Vector3, size: Vector3, color: Color, emission := 1.15) -> MeshInstance3D:
-	var part := MeshInstance3D.new()
-	var shape := BoxMesh.new()
-	shape.size = size
-	part.mesh = shape
-	part.material_override = Fx.toon_material(color, emission, 0.2)
-	add_child(part)
-	part.position = at
-	return part
 
 func label3d(parent: Node3D, at: Vector3, text: String, color: Color, size := 26) -> Label3D:
 	var tag := Label3D.new()
@@ -951,600 +914,32 @@ func glow_sprite(at: Vector3, color: Color, size: float) -> MeshInstance3D:
 	sprite.position = at
 	return sprite
 
-func ring_disc(radius: float, height: float, y: float, color: Color) -> MeshInstance3D:
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = radius
-	mesh.bottom_radius = radius
-	mesh.height = height
-	mesh.radial_segments = 48
-	return solid(self, mesh, Vector3(0, y, 0), color)
-
-func _nature_cache(name: String) -> PackedScene:
-	if not nature_cache.has(name):
-		var path := "res://models/nature/%s.gltf" % name
-		nature_cache[name] = load(path) if ResourceLoader.exists(path) else null
-	return nature_cache[name]
-
-func _nature_bounds(inst: Node3D) -> Array:
-	var min_y := 1e9
-	var max_y := -1e9
-	for mi in inst.find_children("*", "MeshInstance3D", true, false):
-		var node: MeshInstance3D = mi
-		if node.mesh == null:
-			continue
-		var xf := Transform3D.IDENTITY
-		var cur: Node = node
-		while cur != inst and cur is Node3D:
-			xf = (cur as Node3D).transform * xf
-			cur = cur.get_parent()
-		var gb: AABB = xf * node.mesh.get_aabb()
-		min_y = minf(min_y, gb.position.y)
-		max_y = maxf(max_y, gb.position.y + gb.size.y)
-	if min_y > max_y:
-		return [0.0, 1.0]
-	return [min_y, max_y]
-
-func _place_nature(name: String, at: Vector3, target_height: float, rot_y: float) -> Node3D:
-	var packed := _nature_cache(name)
-	if packed == null:
-		return null
-	var inst: Node3D = packed.instantiate()
-	add_child(inst)
-	var b := _nature_bounds(inst)
-	var raw_h: float = maxf(float(b[1]) - float(b[0]), 0.05)
-	var factor := target_height / raw_h
-	inst.scale = Vector3.ONE * factor
-	inst.position = at + Vector3(0.0, -float(b[0]) * factor, 0.0)
-	inst.rotation.y = rot_y
-	return inst
-
-func make_tree(at: Vector3, s: float, variant: int) -> void:
-	# Echte stilisierte Bäume aus dem Quaternius "Ultimate Stylized Nature"-Pack (CC0):
-	# Maple (rot/orange) und Birch (grün), Höhe ~ 5,6 * s.
-	var maples := ["MapleTree_1", "MapleTree_2", "MapleTree_3", "MapleTree_4", "MapleTree_5"]
-	var birches := ["BirchTree_1", "BirchTree_2", "BirchTree_3", "BirchTree_4", "BirchTree_5"]
-	var name: String = birches[variant % birches.size()]
-	if variant % 2 == 1:
-		name = maples[variant % maples.size()]
-	elif variant % 5 == 0:
-		name = maples[(variant + 2) % maples.size()]
-	_place_nature(name, at, 5.6 * s, float(variant) * 1.37)
-
-func make_rock(at: Vector3, s: float, variant: int) -> void:
-	# Kantige Felsen aus 5-seitigen Säulen/Prismen
-	for k in range(2):
-		var cm := CylinderMesh.new()
-		cm.top_radius = (0.36 - float(k) * 0.12) * s
-		cm.bottom_radius = (0.68 - float(k) * 0.1) * s
-		cm.height = (1.15 - float(k) * 0.3) * s
-		cm.radial_segments = 5
-		cm.rings = 1
-		var rock := solid(self, cm, at + Vector3((float(k) - 0.5) * 0.55 * s, (0.55 - float(k) * 0.14) * s, (float(k) - 0.5) * 0.25 * s), Color("#6f7480") if (variant + k) % 2 == 0 else Color("#5d6270"))
-		rock.rotation = Vector3(0.16 * float(variant + k), float(variant) * 1.3 + float(k), 0.12 * float(k))
-	if variant % 3 == 0:
-		var moss := CylinderMesh.new()
-		moss.top_radius = 0.0
-		moss.bottom_radius = 0.42 * s
-		moss.height = 0.28 * s
-		moss.radial_segments = 5
-		solid(self, moss, at + Vector3(0.08 * s, 1.12 * s, -0.05 * s), Color("#3e8a52"))
-
-func make_bush(at: Vector3, s: float, variant: int) -> void:
-	var names := ["Bush", "Bush_Flowers", "Bush_Large", "Bush_Large_Flowers", "Bush_Small", "Bush_Small_Flowers"]
-	_place_nature(names[variant % names.size()], at, 1.5 * s, float(variant) * 1.9)
-
-func make_ring_fence() -> void:
-	# Holzpflöcke mit Seilen rund um die Kampfbühne (wie im Referenzbild)
-	var post_col := Color("#7a5236")
-	var post_dark := Color("#5a3a26")
-	var rope_col := Color("#c9a06a")
-	var n := 16
-	var radius := 7.02
-	var wood_pbr = get_meta("pbr_wood", null)
-	for i in range(n):
-		var a := TAU * float(i) / float(n)
-		var px := cos(a) * radius
-		var pz := sin(a) * radius
-		var post := box(self, Vector3(px, 0.52, pz), Vector3(0.15, 1.04, 0.15), post_col)
-		if wood_pbr != null:
-			post.material_override = wood_pbr
-		box(self, Vector3(px, 0.16, pz), Vector3(0.22, 0.14, 0.22), post_dark)
-		box(self, Vector3(px, 1.08, pz), Vector3(0.22, 0.07, 0.22), post_dark)
-		box(self, Vector3(px, 1.14, pz), Vector3(0.12, 0.06, 0.12), Color("#d9b26a"))
-	# Seile zwischen den Pfosten
-	for i in range(n):
-		var a0 := TAU * float(i) / float(n)
-		var a1 := TAU * float(i + 1) / float(n)
-		var mid := (a0 + a1) * 0.5
-		var chord := 2.0 * radius * sin(PI / float(n)) * 1.02
-		var mr := radius * cos(PI / float(n))
-		for h in [0.84, 0.58]:
-			var rope := box(self, Vector3(cos(mid) * mr, float(h), sin(mid) * mr), Vector3(chord, 0.035, 0.035), rope_col)
-			rope.rotation.y = -mid - PI / 2.0
-			rope.material_override = Fx.toon_material(rope_col, 0.0, 0.2, Color("#ffe0a8"), false)
-
-func make_stage_steps() -> void:
-	# Flache Steinstufen auf der Südseite der Bühne
-	var cols := [Color("#8a8792"), Color("#7b7884"), Color("#98949c")]
-	for row in range(3):
-		var radius := 7.42 + float(row) * 0.46
-		var h := 0.16 - float(row) * 0.045
-		var blocks := 9
-		for i in range(blocks):
-			var a := 0.95 + (2.19 - 0.95) * (float(i) + 0.5) / float(blocks)
-			var w := radius * 1.24 / float(blocks) * 1.02
-			var step := box(self, Vector3(cos(a) * radius, h * 0.5, sin(a) * radius), Vector3(w, h, 0.46), cols[(i + row) % 3])
-			step.rotation.y = -a - PI / 2.0
-			var stone_pbr = get_meta("pbr_stone", null)
-			if stone_pbr != null:
-				step.material_override = stone_pbr
-
-func make_stone_path() -> void:
-	# Gepflasterter Weg aus Steinplatten (PBR) vom Ring Richtung Torii im Norden
-	var stone_pbr = get_meta("pbr_stone", null)
-	var z := -6.95
-	var i := 0
-	while z > -23.4:
-		var w := 2.15 + 0.16 * sin(float(i) * 1.7)
-		var slab := box(self, Vector3(0.16 * sin(float(i) * 0.9), 0.032, z), Vector3(w, 0.07, 0.78), Color("#8a8792"))
-		slab.rotation.y = 0.035 * sin(float(i) * 1.3)
-		if stone_pbr != null:
-			slab.material_override = stone_pbr
-		z -= 0.87
-		i += 1
-	# Zwei kurze Steinplatten-Stichwege zu den Laternenpfählen neben dem Torii
-	for side in [-1.0, 1.0]:
-		for k in range(3):
-			var pad := box(self, Vector3(side * (3.2 + float(k) * 0.95), 0.03, -21.6 - float(k) * 0.5), Vector3(0.86, 0.065, 0.66), Color("#8a8792"))
-			pad.rotation.y = side * 0.16
-			if stone_pbr != null:
-				pad.material_override = stone_pbr
-
-func make_mountains() -> void:
-	# Zerklüftete Bergkette in zwei Ebenen: pro Massiv ein Hauptgipfel mit Nebenzacken.
-	# Höhenprofil aus Rauschen, hintere Ebene heller (Luftperspektive), Schnee nur oben.
-	var noise := FastNoiseLite.new()
-	noise.seed = 77
-	noise.frequency = 0.09
-	for layer in range(2):
-		var radius := 74.0 + float(layer) * 22.0
-		var base_col := Color("#2b3158") if layer == 0 else Color("#4a4a78")
-		var segs := 120
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		for i in range(segs):
-			var quads: Array = []
-			for k in [i, i + 1]:
-				var a := TAU * float(k % segs) / float(segs)
-				var dir := Vector3(cos(a), 0.0, sin(a))
-				var n1 := noise.get_noise_3d(dir.x * 30.0, float(layer) * 50.0, dir.z * 30.0)
-				var n2 := noise.get_noise_3d(dir.x * 110.0, 20.0 + float(layer) * 50.0, dir.z * 110.0)
-				var h := 11.0 + float(layer) * 7.0 + n1 * 16.0 + absf(n2) * 11.0
-				quads.append([dir * radius + Vector3.DOWN * 2.0, dir * (radius + 7.0 + n2 * 5.0) + Vector3.UP * h * 0.68, dir * (radius + 12.0) + Vector3.UP * h])
-			for band in range(2):
-				var col: Color = base_col.darkened(0.12) if band == 0 else base_col.lerp(Color("#cdbfe0"), 0.55 if quads[0][2].y > 17.0 + float(layer) * 6.0 else 0.08)
-				for v in [quads[0][band], quads[0][band + 1], quads[1][band], quads[1][band], quads[0][band + 1], quads[1][band + 1]]:
-					st.set_color(col)
-					st.add_vertex(v)
-		st.generate_normals()
-		var mat := StandardMaterial3D.new()
-		mat.vertex_color_use_as_albedo = true
-		mat.vertex_color_is_srgb = true
-		mat.roughness = 1.0
-		mat.metallic_specular = 0.0
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		var range_mesh := MeshInstance3D.new()
-		range_mesh.mesh = st.commit()
-		range_mesh.material_override = mat
-		range_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(range_mesh)
-
-func make_lantern(at: Vector3) -> void:
-	box(self, at + Vector3(0, 0.22, 0), Vector3(0.8, 0.44, 0.8), Color("#5c5f6b"))
-	box(self, at + Vector3(0, 1.15, 0), Vector3(0.32, 1.5, 0.32), Color("#6d707c"))
-	box(self, at + Vector3(0, 2.02, 0), Vector3(0.66, 0.2, 0.66), Color("#525562"))
-	var lamp_box := box(self, at + Vector3(0, 2.5, 0), Vector3(0.62, 0.72, 0.62), Color("#ffd88a"))
-	lamp_box.material_override = Fx.toon_material(Color("#ffd98a"), 1.7, 0.2, Color("#ffca65"), false)
-	for side in [Vector3(0.34, 0, 0), Vector3(-0.34, 0, 0), Vector3(0, 0, 0.34), Vector3(0, 0, -0.34)]:
-		var bar := box(self, at + Vector3(0, 2.5, 0) + side * 1.05, Vector3(0.08 if side.x != 0.0 else 0.68, 0.76, 0.08 if side.z != 0.0 else 0.68), Color("#3d3f49"))
-		bar.position = at + Vector3(0, 2.5, 0) + side
-	var roof := CylinderMesh.new()
-	roof.top_radius = 0.0
-	roof.bottom_radius = 0.72
-	roof.height = 0.42
-	roof.radial_segments = 4
-	var cap := solid(self, roof, at + Vector3(0, 3.02, 0), Color("#4a4d59"))
-	cap.rotation.y = PI / 4.0
-	var finial := box(self, at + Vector3(0, 3.32, 0), Vector3(0.16, 0.26, 0.16), Color("#ffca65"))
-	finial.material_override = Fx.toon_material(Color("#ffca65"), 1.2, 0.2)
-	glow_sprite(at + Vector3(0, 2.5, 0), Color(1.0, 0.78, 0.42, 0.55), 2.6)
-	var light := OmniLight3D.new()
-	light.light_color = Color("#ffcf8a")
-	light.light_energy = 2.2
-	light.omni_range = 7.5
-	light.omni_attenuation = 1.4
-	light.shadow_enabled = false
-	add_child(light)
-	light.position = at + Vector3(0, 2.55, 0)
-	arena_lights.append({"node": light, "base": 2.2, "phase": at.x * 0.7 + at.z * 0.3})
-
-func make_torii(at: Vector3) -> void:
-	var red := Color("#a12a40")
-	var dark := Color("#74202f")
-	for side in [-1.0, 1.0]:
-		var pillar := CylinderMesh.new()
-		pillar.top_radius = 0.34
-		pillar.bottom_radius = 0.42
-		pillar.height = 7.6
-		pillar.radial_segments = 10
-		solid(self, pillar, at + Vector3(side * 5.4, 3.8, 0), red)
-		box(self, at + Vector3(side * 5.4, 0.35, 0), Vector3(1.1, 0.7, 1.1), Color("#2b2d36"))
-	box(self, at + Vector3(0, 7.9, 0), Vector3(14.2, 0.62, 0.95), red)
-	box(self, at + Vector3(0, 8.32, 0), Vector3(15.4, 0.34, 1.25), dark)
-	box(self, at + Vector3(0, 6.65, 0), Vector3(11.6, 0.46, 0.7), red)
-	var emblem := box(self, at + Vector3(0, 7.3, 0.42), Vector3(0.95, 0.85, 0.16), Color("#ffd98a"))
-	emblem.material_override = Fx.toon_material(Color("#ffd98a"), 0.85, 0.2, Color("#ffca65"), false)
-	glow_sprite(at + Vector3(0, 7.3, 0.6), Color(1.0, 0.82, 0.5, 0.22), 2.2)
-	neon_box(at + Vector3(0, 7.9, 0.55), Vector3(9.6, 0.12, 0.1), Color("#ffca65"), 0.4)
-	for side in [-1.0, 1.0]:
-		neon_box(at + Vector3(side * 5.4, 4.8, 0.45), Vector3(0.16, 3.4, 0.1), Color("#ffca65"), 0.28)
-
-func make_torii_lamp(at: Vector3) -> void:
-	# Kleine hölzerne Laternenpfähle neben dem Torii (warmes, dezentes Licht)
-	box(self, at + Vector3(0, 0.16, 0), Vector3(0.5, 0.32, 0.5), Color("#3a3c46"))
-	box(self, at + Vector3(0, 0.95, 0), Vector3(0.16, 1.4, 0.16), Color("#4a3226"))
-	box(self, at + Vector3(0, 1.68, 0), Vector3(0.52, 0.12, 0.52), Color("#2e2018"))
-	var lamp := box(self, at + Vector3(0, 1.95, 0), Vector3(0.34, 0.42, 0.34), Color("#ffd48a"))
-	lamp.material_override = Fx.toon_material(Color("#ffd48a"), 1.05, 0.05, Color("#ffca65"), false)
-	for side in [Vector3(0.19, 0, 0), Vector3(-0.19, 0, 0), Vector3(0, 0, 0.19), Vector3(0, 0, -0.19)]:
-		box(self, at + Vector3(0, 1.95, 0) + side * 1.05, Vector3(0.045 if side.x != 0.0 else 0.4, 0.46, 0.045 if side.z != 0.0 else 0.4), Color("#2b1d15"))
-	var roof := CylinderMesh.new()
-	roof.top_radius = 0.0
-	roof.bottom_radius = 0.44
-	roof.height = 0.26
-	roof.radial_segments = 4
-	var rp := solid(self, roof, at + Vector3(0, 2.3, 0), Color("#2e3f47"))
-	rp.rotation.y = PI / 4.0
-	glow_sprite(at + Vector3(0, 1.95, 0), Color(1.0, 0.76, 0.42, 0.35), 1.7)
-	var light := OmniLight3D.new()
-	light.light_color = Color("#ffc887")
-	light.light_energy = 1.35
-	light.omni_range = 6.5
-	light.omni_attenuation = 1.5
-	light.shadow_enabled = false
-	add_child(light)
-	light.position = at + Vector3(0, 2.0, 0)
-	arena_lights.append({"node": light, "base": 1.35, "phase": at.x * 0.9 + 0.4})
-
-func make_temple(at: Vector3) -> void:
-	# Neo-Dojo: Steinsockel, rote Säulen, dunkle geschwungene Dächer, warme Fenster
-	var roof_col := Color("#1f3a45")
-	var roof_edge := Color("#2b5360")
-	var red := Color("#93253a")
-	var wall := Color("#8d7d6c")
-	box(self, at + Vector3(0, 0.45, 0), Vector3(19.0, 0.9, 10.0), Color("#55525c"))
-	box(self, at + Vector3(0, 1.0, 0), Vector3(17.6, 0.35, 8.8), Color("#6e6a74"))
-	# Hauptgeschoss
-	box(self, at + Vector3(0, 2.6, -0.6), Vector3(13.4, 3.0, 6.4), wall)
-	for i in range(6):
-		var px := -6.0 + float(i) * 2.4
-		box(self, at + Vector3(px, 2.5, 2.65), Vector3(0.5, 3.2, 0.5), red)
-		box(self, at + Vector3(px, 4.15, 2.65), Vector3(0.7, 0.25, 0.7), Color("#ffca65"))
-	# Warme Fenster
-	for i in range(3):
-		var wx := -4.2 + float(i) * 4.2
-		var win := box(self, at + Vector3(wx, 2.45, 2.66), Vector3(2.0, 1.55, 0.08), Color("#e8b96e"))
-		win.material_override = Fx.toon_material(Color("#e6b468"), 0.55, 0.0, Color("#ffca65"), false)
-	# Großes Dach (Pyramidenstumpf, 4-seitig)
-	var roof := CylinderMesh.new()
-	roof.top_radius = 5.2
-	roof.bottom_radius = 10.8
-	roof.height = 2.3
-	roof.radial_segments = 4
-	var roof_part := solid(self, roof, at + Vector3(0, 5.7, -0.4), roof_col)
-	roof_part.rotation.y = PI / 4.0
-	roof_part.scale = Vector3(1.0, 1.0, 0.62)
-	var roof2 := CylinderMesh.new()
-	roof2.top_radius = 0.6
-	roof2.bottom_radius = 5.6
-	roof2.height = 1.5
-	roof2.radial_segments = 4
-	var roof_part2 := solid(self, roof2, at + Vector3(0, 7.45, -0.4), roof_edge)
-	roof_part2.rotation.y = PI / 4.0
-	roof_part2.scale = Vector3(1.0, 1.0, 0.62)
-	box(self, at + Vector3(0, 7.55, 2.9), Vector3(11.0, 0.28, 0.5), roof_col)
-	box(self, at + Vector3(0, 8.35, -0.4), Vector3(1.8, 0.44, 1.8), Color("#c9964e"))
-	neon_box(at + Vector3(0, 8.7, -0.4), Vector3(0.4, 0.7, 0.4), Color("#ffca65"), 0.6)
-	for side in [-1.0, 1.0]:
-		neon_box(at + Vector3(side * 5.2, 6.05, 3.1), Vector3(1.4, 0.16, 0.14), Color("#ff668a"), 0.45)
-	# Seitliche kleine Schreine
-	for side in [-1.0, 1.0]:
-		box(self, at + Vector3(side * 9.2, 1.2, 1.5), Vector3(2.2, 2.4, 2.2), Color("#7a6a66"))
-		var r2 := CylinderMesh.new()
-		r2.top_radius = 0.2
-		r2.bottom_radius = 1.9
-		r2.height = 0.9
-		r2.radial_segments = 4
-		var cap := solid(self, r2, at + Vector3(side * 9.2, 2.85, 1.5), roof_col)
-		cap.rotation.y = PI / 4.0
-		glow_sprite(at + Vector3(side * 9.2, 2.1, 2.4), Color(1.0, 0.72, 0.45, 0.20), 1.3)
-	glow_sprite(at + Vector3(0, 3.1, 2.8), Color(1.0, 0.78, 0.5, 0.14), 3.2)
-	# Dezente warme Schrein-Lichter an den Fenstern
-	for i in range(3):
-		var lx := -4.2 + float(i) * 4.2
-		var lamp := OmniLight3D.new()
-		lamp.light_color = Color("#ffbf80")
-		lamp.light_energy = 0.9
-		lamp.omni_range = 6.0
-		lamp.omni_attenuation = 1.6
-		lamp.shadow_enabled = false
-		add_child(lamp)
-		lamp.position = at + Vector3(lx, 2.5, 3.6)
-		arena_lights.append({"node": lamp, "base": 0.9, "phase": float(i) * 1.7})
-
-func make_floating_island(at: Vector3, s: float, variant: int) -> void:
-	# Schwebende Insel: Grasschicht + Felsenkegel nach unten + Baum + Leuchtpunkt
-	var top := CylinderMesh.new()
-	top.top_radius = 2.3 * s
-	top.bottom_radius = 2.0 * s
-	top.height = 0.7 * s
-	top.radial_segments = 12
-	solid(self, top, at, Color("#3f9a58"))
-	var rock := CylinderMesh.new()
-	rock.top_radius = 1.9 * s
-	rock.bottom_radius = 0.25 * s
-	rock.height = 3.6 * s
-	rock.radial_segments = 8
-	rock.rings = 3
-	solid(self, rock, at + Vector3(0, -2.0 * s, 0), Color("#5d6270") if variant % 2 == 0 else Color("#4f5462"))
-	make_tree(at + Vector3(0.1 * s, 0.3 * s, -0.1 * s), 0.72 * s, variant + 1)
-	var glow := glow_sprite(at + Vector3(1.2 * s, 0.8 * s, 0.8 * s), Color(0.6, 1.0, 0.85, 0.5), 1.6 * s)
-	if glow != null:
-		pass
-
+# Gelände, Wald, Tempel und Wetter liegen in arena_map.gd
 func build_arena() -> void:
-	arena_crystals = []
-	arena_flames = []
-	arena_lights = []
-	# --- Dunkler Waldboden außerhalb der Textur
-	var far_ground := ring_disc(90.0, 0.4, -0.24, Color("#1c3326"))
-	# ohne Rim-Licht: im flachen Blickwinkel entstünde sonst ein heller Streifen am Horizont
-	far_ground.material_override = Fx.toon_material(Color("#1c3326"), 0.0, 0.0, Color.BLACK, false)
-	# --- Waldboden (Textur: Gras, Lichtung, Steinring, Blumen, glühende Adern)
-	var ground_quad := PlaneMesh.new()
-	ground_quad.size = Vector2(60.0, 60.0)
-	var ground_mat := StandardMaterial3D.new()
-	ground_mat.albedo_texture = load("res://art/arena/forest_albedo.png")
-	ground_mat.roughness = 0.95
-	ground_mat.metallic = 0.0
-	ground_mat.emission_enabled = true
-	ground_mat.emission = Color(0, 0, 0)
-	ground_mat.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
-	ground_mat.emission_energy_multiplier = 0.22
-	ground_mat.emission_texture = load("res://art/arena/forest_emission.png")
-	ground_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	var ground := MeshInstance3D.new()
-	ground.mesh = ground_quad
-	ground.material_override = ground_mat
-	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(ground)
-	ground.position = Vector3(0, 0.0, 0)
-	# --- PBR-Kampfring (Holz + Stein aus Poly Haven, 2K-Albedo/Normal/Roughness + Runen-Emission)
-	var stone_pbr := pbr_material("stone", Vector3(0.46, 0.46, 0.46), true, Color(0.92, 0.9, 0.92), 1.0, 1.15)
-	var stone_pbr_flat := pbr_material("stone", Vector3(1.0, 1.0, 1.0), false, Color(0.9, 0.88, 0.9), 1.0, 1.1)
-	var wood_pbr := pbr_material("wood", Vector3(0.62, 0.62, 0.62), true, Color(1.5, 1.2, 0.92), 1.0, 1.1)
-	var ring_quad := PlaneMesh.new()
-	ring_quad.size = Vector2(12.6, 12.6)
-	var ring_mat := StandardMaterial3D.new()
-	ring_mat.albedo_texture = load("res://art/arena/ring_pbr_albedo.png")
-	ring_mat.normal_enabled = true
-	ring_mat.normal_texture = load("res://art/arena/ring_pbr_normal.png")
-	ring_mat.normal_scale = 1.15
-	ring_mat.roughness_texture = load("res://art/arena/ring_pbr_rough.png")
-	ring_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
-	ring_mat.roughness = 1.0
-	ring_mat.metallic = 0.0
-	# Sonnenreflexion auf dem geölten Holz begrenzen (kein weißer Bloom-Fleck)
-	ring_mat.metallic_specular = 0.22
-	ring_mat.uv1_scale = Vector3(1.0, 1.0, 1.0)
-	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ring_mat.emission_enabled = true
-	ring_mat.emission = Color(0, 0, 0)
-	ring_mat.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
-	ring_mat.emission_energy_multiplier = 0.32
-	ring_mat.emission_texture = load("res://art/arena/ring_emission.png")
-	ring_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	var ring_plane := MeshInstance3D.new()
-	ring_plane.mesh = ring_quad
-	ring_plane.material_override = ring_mat
-	ring_plane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(ring_plane)
-	ring_plane.position = Vector3(0, 0.012, 0)
-	for i in range(28):
-		var a := TAU * float(i) / 28.0
-		var stone_col: Color = [Color("#8e8a94"), Color("#7c7984"), Color("#9a959b"), Color("#74717c")][i % 4]
-		var curb := box(self, Vector3(cos(a) * 6.42, 0.045, sin(a) * 6.42), Vector3(1.34, 0.09, 0.5), stone_col)
-		curb.rotation.y = -a - PI / 2.0
-		curb.material_override = stone_pbr
-		if i % 5 == 0:
-			var moss := box(self, Vector3(cos(a) * 6.3, 0.1, sin(a) * 6.3), Vector3(0.5, 0.04, 0.18), Color("#5f9f6b"))
-			moss.rotation.y = -a - PI / 2.0
-	# Stein-Material für andere Arena-Bauteile (Stufen, Grenzsteine) merken
-	set_meta("pbr_stone", stone_pbr)
-	set_meta("pbr_stone_flat", stone_pbr_flat)
-	set_meta("pbr_wood", wood_pbr)
-	# Seilzaun & Steinstufen um die Bühne, Steinweg zum Torii
-	make_ring_fence()
-	make_stage_steps()
-	make_stone_path()
-	# Zarter Lichtschimmer über der Lichtung
-	glow_sprite(Vector3(0, 0.25, 0), Color(0.45, 0.95, 0.75, 0.08), 20.0)
-	# --- Grenzsteine um die Kampfzone (Radius ~20.75), Lücke im Norden für das Tor
-	for i in range(18):
-		var ra := TAU * float(i) / 18.0 + 0.12
-		if absf(wrapf(ra - (-PI / 2.0), -PI, PI)) < 0.26:
-			continue
-		var rx := cos(ra) * 20.75
-		var rz := sin(ra) * 20.75
-		var sz := 0.55 + float(i % 3) * 0.28
-		var stone := CylinderMesh.new()
-		stone.top_radius = sz * 0.62
-		stone.bottom_radius = sz
-		stone.height = sz * 1.8
-		stone.radial_segments = 5
-		stone.rings = 1
-		var rock := solid(self, stone, Vector3(rx, sz * 0.82, rz), Color("#6e7480") if i % 2 == 0 else Color("#5d6370"))
-		rock.rotation = Vector3(0.12 * float(i % 3), ra * 2.0 + float(i), 0.1 * float(i % 2))
-		rock.scale = Vector3(1.0, 1.0, 0.85)
-		rock.material_override = stone_pbr
-		if i % 3 == 0:
-			var glow_mesh := SphereMesh.new()
-			glow_mesh.radius = 0.12
-			glow_mesh.height = 0.24
-			glow_mesh.radial_segments = 6
-			glow_mesh.rings = 3
-			var gm := solid(self, glow_mesh, Vector3(rx, sz * 1.82, rz), Color("#69f6db"))
-			gm.material_override = Fx.toon_material(Color("#69f6db"), 1.1, 0.2, Color("#69f6db"), false)
-	# --- Erster Baumkranz rund um die Arena
-	for i in range(26):
-		var ta := TAU * float(i) / 26.0 + 0.07
-		var gap := absf(wrapf(ta - (-PI / 2.0), -PI, PI))
-		var rad := 23.2 + float((i * 7) % 5) * 1.4
-		if gap < 0.52:
-			rad += 8.5
-		make_tree(Vector3(cos(ta) * rad, 0, sin(ta) * rad), 1.05 + float((i * 5) % 4) * 0.16, i)
-	# --- Zweiter, dichter Baumkranz weiter außen
-	for i in range(22):
-		var ta2 := TAU * float(i) / 22.0 + 0.2
-		var rad2 := 31.0 + float((i * 9) % 5) * 2.2
-		make_tree(Vector3(cos(ta2) * rad2, 0, sin(ta2) * rad2), 1.5 + float((i * 3) % 3) * 0.3, i + 3)
-	# --- Dritter, ferner Waldkranz fuer Tiefe
-	for i in range(26):
-		var ta3 := TAU * float(i) / 26.0 + 0.11
-		var rad3 := 44.0 + float((i * 7) % 5) * 3.2
-		make_tree(Vector3(cos(ta3) * rad3, 0, sin(ta3) * rad3), 1.9 + float((i * 5) % 4) * 0.35, i + 5)
-	# --- Tempel, Torii & Riesen-Sakura im Norden (Neo-Dojō)
-	make_temple(Vector3(0, 0, -34.5))
-	make_torii(Vector3(0, 0, -24.8))
-	make_torii_lamp(Vector3(-7.4, 0, -23.9))
-	make_torii_lamp(Vector3(7.4, 0, -23.9))
-	make_tree(Vector3(-16.8, 0, -31.0), 2.3, 1)
-	make_tree(Vector3(16.8, 0, -32.0), 2.1, 4)
-	# --- Ferne Gebirgs-Silhouette + Hintergrund-Torii
-	make_mountains()
-	make_torii(Vector3(-27.0, 0, -42.0))
-	make_torii(Vector3(27.0, 0, -42.0))
-	# --- Steinlaternen am Rand
-	for i in range(6):
-		var la := TAU * float(i) / 6.0 + PI / 6.0
-		make_lantern(Vector3(cos(la) * 22.4, 0, sin(la) * 22.4))
-	# --- Felsen, Büsche am Rand (außerhalb der Kampfzone, dichter)
-	for i in range(36):
-		var ba := TAU * float(i) / 36.0 + 0.15
-		var br := 21.3 + float((i * 5) % 5) * 0.85
-		if absf(wrapf(ba - (-PI / 2.0), -PI, PI)) < 0.24:
-			continue
-		var bp := Vector3(cos(ba) * br, 0, sin(ba) * br)
-		if i % 3 == 0:
-			make_rock(bp, 1.0 + float(i % 4) * 0.28, i)
-			if i % 6 == 0:
-				make_rock(bp + Vector3(0.95, 0, 0.4), 0.7, i + 1)
-		elif i % 3 == 1:
-			make_bush(bp, 1.05 + float(i % 3) * 0.25, i)
-		else:
-			make_bush(bp + Vector3(0.75, 0, 0.4), 0.9, i + 1)
-			make_rock(bp + Vector3(-0.85, 0, -0.3), 0.65, i + 2)
-	# --- Gras, Blumen & Unterholz (Quaternius Ultimate Stylized Nature, CC0)
-	var grass_names := ["Grass_Large", "Grass_Large_Extruded", "Grass_Small"]
-	for i in range(150):
-		var ga := TAU * float(i * 37 % 150) / 150.0 * 2.0 + float(i) * 0.61
-		var gr := 6.2 + float((i * 7) % 15) * 0.95
-		_place_nature(grass_names[i % 3], Vector3(cos(ga) * gr, 0, sin(ga) * gr), 0.42 + float(i % 4) * 0.09, float(i) * 1.7)
-	var flower_names := ["Flower_1_Clump", "Flower_2_Clump", "Flower_3_Clump", "Flower_4_Clump", "Flower_5_Clump"]
-	for i in range(38):
-		var fa := TAU * float(i) / 38.0 + float(i) * 0.37
-		var fr := 6.8 + float((i * 5) % 12) * 1.1
-		_place_nature(flower_names[i % 5], Vector3(cos(fa) * fr, 0, sin(fa) * fr), 0.52 + float(i % 3) * 0.1, float(i) * 2.1)
-	# dichteres Gras & Blumen am äußeren Ring
-	for i in range(110):
-		var go := TAU * float(i * 53 % 110) / 110.0 * 2.0 + float(i) * 0.47
-		var gro := 15.5 + float((i * 11) % 9) * 0.55
-		_place_nature(grass_names[(i + 1) % 3], Vector3(cos(go) * gro, 0, sin(go) * gro), 0.55 + float(i % 4) * 0.12, float(i) * 1.3)
-	for i in range(22):
-		var fo := TAU * float(i) / 22.0 + float(i) * 0.61
-		var fro := 16.2 + float((i * 7) % 7) * 0.55
-		_place_nature(flower_names[(i + 2) % 5], Vector3(cos(fo) * fro, 0, sin(fo) * fro), 0.6 + float(i % 3) * 0.12, float(i) * 1.9)
-	# --- Kleiner Teich außerhalb der Arena (Osten)
-	var pond := CylinderMesh.new()
-	pond.top_radius = 4.6
-	pond.bottom_radius = 4.9
-	pond.height = 0.08
-	pond.radial_segments = 28
-	var pond_part := solid(self, pond, Vector3(28.0, 0.02, 6.0), Color("#2f8fa8"))
-	pond_part.material_override = Fx.toon_material(Color("#2f8fa8"), 0.55, 0.3, Color("#9ff4ff"), false)
-	for i in range(5):
-		var pa := float(i) * 1.3
-		var lily := CylinderMesh.new()
-		lily.top_radius = 0.45
-		lily.bottom_radius = 0.45
-		lily.height = 0.03
-		lily.radial_segments = 10
-		solid(self, lily, Vector3(28.0 + cos(pa) * 1.9, 0.09, 6.0 + sin(pa) * 1.6), Color("#4fae6a"))
-		if i % 2 == 0:
-			var bloom_s := SphereMesh.new()
-			bloom_s.radius = 0.16
-			bloom_s.height = 0.22
-			bloom_s.radial_segments = 6
-			bloom_s.rings = 3
-			var bloom := solid(self, bloom_s, Vector3(28.0 + cos(pa) * 1.9, 0.2, 6.0 + sin(pa) * 1.6), Color("#ffb0d0"))
-			bloom.material_override = Fx.toon_material(Color("#ffb0d0"), 0.8, 0.2)
-	# --- Glühende Magiekristalle am Waldrand (Neon-Akzente)
-	var crystal_colors := [Color("#69f6db"), Color("#ffca65"), Color("#ff668a"), Color("#c78bff")]
-	for i in range(6):
-		var ca := TAU * float(i) / 6.0 + 0.5
-		var cr := 22.6
-		var cn := Node3D.new()
-		add_child(cn)
-		cn.position = Vector3(cos(ca) * cr, 0.55, sin(ca) * cr)
-		var gem := BoxMesh.new()
-		gem.size = Vector3(0.34, 0.8, 0.34)
-		var gpart := MeshInstance3D.new()
-		gpart.mesh = gem
-		var gcol2: Color = crystal_colors[i % crystal_colors.size()]
-		gpart.material_override = Fx.toon_material(gcol2, 1.35, 0.2, gcol2.lightened(0.3))
-		gpart.rotation = Vector3(0.4, 0.7, 0.35)
-		cn.add_child(gpart)
-		arena_crystals.append({"node": cn, "base_y": 0.55, "phase": float(i) * 0.9, "color": gcol2})
-		glow_sprite(Vector3(cos(ca) * cr, 0.85, sin(ca) * cr), Color(gcol2.r, gcol2.g, gcol2.b, 0.35), 2.2)
-	# --- Glühwürmchen + Pollen
-	Fx.ambient_motes(self, Color("#d8ff9a"), 44, 8.0, 18.0)
-	Fx.ambient_motes(self, Color("#ffb7d8"), 26, 10.0, 16.0)
-	# --- Fallende Kirschblüten (GPUParticles3D)
-	var petals := GPUParticles3D.new()
-	petals.name = "SakuraPetals"
-	petals.amount = 150
-	petals.lifetime = 9.0
-	petals.preprocess = 6.0
-	petals.visibility_aabb = AABB(Vector3(-24, -3, -24), Vector3(48, 16, 48))
-	var pm := ParticleProcessMaterial.new()
-	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pm.emission_box_extents = Vector3(19.0, 4.5, 19.0)
-	pm.direction = Vector3(0.25, -1.0, 0.15)
-	pm.spread = 25.0
-	pm.initial_velocity_min = 0.35
-	pm.initial_velocity_max = 0.85
-	pm.gravity = Vector3(0.15, -0.25, 0.05)
-	pm.angular_velocity_min = -70.0
-	pm.angular_velocity_max = 70.0
-	pm.scale_min = 0.5
-	pm.scale_max = 1.0
-	petals.process_material = pm
-	var petal_mesh := BoxMesh.new()
-	petal_mesh.size = Vector3(0.085, 0.006, 0.05)
-	petal_mesh.material = Fx.toon_material(Color("#ff9fc4"), 0.25, 0.0, Color("#ffc4de"), false)
-	petals.draw_pass_1 = petal_mesh
-	add_child(petals)
-	petals.position = Vector3(0, 5.5, 0)
+	arena = ArenaMap.new()
+	add_child(arena)
+	arena.build()
+	arena_lights = arena.lights
+	if showcase:
+		arena.env.ambient_light_energy = 0.7      # Porträtlicht statt Kampflicht
+
+# Nach einem Wechsel der Grafikstufe (Menü)
+func rebuild_arena(level: int) -> void:
+	ArenaMap.detail = level
+	arena.queue_free()
+	build_arena()
+
+func _crystal_material(tint: Color) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = tint.darkened(0.45)
+	mat.roughness = 0.12
+	mat.metallic_specular = 0.8
+	mat.emission_enabled = true
+	mat.emission = tint.darkened(0.25)
+	mat.emission_energy_multiplier = 0.55
+	mat.rim_enabled = true
+	mat.rim = 0.7
+	return mat
 
 func build_loot() -> void:
 	weapons = {}
@@ -1575,7 +970,7 @@ func build_loot() -> void:
 		plinth.bottom_radius = 0.74
 		plinth.height = 0.16
 		plinth.radial_segments = 10
-		solid(node, plinth, Vector3(0, 0.08, 0), Color("#4c4658"))
+		solid(node, plinth, Vector3(0, 0.08, 0), Color("#4c4658")).material_override = arena._mat("stone_dark")
 		var ring_mesh := TorusMesh.new()
 		ring_mesh.inner_radius = 0.5
 		ring_mesh.outer_radius = 0.56
@@ -1595,7 +990,7 @@ func build_loot() -> void:
 		up.radial_segments = 6
 		up.rings = 1
 		var top_part := solid(visual, up, Vector3(0, 0.36, 0), tint)
-		top_part.material_override = Fx.toon_material(tint.lightened(0.15), 1.0, 0.45, tint.lightened(0.5), true)
+		top_part.material_override = _crystal_material(tint)
 		var down := CylinderMesh.new()
 		down.top_radius = 0.27
 		down.bottom_radius = 0.0
@@ -1603,7 +998,7 @@ func build_loot() -> void:
 		down.radial_segments = 6
 		down.rings = 1
 		var bot_part := solid(visual, down, Vector3(0, -0.24, 0), tint)
-		bot_part.material_override = Fx.toon_material(tint.darkened(0.08), 0.9, 0.4, tint.lightened(0.5), true)
+		bot_part.material_override = _crystal_material(tint)
 		var core := SphereMesh.new()
 		core.radius = 0.13
 		core.height = 0.26
@@ -1621,7 +1016,7 @@ func build_loot() -> void:
 			var ang := TAU * float(k) / 3.0
 			var shard := solid(visual, sp, Vector3(cos(ang) * 0.44, 0.08 + 0.12 * float(k), sin(ang) * 0.44), tint.lightened(0.2))
 			shard.rotation = Vector3(0.4, ang, 0.5 + float(k) * 0.3)
-			shard.material_override = Fx.toon_material(tint.lightened(0.2), 1.0, 0.3, tint.lightened(0.45), true)
+			shard.material_override = _crystal_material(tint)
 		glow_sprite(pos + Vector3(0, 1.0, 0), Color(tint.r, tint.g, tint.b, 0.32), 1.9)
 		label3d(node, Vector3(0, 1.95, 0), String(Roster.BUFFS[key].name).to_upper(), tint, 22)
 		pods[key] = {"node": node, "home": pos, "available": true, "visual": visual}
@@ -1644,6 +1039,7 @@ func start_match() -> void:
 	storm_phase = 0
 	storm_clock = 0.0
 	storm_radius = START_RADIUS
+	arena.reset()
 	storm_tick = 0.0
 	player_buffer = ""
 	player_buffer_ticks = 0
@@ -1663,6 +1059,10 @@ func start_match() -> void:
 	punch = 0.0
 	impact_frame = 0.0
 	cinematic_timer = 0.0
+	_close_stage()
+	cine = {}
+	glitch_level = 0.0
+	win_time = 0.0
 	lock_id = -1
 	cam_free_timer = 0.0
 	for entry in popups:
@@ -1749,6 +1149,7 @@ func tick(direction: Vector3, delta: float, block := false, charge := false) -> 
 	if cinematic_timer > 0.0:
 		cinematic_timer = maxf(0.0, cinematic_timer - delta)
 		cutin_timer = maxf(0.0, cutin_timer - delta)
+		_tick_scene(delta)
 		_update_visuals(delta)
 		hud.queue_redraw()
 		return
@@ -1766,6 +1167,7 @@ func tick(direction: Vector3, delta: float, block := false, charge := false) -> 
 			slow_accum -= 1.0
 	if match_over:
 		impact = maxf(0.0, impact - delta * 5.5)
+		win_time += delta
 		_update_visuals(delta)
 		hud.queue_redraw()
 		return
@@ -2188,6 +1590,7 @@ func _try_homing(f: Dictionary, cmd: String, direction: Vector3) -> bool:
 	if _near_player(f.pos, 16.0):
 		_sfx("dash")
 		BattleFx.dust(self, f.pos, 7, 0.8, 3.5, 0.5)
+		arena.leaf_burst(f.pos, 0.6)
 	return true
 
 # Vanish: direkt nach dem Wegschleudern hinter dem fliegenden Gegner auftauchen.
@@ -2266,6 +1669,7 @@ func _try_action(f: Dictionary, cmd: String, direction: Vector3) -> bool:
 				_sfx("dash")
 			if _near_player(f.pos, 16.0):
 				BattleFx.dust(self, f.pos, 6, 0.7, 2.8, 0.45)
+				arena.leaf_burst(f.pos, 0.35)
 			_start_move(f, "Dash")
 			return true
 		"throw":
@@ -2354,7 +1758,7 @@ func _try_overdrive(f: Dictionary) -> bool:
 		if f.is_player:
 			_show_cutin(String(od.finisher), Color(Roster.CHARACTERS[String(f.char)].color))
 			_sfx("overdrive")
-			_start_cinematic(0.6)
+			_start_cinematic(0.5)
 		_start_move(f, String(od.finisher), od)
 		return true
 	if int(f.od_charge) >= 100:
@@ -2362,13 +1766,12 @@ func _try_overdrive(f: Dictionary) -> bool:
 		f.od_ticks = float(od.ticks) / 60.0
 		f.parry_ready = String(od.finisher) == "Silent Frame"
 		if _near_player(f.pos, 18.0):
-			Fx.shockwave(self, Vector3(float(f.pos.x), 0.07, float(f.pos.z)), Color(f.color), 0.8, 4.6, 0.6)
 			BattleFx.crater(self, f.pos, Color(f.color), 4.4, 16)
 		_push_back_around(f)
 		if f.is_player:
 			_show_cutin(String(od.name), Color(Roster.CHARACTERS[String(f.char)].color))
 			_sfx("overdrive")
-			_start_cinematic(1.15)
+			_start_scene(f, "awaken")
 		return true
 	return false
 
@@ -2650,6 +2053,7 @@ func _land(f: Dictionary) -> void:
 	if _near_player(f.pos, 16.0):
 		if hard:
 			BattleFx.crater(self, f.pos, Color(f.color), 3.4, 14)
+			arena.leaf_burst(f.pos, 1.0)
 			_impact(f.pos, 0.9, bool(f.is_player))
 			_sfx("heavy")
 		else:
@@ -2670,6 +2074,7 @@ func _wall_splat(f: Dictionary, kb: Vector3) -> void:
 	if _near_player(f.pos, 20.0):
 		BattleFx.hit(self, f.pos + Vector3.UP * (1.0 + float(f.height)), Color("#ffd9a0"), -kb.normalized(), 1.3)
 		BattleFx.crater(self, f.pos, Color("#ffb060"), 3.0, 16)
+		arena.leaf_burst(f.pos, 1.0)
 		_spawn_popup(f.pos, "WALL SPLAT!", Color("#ffb35c"))
 		_sfx("heavy")
 	_impact(f.pos, 1.0, bool(f.is_player) or (thrower is Dictionary and bool(thrower.is_player)))
@@ -2791,8 +2196,6 @@ func _resolve_attack(f: Dictionary, delta: float) -> void:
 		f.weapon_node.visible = false
 		_impact(f.pos + f.facing * 1.4, 0.5, bool(f.is_player))
 	var active: bool = frame > startup and frame <= active_end
-	if frame == startup + 1 and int(data[3]) > 0:
-		_swing_fx(f, kind, int(data[4]) >= 4)
 	var multi: bool = kind == "rush" or (kind == "multi" and int(spec.get("hits", 1)) > 1)
 	var can_hit: bool = active and int(data[3]) > 0
 	if can_hit and multi:
@@ -2965,7 +2368,8 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			opened_relay = true
 	if opened_relay and int(attacker.team) == int(player.team) and int(attacker.id) != int(player.id) and not bool(player.eliminated):
 		_notice("T — RELAY! (20 Flow)")
-	var fin_now: bool = String(attacker.move) == String(Roster.CHARACTERS[String(attacker.char)].overdrive.finisher)
+	# Mehrfachtreffer: erst der letzte Schlag ist der eigentliche Finisher
+	var fin_now: bool = String(attacker.move) == finisher_name and int(attacker.hits_done) >= int(attacker.spec.get("hits", 1))
 	# Hitstop: beide frieren kurz ein, je härter desto länger
 	var stop := 0.17 if fin_now else (0.05 if kind in ["rush", "multi"] else (0.10 if heavy else 0.045))
 	attacker.freeze = maxf(float(data[4]) / 60.0, stop)
@@ -2988,43 +2392,30 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 	var power := 1.9 if fin_now else (1.0 if heavy or move_name in ["Smash", "Vanish Strike"] else 0.5)
 	_apply_reaction(attacker, target, heavy, kind, fin_now)
 	target.flash = 1.0
-	_impact(target.pos, 0.35 + power * 0.45, involved)
-	if involved or _near_player(target.pos, 12.0):
-		_sfx("heavy" if power >= 1.0 else "punch")
-		var energy: Color = BattleFx.energy_color(Color(attacker.color))
-		BattleFx.hit(self, chest - hit_dir * 0.25, energy.lerp(Color("#ffb45a"), 0.35), hit_dir, power)
-		if power >= 1.0 or kind == "aoe":
-			Fx.shockwave(self, Vector3(chest.x, 0.07, chest.z), energy, 0.5, 3.6 if fin_now else 2.2, 0.45 if fin_now else 0.32)
-		if fin_now or kind in ["aoe", "grab"] or move_name == "Weapon Break":
-			BattleFx.crater(self, target.pos, energy, 5.0 if fin_now else 3.6, 22 if fin_now else 12)
-	if fin_now and involved:
-		slowmo_timer = maxf(slowmo_timer, 0.9)
-		impact_frame = 1.0
-	if kind == "chain_pull":
-		Fx.beam(self, Vector3(float(attacker.pos.x), 1.2, float(attacker.pos.z)), Vector3(float(target.pos.x), 1.1, float(target.pos.z)), Color(attacker.color), 0.055, 0.24)
-	if int(target.hp) > 0:
-		var dmg_text := "%d" % actual
+	# Ultimate: erst läuft die Szene, der große Einschlag kommt an ihrem Ende
+	if fin_now and involved and _start_scene(attacker, "ult", target):
+		cine["damage"] = actual
+	else:
+		_impact(target.pos, 0.35 + power * 0.45, involved)
+		if involved or _near_player(target.pos, 12.0):
+			_sfx("heavy" if power >= 1.0 else "punch")
+			var energy: Color = BattleFx.energy_color(Color(attacker.color))
+			BattleFx.hit(self, chest - hit_dir * 0.25, energy.lerp(Color("#ffb45a"), 0.35), hit_dir, power)
+			Signature.hit(self, attacker, chest - hit_dir * 0.2, hit_dir, power)
+			if power >= 1.0 or kind == "aoe":
+				Fx.shockwave(self, Vector3(chest.x, 0.07, chest.z), energy, 0.5, 2.2, 0.32)
+			if kind in ["aoe", "grab"] or move_name == "Weapon Break":
+				BattleFx.crater(self, target.pos, energy, 3.6, 12)
+				arena.leaf_burst(target.pos, 1.0)
 		if fin_now:
-			dmg_text += "!"
-		_spawn_popup(target.pos + Vector3.UP * float(target.height), dmg_text, Color("#ffd24a") if power >= 1.0 else Color("#fff3d0"), 1.5 if fin_now else (1.0 if power >= 1.0 else 0.7))
+			_ult_blast(attacker, target.pos, involved)
+		if int(target.hp) > 0:
+			var dmg_text := "%d" % actual
+			if fin_now:
+				dmg_text += "!"
+			_spawn_popup(target.pos + Vector3.UP * float(target.height), dmg_text, Color("#ffd24a") if power >= 1.0 else Color("#fff3d0"), 1.5 if fin_now else (1.0 if power >= 1.0 else 0.7))
 	if int(target.hp) <= 0:
 		_down_fighter(target, attacker, "KO")
-
-func _swing_fx(f: Dictionary, kind: String, heavy: bool) -> void:
-	if not _near_player(f.pos, 14.0):
-		return
-	var move := String(f.move)
-	var fin: bool = move == String(Roster.CHARACTERS[String(f.char)].overdrive.finisher)
-	var radius := 2.3 if fin else (1.7 if heavy else 1.25)
-	var span := 220.0 if fin else (175.0 if heavy else 120.0)
-	var tilt: float = [18.0, -24.0, 32.0][int(f.id + sim_tick) % 3]
-	if kind == "aoe" or move in ["Roundhouse", "Vanish Strike"]:
-		span = 300.0
-		tilt = 8.0
-	elif move in ["Launcher", "Volt Upper", "Rising Heel"]:
-		tilt = 82.0
-	var at: Vector3 = Vector3(float(f.pos.x), 1.15 + float(f.height), float(f.pos.z)) + f.facing * 0.35
-	Fx.slash_arc(self, at, f.facing, BattleFx.energy_color(Color(f.color)), radius, span, tilt, 0.3 if heavy or fin else 0.2)
 
 func _perfect_dodge(f: Dictionary) -> void:
 	if float(f.dodge_cd) > 0.0:
@@ -3254,12 +2645,178 @@ func _sfx(key: String) -> void:
 
 func _local_presentation() -> bool:
 	# Zeitlupe/Nahaufnahme nur offline und mit Bild – online darf niemand das Match anhalten
-	return net_mode == "" and DisplayServer.get_name() != "headless"
+	return net_mode == "" and (DisplayServer.get_name() != "headless" or present_headless)
 
 func _start_cinematic(seconds: float) -> void:
 	if _local_presentation():
 		cinematic_timer = seconds
 		cinematic_total = seconds
+
+# ---------------------------------------------------------------- Ultimate-Szenen
+# Offline hält das Match an, während Angreifer und Ziel eine choreografierte Szene spielen
+# (Ablauf in signature.gd). Positionen und Werte der Simulation bleiben unberührt.
+
+func _start_scene(f: Dictionary, phase: String, foe = null) -> bool:
+	if not _local_presentation():
+		return false
+	var scene: Dictionary = Signature.scene_for(String(f.char), phase)
+	if scene.is_empty():
+		return false
+	_close_stage()
+	var dir: Vector3 = f.facing
+	var origin := Vector3(float(f.pos.x), 0.0, float(f.pos.z))
+	if foe != null:
+		dir = _flat_dir(f.pos, foe.pos)
+		if _flat_dist(f.pos, foe.pos) < 0.2:
+			dir = f.facing
+		origin = Vector3(float(foe.pos.x), 0.0, float(foe.pos.z)) - dir * 1.3
+	cine = {"who": int(f.id), "foe": int(foe.id) if foe != null else -1, "phase": phase, "scene": scene, "origin": origin, "dir": dir, "last": -0.01, "blasted": false, "damage": 0,
+		"color": BattleFx.energy_color(Color(f.color)), "stage": null, "floor": null, "hidden": []}
+	cinematic_total = float(scene.len)
+	cinematic_timer = cinematic_total
+	if phase == "ult":
+		if not bool(f.is_player):
+			_show_cutin(String(Roster.CHARACTERS[String(f.char)].overdrive.finisher), Color(f.color), String(f.char))
+		if DisplayServer.get_name() != "headless":
+			var theme := int(Signature.SCENES[String(f.char)].theme)
+			cine.stage = Signature.open_domain(self, origin + dir * 0.8, theme, cine.color)
+			for entry in weapons.values() + pods.values():
+				if entry.node.visible and _flat_dist(entry.node.position, origin) < 12.0:
+					entry.node.visible = false
+					cine.hidden.append(entry.node)
+	return true
+
+func cine_foe() -> Variant:
+	return _fighter_by_id(int(cine.foe)) if cinematic_timer > 0.0 and not cine.is_empty() and int(cine.foe) >= 0 else null
+
+func _tick_scene(delta: float) -> void:
+	impact = maxf(0.0, impact - delta * 5.5)
+	if cine.is_empty():
+		return
+	var t := cinematic_total - cinematic_timer
+	var f = _fighter_by_id(int(cine.who))
+	for cue in cine.scene.cues:
+		if float(cue[0]) > float(cine.last) and float(cue[0]) <= t and t < cinematic_total:
+			var before := punch
+			Signature.fire(self, f, String(cue[1]))
+			if punch > before + 0.05 and cine_foe() != null:
+				VroidChar.AnimFSM.play(cine_foe().node, String(Signature.foe_at(cine.scene, t)[0]), true)
+	cine.last = t
+	if cine.phase == "ult":
+		var blast := float(cine.scene.blast)
+		if cine.stage != null:
+			var open := smoothstep(0.0, 0.22, t) * (1.0 - smoothstep(blast + 0.10, blast + 0.55, t))
+			for part in [cine.stage, cine.stage.get_child(0)]:
+				part.material_override.set_shader_parameter("open", open)
+				part.material_override.set_shader_parameter("clock", t)
+				part.material_override.set_shader_parameter("burst", clampf(1.0 - absf(t - blast - 0.06) / 0.16, 0.0, 1.0) * 0.85)
+			arena.visible = t < 0.22 or t > blast + 0.10
+		if t >= blast and not bool(cine.blasted):
+			_scene_blast()
+	if cinematic_timer <= 0.0:
+		_end_scene()
+
+func _scene_blast() -> void:
+	cine.blasted = true
+	var spot: Vector3 = cine.origin + cine.dir * 1.3
+	_ult_blast(_fighter_by_id(int(cine.who)), spot, true)
+	var foe = _fighter_by_id(int(cine.foe))
+	if foe is Dictionary:
+		foe.flash = 1.0
+		_spawn_popup(spot + Vector3.UP * 0.4, "%d!" % int(cine.damage), Color("#ffd24a"), 1.7)
+
+func _end_scene() -> void:
+	if cine.phase == "ult":
+		if not bool(cine.blasted):
+			_scene_blast()
+		# Das Ziel fliegt dort weiter, wo die Szene es gelassen hat
+		var foe = _fighter_by_id(int(cine.foe))
+		if foe is Dictionary:
+			var at: Vector3 = Signature.foe_at(cine.scene, cinematic_total)[1]
+			foe.height = maxf(float(foe.height), minf(at.y, 1.6))
+			foe.node.position = Vector3(float(foe.pos.x), float(foe.height), float(foe.pos.z))
+		slowmo_timer = maxf(slowmo_timer, 0.35)
+	_close_stage()
+	cine = {}
+
+func _close_stage() -> void:
+	if cine.is_empty():
+		return
+	if cine.stage != null and is_instance_valid(cine.stage):
+		cine.stage.queue_free()
+	for node in cine.hidden:
+		if is_instance_valid(node):
+			node.visible = true
+	cine.hidden = []
+	cine.stage = null
+	if arena != null:
+		arena.visible = true
+
+# Der große Einschlag einer Ultimate: Krater, Druckwelle, und alles ringsum geht zu Bruch
+func _ult_blast(attacker: Dictionary, spot: Vector3, involved: bool) -> void:
+	_impact(spot, 1.3, involved)
+	if not involved and not _near_player(spot, 16.0):
+		return
+	var energy: Color = BattleFx.energy_color(Color(attacker.color))
+	_sfx("heavy")
+	BattleFx.hit(self, spot + Vector3.UP * 1.1, energy.lerp(Color.WHITE, 0.3), attacker.facing, 2.4)
+	Signature.hit(self, attacker, spot + Vector3.UP * 1.1, attacker.facing, 2.0)
+	Signature.flash(self, spot + Vector3.UP * 1.5, energy, 7.0, 13.0, 0.5)
+	BattleFx.crater(self, spot, energy, 7.5, 26)
+	Fx.shockwave(self, Vector3(spot.x, 0.07, spot.z), energy, 0.8, 7.0, 0.7)
+	Fx.shockwave(self, Vector3(spot.x, 0.07, spot.z), Color.WHITE, 0.4, 4.5, 0.4)
+	for ring in [1.6, 3.2, 4.8]:
+		for i in range(10):
+			var away := Vector3(sin(TAU * float(i) / 10.0), 0.0, cos(TAU * float(i) / 10.0))
+			arena.strike(spot + away * float(ring) + Vector3.UP * 0.4, away * 13.0)
+	for i in range(4):
+		arena.leaf_burst(spot + Vector3(sin(TAU * i / 4.0), 0, cos(TAU * i / 4.0)) * 2.5, 1.5)
+	if involved:
+		impact_frame = 1.0
+		if cine.is_empty():
+			slowmo_timer = maxf(slowmo_timer, 0.9)
+
+# Pose und Ort einer Figur während der Szene. false: normale Darstellung.
+func _pose_scene(f: Dictionary, rig: Node3D, delta: float) -> bool:
+	var t := cinematic_total - cinematic_timer
+	var dir: Vector3 = cine.dir
+	var yaw := atan2(dir.x, dir.z)
+	var at := Vector3.ZERO
+	var state := ""
+	if int(f.id) == int(cine.who):
+		state = "clip:Awaken" if cine.phase == "awaken" else "clip:Ult"
+		rig.rotation = Vector3(0, yaw, 0)
+	elif int(f.id) == int(cine.foe):
+		var info: Array = Signature.foe_at(cine.scene, t)
+		at = info[1]
+		state = String(info[0])
+		if punch > 0.1:
+			at.x += sin(anim_time * 97.0) * 0.05 * punch
+		var lean: float = {"launched": -0.75, "down": -1.5}.get(state, 0.0)
+		rig.rotation = Vector3(lerp_angle(rig.rotation.x, lean, clampf(delta * 14.0, 0.0, 1.0)), yaw + PI, 0)
+		if state == "down":
+			at.y += 0.14
+	else:
+		rig.visible = false
+		return true
+	rig.visible = true
+	rig.position = cine.origin + _scene_basis() * at
+	for part in ["FootRing", "BlobShadow"]:
+		var mark: Node3D = rig.find_child(part, true, false)
+		if mark != null:
+			mark.visible = false
+	f.weapon_node.visible = false
+	_update_fighter_fx(f, rig, delta)
+	VroidChar.animate(rig, state, anim_time + float(f.id) * 0.37, 0)
+	return true
+
+func _scene_basis() -> Basis:
+	var dir: Vector3 = cine.dir
+	return Basis(Vector3.UP.cross(dir), Vector3.UP, dir)
+
+func glitch(f: Dictionary, amount: float) -> void:
+	if bool(f.is_player) or _near_player(f.pos, 4.0) or (not cine.is_empty() and int(cine.who) == int(f.id)):
+		glitch_level = maxf(glitch_level, amount)
 
 func _near_player(at: Vector3, dist: float) -> bool:
 	return not player.is_empty() and _flat_dist(at, player.pos) < dist
@@ -3283,6 +2840,9 @@ func _client_feedback(f: Dictionary, old_hp: float, was_out: bool) -> void:
 		f.flash = 1.0
 		var strong := old_hp - float(f.hp) >= 75.0
 		BattleFx.hit(self, f.pos + Vector3.UP * (1.2 + float(f.height)), Color("#ffb45a"), -f.facing, 1.0 if strong else 0.5)
+		var source = _nearest_enemy(f, 3.5)
+		if source != null and String(source.move) != "":
+			Signature.hit(self, source, f.pos + Vector3.UP * (1.2 + float(f.height)), -f.facing, 1.0 if strong else 0.5)
 		_sfx("heavy" if strong else "punch")
 		if bool(f.is_player):
 			punch = maxf(punch, 0.8 if strong else 0.4)
@@ -3330,8 +2890,8 @@ func _aim_target(f: Dictionary, max_dist: float) -> Variant:
 			return locked
 	return _nearest_enemy(f, max_dist)
 
-func _show_cutin(sub_title: String, color: Color) -> void:
-	cutin_title = player_char.to_upper()
+func _show_cutin(sub_title: String, color: Color, who := "") -> void:
+	cutin_title = (player_char if who == "" else who).to_upper()
 	cutin_sub = sub_title.to_upper()
 	cutin_color = color
 	cutin_timer = 1.25
@@ -3373,6 +2933,8 @@ func _rigged_anim_info(f: Dictionary, moving: bool) -> Array:
 	var move_name := String(f.move)
 	if bool(f.downed) or float(f.floor_time) > 0.14:
 		return ["down", "Lie_Idle", 1.0]
+	if match_over and int(f.team) == winner_team and not bool(f.flung):
+		return ["clip:Win", "Cheer", 1.0]
 	if bool(f.flung) or (bool(f.eliminated) and float(f.ko_time) > 0.0):
 		return ["launched", "Hit_A", 1.0]
 	if move_name != "":
@@ -3428,9 +2990,11 @@ func _update_visuals(delta: float) -> void:
 	anim_time += delta
 	punch = maxf(0.0, punch - delta * 4.5)
 	impact_frame = maxf(0.0, impact_frame - delta * 24.0)
-	var cine := cinematic_timer > 0.0
+	glitch_level = maxf(0.0, glitch_level - delta * 2.6)
+	var paused := cinematic_timer > 0.0
+	var scene_on := paused and not cine.is_empty()
 	if speedlines != null:
-		var speed_intensity := punch * 0.8 + (0.55 if cine else 0.0)
+		var speed_intensity := punch * 0.8 + (0.55 if paused and (not scene_on or cine.phase == "awaken") else 0.0)
 		if not player.is_empty() and String(player.move) in ["Dash", "Homing"]:
 			speed_intensity += 0.6
 		speedlines.material.set_shader_parameter("intensity", clampf(speed_intensity, 0.0, 1.0))
@@ -3438,6 +3002,8 @@ func _update_visuals(delta: float) -> void:
 			speedlines.material.set_shader_parameter("line_color", Color.WHITE)
 	for f in fighters:
 		var rig: Node3D = f.node
+		if scene_on and bool(rig.get_meta("vroid", false)) and _pose_scene(f, rig, delta):
+			continue
 		if bool(f.eliminated):
 			_animate_ko(f, rig, delta)
 			continue
@@ -3461,14 +3027,14 @@ func _update_visuals(delta: float) -> void:
 		if bool(rig.get_meta("vroid", false)):
 			_lean_rig(f, rig, delta)
 			var v_anim := _rigged_anim_info(f, walking)
-			var timing := {"frozen": float(f.freeze) > 0.0 or (cine and not bool(f.is_player))}
+			var timing := {"frozen": float(f.freeze) > 0.0 or (paused and not bool(f.is_player))}
 			if String(f.move) != "":
 				var md := _move_data(f, String(f.move))
 				timing["startup"] = float(int(md[0]) + 1) / 60.0
 				timing["total"] = float(int(md[0]) + int(md[1]) + int(md[2])) / 60.0
 				timing["progress"] = float(f.frame) / float(maxi(int(md[0]) + int(md[1]), 1))
 			var state := String(v_anim[0])
-			if cine and bool(f.is_player):
+			if paused and bool(f.is_player):
 				state = "charge"
 			VroidChar.animate(rig, state, anim_time + float(f.id) * 0.37, int(f.frame), timing)
 		elif bool(rig.get_meta("rigged", false)):
@@ -3523,12 +3089,6 @@ func _update_visuals(delta: float) -> void:
 		bounty_ring.position = Vector3(float(bounty_fighter.pos.x), 0.12, float(bounty_fighter.pos.z))
 		var pulse := 0.85 + 0.15 * sin(elapsed * 6.0)
 		bounty_ring.scale = Vector3(pulse, 1.0, pulse)
-	# Kolosseum: schwebende Magiekristalle + Flammen flackern
-	for crystal in arena_crystals:
-		var cnode: Node3D = crystal.node
-		if is_instance_valid(cnode):
-			cnode.position.y = float(crystal.base_y) + sin(elapsed * 1.9 + float(crystal.phase)) * 0.22
-			cnode.rotation.y = cnode.rotation.y + delta * 0.9
 	# Schwebende, rotierende Buff-Kristalle
 	var pod_i := 0
 	for pod_key in pods.keys():
@@ -3539,20 +3099,16 @@ func _update_visuals(delta: float) -> void:
 				vis.rotation.y = vis.rotation.y + delta * 1.7 + 0.0001
 				vis.position.y = 0.98 + sin(elapsed * 2.3 + float(pod_i) * 1.9) * 0.12
 		pod_i += 1
-	for flame_entry in arena_flames:
-		var fnode: Node3D = flame_entry.node
-		if is_instance_valid(fnode):
-			var flicker := 1.0 + 0.14 * sin(elapsed * 9.0 + float(flame_entry.phase)) + 0.06 * sin(elapsed * 17.0 + float(flame_entry.phase) * 2.0)
-			fnode.scale = Vector3(1.0, flicker, 1.0)
-			fnode.position.y = float(flame_entry.base_y) + (flicker - 1.0) * 0.35
 	for light_entry in arena_lights:
 		var lnode: OmniLight3D = light_entry.node
 		if is_instance_valid(lnode):
 			var lf := 0.86 + 0.10 * sin(elapsed * 7.0 + float(light_entry.phase)) + 0.05 * sin(elapsed * 15.0 + float(light_entry.phase) * 1.7)
 			lnode.light_energy = float(light_entry.base) * lf
 	# Storm-Ring
-	storm_ring.position = Vector3(0.0, 0.05, 0.0)
+	storm_ring.position = Vector3(0.0, 6.0, 0.0)
 	storm_ring.scale = Vector3(storm_radius, 1.0, storm_radius)
+	storm_ring.material_override.set_shader_parameter("strength", clampf(0.3 + (START_RADIUS - storm_radius) * 0.12, 0.3, 1.0))
+	_update_arena()
 	# Comic-Schriftzüge bei harten Treffern
 	var alive_popups: Array = []
 	for entry in popups:
@@ -3573,6 +3129,15 @@ func _update_visuals(delta: float) -> void:
 	popups = alive_popups
 	_update_camera(delta)
 	_update_screen_fx(delta)
+
+# Gras weicht Kämpfern aus, der Himmel verfinstert sich mit jeder Sturmphase
+func _update_arena() -> void:
+	var pushers: Array = []
+	for f in fighters:
+		if not bool(f.eliminated):
+			pushers.append(Vector4(float(f.pos.x), float(f.height), float(f.pos.z), clampf(1.0 - float(f.height) * 0.8, 0.0, 1.0)))
+	arena.set_pushers(pushers)
+	arena.set_tension(0.0 if match_over else float(storm_phase) / float(STORM_PHASES.size() - 1))
 
 # Körperneigung: liegend, im Flug nach hinten gekippt, beim Sprint vorgebeugt
 func _lean_rig(f: Dictionary, rig: Node3D, delta: float) -> void:
@@ -3603,6 +3168,8 @@ func _animate_ko(f: Dictionary, rig: Node3D, delta: float) -> void:
 		f.vy = float(f.vy) - GRAVITY * 0.8 * delta
 	rig.position += (f.kb + Vector3.UP * (float(f.vy) if in_air else 0.0)) * delta
 	f.kb = f.kb * exp(-delta * (1.4 if in_air else 5.0))
+	if f.kb.length() > 5.0:
+		_break_scenery(rig.position, f.kb)
 	if in_air and rig.position.y <= 0.14:
 		f.vy = 0.0
 		if _near_player(rig.position, 16.0):
@@ -3612,14 +3179,24 @@ func _animate_ko(f: Dictionary, rig: Node3D, delta: float) -> void:
 	if bool(rig.get_meta("vroid", false)):
 		VroidChar.animate(rig, "launched" if in_air else "down", anim_time + float(f.id) * 0.37, 0)
 
+func _break_scenery(at: Vector3, velocity: Vector3) -> void:
+	if arena.strike(at, velocity) and _near_player(at, 16.0):
+		BattleFx.dust(self, at, 8, 0.9, 3.0, 0.7)
+		_impact(at, 0.35, false)
+		_sfx("heavy")
+
 # Aura, Kampfspuren, Trefferblitz, Nachbilder und Staubspuren je Kämpfer
 func _update_fighter_fx(f: Dictionary, rig: Node3D, delta: float) -> void:
 	f.flash = maxf(0.0, float(f.flash) - delta * 9.0)
+	if cinematic_timer <= 0.0:
+		Signature.update(self, f)
 	var od_active: bool = float(f.od_ticks) > 0.0
 	var spending: bool = not f.spec.is_empty() and String(f.move) != ""
 	var level := 0.0
-	if bool(f.charging) or (cinematic_timer > 0.0 and bool(f.is_player)):
+	if bool(f.charging) or (cinematic_timer > 0.0 and (int(f.id) == int(cine.who) if not cine.is_empty() else bool(f.is_player))):
 		level = 1.0
+		if not cine.is_empty() and cine.phase == "ult":      # in der Szene zählen Figur und Effekte, nicht die Aura
+			level = 0.22
 	elif od_active:
 		level = 0.72
 	elif spending or String(f.move) == "Homing":
@@ -3628,7 +3205,7 @@ func _update_fighter_fx(f: Dictionary, rig: Node3D, delta: float) -> void:
 	BattleFx.set_aura(f.aura, level, delta, 1.15 if od_active else 1.0, 0.2 if close_up else 1.0)
 	var energy := float(f.aura.get_meta("level")) * (0.04 if close_up else 0.45)
 	# Nahaufnahme: niemand steht zwischen Kamera und Hauptfigur
-	if close_up and not bool(f.is_player) and camera != null and _flat_dist(f.pos, camera.position) < 2.6:
+	if close_up and cine.is_empty() and not bool(f.is_player) and camera != null and _flat_dist(f.pos, camera.position) < 2.6:
 		rig.visible = false
 	var wear := clampf((780.0 - float(f.hp)) / 650.0, 0.0, 1.0)
 	# Shader-Werte nur bei Änderung schreiben (12 Kämpfer × 13 Materialien)
@@ -3640,6 +3217,9 @@ func _update_fighter_fx(f: Dictionary, rig: Node3D, delta: float) -> void:
 			mat.set_shader_parameter("wear", look.y)
 			mat.set_shader_parameter("hit_flash", look.z)
 			mat.set_shader_parameter("brightness", look.w)
+	# Wer durch Zaun oder Laternen geschleudert wird, zerlegt sie
+	if delta > 0.0 and bool(f.flung) and float(f.height) < 1.6 and f.kb.length() > 5.0:
+		_break_scenery(f.pos + Vector3.UP * float(f.height), f.kb)
 	# Spuren bei hohem Tempo
 	f.trail = float(f.trail) - delta
 	if float(f.trail) > 0.0 or not _near_player(f.pos, 16.0) or delta <= 0.0:
@@ -3675,6 +3255,41 @@ func _update_camera(delta: float) -> void:
 			return
 	var body: Vector3 = subject.node.position
 	var focus_pos := Vector3(body.x, 0.0, body.z)
+	# Ultimate-Szene: Kameraplan des Kämpfers abfahren
+	if cinematic_timer > 0.0 and not cine.is_empty():
+		var shot: Array = Signature.shot_at(cine.scene, cinematic_total - cinematic_timer)
+		var base := _scene_basis()
+		var jolt := (impact * impact * 0.10 + punch * 0.035)
+		var shaken := Vector3(sin(anim_time * 83.0), cos(anim_time * 71.0), sin(anim_time * 59.0)) * jolt
+		camera.h_offset = 0.0
+		camera.v_offset = 0.0
+		camera.position = cine.origin + base * Vector3(shot[0]) + shaken
+		camera.fov = float(shot[2]) - punch * 5.0
+		cam_look = cine.origin + base * Vector3(shot[1]) + shaken * 0.5
+		camera.look_at(cam_look, Vector3.UP)
+		camera.rotate_object_local(Vector3.BACK, float(shot[3]))
+		camera.set_meta("cut", true)
+		if face_light == null:
+			face_light = OmniLight3D.new()
+			face_light.light_color = Color("#fff1e6")
+			face_light.light_energy = 1.0
+			face_light.omni_range = 9.0
+			face_light.omni_attenuation = 0.6
+			face_light.light_volumetric_fog_energy = 0.0
+			add_child(face_light)
+		face_light.visible = String(cine.get("phase", "")) == "ult"      # beim Aktivieren reicht das Tageslicht
+		face_light.position = camera.position + Vector3.UP * 0.3
+		return
+	if face_light != null:
+		face_light.visible = false
+	# Siegerpose: Kamera kreist langsam vor dem Gewinner
+	if match_over and winner_team == int(player.team) and not bool(player.eliminated) and not bool(player.downed):
+		var around: Vector3 = Vector3(player.facing).rotated(Vector3.UP, -0.55 + win_time * 0.09)
+		camera.position = focus_pos + around * lerpf(4.2, 3.1, smoothstep(0.0, 2.5, win_time)) + Vector3.UP * 1.0
+		camera.fov = 46.0
+		cam_look = focus_pos + Vector3.UP * 0.82
+		camera.look_at(cam_look, Vector3.UP)
+		return
 	# Nahaufnahme von schräg vorn unten (Overdrive / Finisher)
 	if cinematic_timer > 0.0:
 		var u := 1.0 - cinematic_timer / maxf(cinematic_total, 0.01)
@@ -3743,10 +3358,11 @@ func _update_screen_fx(_delta: float) -> void:
 	screen_fx.set_shader_parameter("blur", clampf(maxf((punch - 0.35) * 1.1, 0.55 if rushing else 0.0), 0.0, 1.0))
 	screen_fx.set_shader_parameter("fringe", clampf(punch - 0.3, 0.0, 1.0))
 	screen_fx.set_shader_parameter("impact_frame", clampf(impact_frame, 0.0, 1.0))
-	screen_fx.set_shader_parameter("tint", BattleFx.energy_color(Color(player.color)))
+	screen_fx.set_shader_parameter("glitch", clampf(glitch_level, 0.0, 1.0))
+	screen_fx.set_shader_parameter("tint", cine.color if not cine.is_empty() else BattleFx.energy_color(Color(player.color)))
 	var mood := 0.0
 	if cinematic_timer > 0.0:
-		mood = 0.9
+		mood = 0.25 if not cine.is_empty() and cine.phase == "ult" else 0.9
 	elif float(player.od_ticks) > 0.0 and not bool(player.eliminated):
 		mood = 0.5
 	elif bool(player.charging):

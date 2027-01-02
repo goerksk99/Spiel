@@ -89,6 +89,11 @@ func _draw() -> void:
 	if royale.cinematic_timer > 0.0:      # Nahaufnahme: nur Kinobalken und Schriftzug
 		_draw_cutin()
 		return
+	if royale.match_over and int(royale.winner_team) == int(royale.player.team) and royale.win_time < 2.2:
+		# Erst gehört das Bild der Siegerpose, dann kommt die Auswertung
+		var grow := 1.0 + maxf(0.0, 0.25 - royale.win_time) * 3.0
+		slant(size.x * 0.5 - 400.0, size.y * 0.17, "SIEG!", int(104.0 * grow), GOLD, 800.0, HORIZONTAL_ALIGNMENT_CENTER)
+		return
 	var right := size.x - 22.0
 	var floor_y := size.y - 18.0
 	var p: Dictionary = royale.player
@@ -337,12 +342,12 @@ func _draw() -> void:
 		_draw_cutin()
 	# ================= Endanzeige
 	if royale.match_over:
-		draw_rect(Rect2(0, 0, size.x, size.y), Color(0.04, 0.05, 0.10, 0.66))
 		var won: bool = int(royale.winner_team) == int(p.team)
+		draw_rect(Rect2(0, 0, size.x, size.y), Color(0.04, 0.05, 0.10, 0.12 if won else 0.66))
 		var title := "SIEG — LETZTES TEAM!" if won else "MATCH BEENDET"
 		var tint5 := GOLD if won else PINK
 		var px := size.x * 0.5 - 310.0
-		var py := size.y * 0.5 - 108.0
+		var py := size.y - 250.0 if won else size.y * 0.5 - 108.0
 		plate(px, py, 620.0, 216.0, INK, tint5, 14.0)
 		draw_rect(Rect2(px + 12.0, py + 14.0, 6.0, 188.0), tint5)
 		var ebust: Texture2D = PORTRAITS.get(String(royale.player_char), null)
@@ -465,6 +470,17 @@ func _draw_duel_prompts(p: Dictionary, foe) -> void:
 
 # Overdrive/Finisher: Kinobalken und großer Schriftzug, die Figur bleibt frei sichtbar
 func _draw_cutin() -> void:
+	if royale.cinematic_timer > 0.0:      # Balken bleiben, solange die Szene läuft
+		var tone: Color = Color(royale.cutin_color)
+		var edge := 62.0 * clampf(royale.cinematic_timer / 0.18, 0.0, 1.0)
+		for top in [0.0, size.y - edge]:
+			draw_rect(Rect2(0, top, size.x, edge), Color(0.01, 0.01, 0.03, 1.0))
+		draw_rect(Rect2(0, edge, size.x, 3.0), tone)
+		draw_rect(Rect2(0, size.y - edge - 3.0, size.x, 3.0), tone)
+		if not royale.cine.is_empty() and edge > 50.0:
+			caption(size.x - 262.0, size.y - 24.0, "LEERTASTE — ÜBERSPRINGEN", 11, Color(1, 1, 1, 0.55), 240.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	if royale.cutin_timer <= 0.0:
+		return
 	var total := 1.25
 	var t := 1.0 - clampf(royale.cutin_timer / total, 0.0, 1.0)
 	var alpha := clampf(royale.cutin_timer / 0.2, 0.0, 1.0)

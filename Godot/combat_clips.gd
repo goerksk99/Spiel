@@ -11,6 +11,7 @@ extends RefCounted
 # "impact" ist die Sekunde, in der der Schlag sitzt. vroid_character.gd passt das
 # Abspieltempo so an, dass dieser Moment auf den ersten aktiven Frame fällt.
 
+const HeroClips = preload("res://hero_clips.gd")
 const FPS := 30.0
 
 const GUARD := {
@@ -165,23 +166,29 @@ static func _full_name(short: String) -> String:
 		return "J_Bip_" + short
 	return "J_Bip_C_" + short
 
-static func _euler(deg: Vector3) -> Quaternion:
+# Pose eines Knochens: Gradangaben oder (bei zielenden Armen) schon eine Drehung
+static func _euler(value: Variant) -> Quaternion:
+	if value is Quaternion:
+		return value
+	var deg: Vector3 = value
 	var r := deg * (PI / 180.0)
 	return Quaternion(Vector3.UP, r.y) * Quaternion(Vector3.RIGHT, r.x) * Quaternion(Vector3.BACK, r.z)
 
 static func _smooth(u: float) -> float:
 	return u * u * (3.0 - 2.0 * u)
 
-static func bones() -> Array:
-	return ["Hips", "Spine", "Chest", "Head", "L_UpperArm", "L_LowerArm", "L_Hand", "R_UpperArm", "R_LowerArm", "R_Hand",
+const BONES := ["Hips", "Spine", "Chest", "Head", "L_UpperArm", "L_LowerArm", "L_Hand", "R_UpperArm", "R_LowerArm", "R_Hand",
 		"L_UpperLeg", "L_LowerLeg", "L_Foot", "R_UpperLeg", "R_LowerLeg", "R_Foot"]
 
 # Backt alle Clips für ein konkretes Skelett (Ruhepose unterscheidet sich je Modell).
 # reference liefert Finger-/Haar-Spuren (Hand geschlossen), damit sie nicht in T-Pose stehen.
-static func bake(sk: Skeleton3D, sk_path: String, reference: Animation) -> Dictionary:
+# char_key: zusätzlich die eigenen Bewegungen der Figur (hero_clips.gd); gleiche Namen ersetzen die gemeinsamen.
+static func bake(sk: Skeleton3D, sk_path: String, reference: Animation, char_key := "") -> Dictionary:
 	var out := {}
 	var clips := table()
-	var names := bones()
+	clips.merge(HeroClips.table(char_key), true)
+	var rig := _foot_rig(sk)
+	var names := BONES
 	var hips_idx := sk.find_bone("J_Bip_C_Hips")
 	for clip_name in clips:
 		var def: Dictionary = clips[clip_name]
@@ -189,7 +196,10 @@ static func bake(sk: Skeleton3D, sk_path: String, reference: Animation) -> Dicti
 		anim.length = float(def.len)
 		anim.loop_mode = Animation.LOOP_LINEAR if bool(def.loop) else Animation.LOOP_NONE
 		var keys: Array = def.keys
-		var steps := int(round(float(def.len) * FPS))
+		var grounded := bool(def.get("ground", false))
+		var fps := 60.0 if grounded and float(def.len) < 1.2 else FPS
+		var steps := int(round(float(def.len) * fps))
+		var turned := {}      # Knochen -> Drehung je Schritt, auch für den Bodenkontakt
 		for short in names:
 			var bone := _full_name(short)
 			var idx := sk.find_bone(bone)
@@ -202,30 +212,113 @@ static func bake(sk: Skeleton3D, sk_path: String, reference: Animation) -> Dicti
 			var rest := sk.get_bone_rest(idx).basis.get_rotation_quaternion()
 			var track := anim.add_track(Animation.TYPE_ROTATION_3D)
 			anim.track_set_path(track, NodePath(sk_path + ":" + bone))
+			var list: Array[Quaternion] = []
+			turned[short] = list
 			for s in range(steps + 1):
-				var t := minf(float(s) / FPS, float(def.len))
+				var t := minf(float(s) / fps, float(def.len))
 				var q := _sample(keys, short, t)
+				list.append(q)
 				anim.rotation_track_insert_key(track, t, (pb.inverse() * Basis(q) * pb).get_rotation_quaternion() * rest)
 		if hips_idx >= 0:
 			var ptrack := anim.add_track(Animation.TYPE_POSITION_3D)
 			anim.track_set_path(ptrack, NodePath(sk_path + ":J_Bip_C_Hips"))
 			var base := sk.get_bone_rest(hips_idx).origin
-			for key in keys:
-				anim.position_track_insert_key(ptrack, float(key[0]), base + Vector3(key[1].get("hips", Vector3.ZERO)))
-		make_fists(anim, sk, sk_path, clip_name in ["Palm", "Launched", "Floor", "Flinch"])
+			if grounded:
+				for s in range(steps + 1):
+					var at := minf(float(s) / fps, float(def.len))
+					anim.position_track_insert_key(ptrack, at, base + _ground(rig, keys, at, turned, s))
+			else:
+				for key in keys:
+					anim.position_track_insert_key(ptrack, float(key[0]), base + Vector3(key[1].get("hips", Vector3.ZERO)))
+		var hands := String(def.get("hands", "open" if clip_name in ["Palm", "Launched", "Floor", "Flinch"] else "fist"))
+		make_fists(anim, sk, sk_path, hands == "open", hands == "relaxed")
 		if reference != null:
 			_copy_secondary(anim, reference)
 		out[clip_name] = anim
 	return out
 
 static func _sample(keys: Array, bone: String, t: float) -> Quaternion:
+	var span := _span(keys, t)
+	var from: Dictionary = keys[span.x][1]
+	var to: Dictionary = keys[span.x + 1][1] if span.x + 1 < keys.size() else from
+	var u := _ease(span.y, String(to.get("e", "")))
+	var q := _euler(from.get(bone, Vector3.ZERO)).slerp(_euler(to.get(bone, Vector3.ZERO)), u)
+	if bone == "Hips" and (from.has("spin") or from.has("flip")):
+		# Ganzkörperdrehung als Winkel überblenden, sonst nähme slerp immer den kurzen Weg
+		var spin := lerpf(float(from.get("spin", 0.0)), float(to.get("spin", 0.0)), u)
+		var flip := lerpf(float(from.get("flip", 0.0)), float(to.get("flip", 0.0)), u)
+		q = Quaternion(Vector3.UP, deg_to_rad(spin)) * Quaternion(Vector3.RIGHT, deg_to_rad(flip)) * q
+	return q
+
+# [Index der linken Pose, Fortschritt 0..1 zur nächsten]
+static func _span(keys: Array, t: float) -> Vector2:
 	for i in range(keys.size() - 1):
-		var t0 := float(keys[i][0])
 		var t1 := float(keys[i + 1][0])
 		if t <= t1:
-			var u := _smooth(clampf((t - t0) / maxf(t1 - t0, 0.001), 0.0, 1.0))
-			return _euler(keys[i][1].get(bone, Vector3.ZERO)).slerp(_euler(keys[i + 1][1].get(bone, Vector3.ZERO)), u)
-	return _euler(keys[keys.size() - 1][1].get(bone, Vector3.ZERO))
+			var t0 := float(keys[i][0])
+			return Vector2(i, clampf((t - t0) / maxf(t1 - t0, 0.001), 0.0, 1.0))
+	return Vector2(keys.size() - 1, 0.0)
+
+static func _ease(u: float, kind: String) -> float:
+	match kind:
+		"l": return u
+		"i": return u * u
+		"o": return 1.0 - (1.0 - u) * (1.0 - u)
+	return _smooth(u)
+
+# ---- Bodenkontakt: die Hüfte sitzt immer so hoch, dass der tiefste Punkt (Fuß, Zeh, Hand) aufsteht
+
+const CONTACT := [["J_Bip_L_Foot", 0.085], ["J_Bip_R_Foot", 0.085], ["J_Bip_L_ToeBase", 0.03], ["J_Bip_R_ToeBase", 0.03], ["J_Bip_L_Hand", 0.05], ["J_Bip_R_Hand", 0.05], ["J_Bip_C_Head", 0.22]]
+
+static func _foot_rig(sk: Skeleton3D) -> Dictionary:
+	var order: Array = []      # Knochen von der Hüfte nach außen: [Name, Eltern-Index in order, Versatz]
+	var slots := {}
+	var hips := sk.find_bone("J_Bip_C_Hips")
+	if hips < 0:
+		return {}
+	for entry in CONTACT:
+		var chain: Array = []
+		var bone := sk.find_bone(entry[0])
+		while bone >= 0 and bone != hips:
+			chain.push_front(bone)
+			bone = sk.get_bone_parent(bone)
+		for b in chain:
+			if slots.has(b):
+				continue
+			var parent := sk.get_bone_parent(b)
+			slots[b] = order.size()
+			order.append([String(sk.get_bone_name(b)).trim_prefix("J_Bip_").trim_prefix("C_"), slots.get(parent, -1), sk.get_bone_global_rest(b).origin - sk.get_bone_global_rest(parent).origin])
+	var points: Array = []
+	for entry in CONTACT:
+		var b := sk.find_bone(entry[0])
+		if b >= 0:
+			points.append([slots[b], float(entry[1])])
+	return {"order": order, "points": points, "height": sk.get_bone_global_rest(hips).origin.y}
+
+static func _ground(rig: Dictionary, keys: Array, t: float, turned: Dictionary, step: int) -> Vector3:
+	var span := _span(keys, t)
+	var from: Dictionary = keys[span.x][1]
+	var to: Dictionary = keys[span.x + 1][1] if span.x + 1 < keys.size() else from
+	var u := _ease(span.y, String(to.get("e", "")))
+	var at := Vector3(from.get("hips", Vector3.ZERO)).lerp(Vector3(to.get("hips", Vector3.ZERO)), u)
+	if rig.is_empty():
+		return at
+	# Alle Drehungen stehen im Modellraum, daher genügt hier eine einfache Vorwärtskette
+	var spin: Quaternion = turned["Hips"][step]
+	var rot: Array = []
+	var pos: Array = []
+	for entry in rig.order:
+		var pr: Quaternion = spin if int(entry[1]) < 0 else rot[entry[1]]
+		var pp: Vector3 = Vector3.ZERO if int(entry[1]) < 0 else pos[entry[1]]
+		pos.append(pp + pr * Vector3(entry[2]))
+		rot.append(pr * turned[entry[0]][step] if turned.has(entry[0]) else pr)
+	var lowest := 9.0
+	for point in rig.points:
+		lowest = minf(lowest, Vector3(pos[point[0]]).y - float(point[1]))
+	var planted := -lowest - float(rig.height)
+	# In der Luft zählt die Flughöhe der Hüfte, damit Salti rund bleiben
+	var airborne := smoothstep(0.05, 0.5, at.y)
+	return Vector3(at.x, maxf(lerpf(planted, 0.0, airborne) + at.y, planted), at.z)
 
 # Übernimmt alle Spuren (Finger, Haare, Bänder), die der Clip nicht selbst setzt, als Standbild.
 static func _copy_secondary(anim: Animation, reference: Animation) -> void:

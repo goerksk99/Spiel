@@ -170,6 +170,8 @@ func setting_value(row: int) -> bool:
 			return DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 		3:
 			return get_tree().root.msaa_3d != Viewport.MSAA_DISABLED
+		4:
+			return int(profile.data.detail) > 0
 	return false
 
 func toggle_setting(row: int) -> void:
@@ -188,6 +190,10 @@ func toggle_setting(row: int) -> void:
 			var vp := get_tree().root
 			vp.msaa_3d = Viewport.MSAA_4X if vp.msaa_3d == Viewport.MSAA_DISABLED else Viewport.MSAA_DISABLED
 		4:
+			profile.data.detail = 0 if int(profile.data.detail) > 0 else 1
+			profile.save()
+			showcase.rebuild_arena(int(profile.data.detail))
+		5:
 			settings_open = false
 			help_open = true
 
@@ -259,7 +265,7 @@ func details_palette_rect() -> Rect2:
 	return Rect2(r.position.x + 14.0, r.position.y + 62.0, r.size.x - 28.0, 26.0)
 
 func settings_rect() -> Rect2:
-	return Rect2(size.x - 364.0, 108.0, 338.0, 314.0)
+	return Rect2(size.x - 364.0, 108.0, 338.0, 356.0)
 
 func settings_row_rect(row: int) -> Rect2:
 	var r := settings_rect()
@@ -341,7 +347,7 @@ func _gui_input(event: InputEvent) -> void:
 				if lobby_row_rect(row).has_point(pos):
 					hover_row = row
 		elif settings_open:
-			for row in range(5):
+			for row in range(6):
 				if settings_row_rect(row).has_point(pos):
 					hover_row = row
 		elif details_open and details_palette_rect().has_point(pos):
@@ -362,7 +368,7 @@ func _gui_input(event: InputEvent) -> void:
 			if not lobby_rect().has_point(pos2) and item_at(pos2) != 2:
 				lobby_open = false
 		if settings_open:
-			for row in range(5):
+			for row in range(6):
 				if settings_row_rect(row).has_point(pos2):
 					toggle_setting(row)
 					return
@@ -435,7 +441,7 @@ func _draw() -> void:
 	draw_polygon(PackedVector2Array([Vector2(0, h - 190.0), Vector2(w, h - 190.0), Vector2(w, h), Vector2(0, h)]),
 		PackedColorArray([Ui.a(BG, 0.0), Ui.a(BG, 0.0), Ui.a(BG, 0.66), Ui.a(BG, 0.66)]))
 	draw_polygon(PackedVector2Array([Vector2(w * 0.5, 0), Vector2(w, 0), Vector2(w, 110.0), Vector2(w * 0.5, 110.0)]),
-		PackedColorArray([Ui.a(BG, 0.42), Ui.a(BG, 0.42), Ui.a(BG, 0.0), Ui.a(BG, 0.0)]))
+		PackedColorArray([Ui.a(BG, 0.0), Ui.a(BG, 0.42), Ui.a(BG, 0.0), Ui.a(BG, 0.0)]))
 	# --- Links: dunkles, angeschrägtes Panel
 	var pt := panel_top_x()
 	var pb := panel_bottom_x()
@@ -714,14 +720,14 @@ func _draw_settings() -> void:
 	draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), CYAN)
 	caption(r.position.x + 18.0, r.position.y + 28.0, "EINSTELLUNGEN", 15, TEXT)
 	caption(r.position.x, r.position.y + 28.0, "ESC", 9, MUTED, r.size.x - 16.0, HORIZONTAL_ALIGNMENT_RIGHT)
-	var labels := ["MUSIK", "SOUNDEFFEKTE", "VOLLBILD", "KANTENGLÄTTUNG", "STEUERUNG / HILFE"]
-	for row in range(5):
+	var labels := ["MUSIK", "SOUNDEFFEKTE", "VOLLBILD", "KANTENGLÄTTUNG", "HOHE GRAFIKDETAILS", "STEUERUNG / HILFE"]
+	for row in range(6):
 		var rr := settings_row_rect(row)
 		var hot: bool = hover_row == row
 		draw_rect(rr, Ui.a(PANEL_HI if hot else Color("#10141D"), 0.94))
 		draw_rect(rr, CYAN_HI if hot else BORDER, false, 1.0)
 		caption(rr.position.x + 12.0, rr.position.y + 23.0, String(labels[row]), 11, TEXT)
-		if row < 4:
+		if row < 5:
 			var on := setting_value(row)
 			var val := "AN" if on else "AUS"
 			# kleiner Schalter

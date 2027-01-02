@@ -3,10 +3,29 @@ extends RefCounted
 # NEON BREAKERS – kleiner AnimationTree-Helfer für Charakter-Animationen.
 # Baut aus einem AnimationPlayer eine StateMachine mit Blend-Übergängen
 # (xfade 0.09–0.12 s) und stellt travel()/start() bereit.
+# Figuren mit gleichem Modell teilen sich eine StateMachine (über tausend Übergänge).
+
+static var _machines: Dictionary = {}
 
 static func attach(wrapper: Node3D, owner_model: Node3D, player: AnimationPlayer, clip_map: Dictionary) -> AnimationTree:
-	var sm := AnimationNodeStateMachine.new()
 	var states: Array = clip_map.keys()
+	var machine_key := str(clip_map.hash())
+	if not _machines.has(machine_key):
+		_machines[machine_key] = _machine(clip_map, states)
+	var tree := AnimationTree.new()
+	tree.name = "AnimTree"
+	owner_model.add_child(tree)
+	tree.tree_root = _machines[machine_key]
+	tree.anim_player = tree.get_path_to(player)
+	tree.active = true
+	wrapper.set_meta("anim_tree", tree)
+	wrapper.set_meta("anim_states", states)
+	wrapper.set_meta("anim_state", "")
+	wrapper.set_meta("anim_started", false)
+	return tree
+
+static func _machine(clip_map: Dictionary, states: Array) -> AnimationNodeStateMachine:
+	var sm := AnimationNodeStateMachine.new()
 	var i := 0
 	for state in states:
 		var node := AnimationNodeAnimation.new()
@@ -21,17 +40,7 @@ static func attach(wrapper: Node3D, owner_model: Node3D, player: AnimationPlayer
 			tr.xfade_time = 0.12 if (to == "idle" or to == "walk") else 0.09
 			tr.switch_mode = AnimationNodeStateMachineTransition.SWITCH_MODE_IMMEDIATE
 			sm.add_transition(String(from), String(to), tr)
-	var tree := AnimationTree.new()
-	tree.name = "AnimTree"
-	owner_model.add_child(tree)
-	tree.tree_root = sm
-	tree.anim_player = tree.get_path_to(player)
-	tree.active = true
-	wrapper.set_meta("anim_tree", tree)
-	wrapper.set_meta("anim_states", states)
-	wrapper.set_meta("anim_state", "")
-	wrapper.set_meta("anim_started", false)
-	return tree
+	return sm
 
 static func _fsm_state(state: String, known: Array = []) -> String:
 	match state:

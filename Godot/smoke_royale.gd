@@ -509,6 +509,86 @@ func run() -> void:
 	check("no_foreign_hair", hair_tracks == 0)
 	check("feet_on_ground", hip_y > 0.8 and hip_y < 0.96)
 	mora.queue_free()
+	# 20) Arena: Kampffläche eben, Zaun und Laternen zerbrechen, neue Runde repariert sie
+	var flat := true
+	for i in range(64):
+		var spot := Vector2.from_angle(TAU * i / 64.0) * (20.9 * float(i % 4 + 1) / 4.0)
+		flat = flat and r.arena.height(spot.x, spot.y) == 0.0
+	check("arena_flat", flat)
+	r.select_mode(0)
+	check("arena_intact", r.arena.broken_count() == 0)
+	foe = r._nearest_enemy(r.player, 100.0)
+	isolate(r, [r.player, foe])
+	r.player.pos = Vector3(0, 0, -3)
+	foe.pos = Vector3(3.5, 0, 3.5)
+	foe.ai.timer = 99.0
+	foe.flung = true
+	foe.height = 0.6
+	foe.kb = Vector3(14, 0, 14)
+	advance(r, 30)
+	check("arena_breaks", r.arena.broken_count() >= 1)
+	r.select_mode(0)
+	check("arena_repaired", r.arena.broken_count() == 0)
+	r.rebuild_arena(0)
+	advance(r, 2)
+	check("arena_low_detail", r.arena.detail == 0 and r.arena_lights.size() > 5 and is_instance_valid(r.arena_lights[0].node))
+	r.rebuild_arena(1)
+	# 21) Jeder Kämpfer hat eigene Bewegungen und Effekte für alle Angriffe
+	var Clips = preload("res://hero_clips.gd")
+	var Sign = preload("res://signature.gd")
+	var own_moves := true
+	var own_cues := true
+	var unique := true
+	for name in Roster.CHARS:
+		var table: Dictionary = Clips.table(name)
+		var wanted: Array = ["Idle", "Stance", "Run", "Guard", "Charge", "Rush", "Jab", "Cross", "Roundhouse", "Smash", "Heavy", "Launcher", "Awaken", "Ult", "Win"]
+		for spec in Roster.CHARACTERS[name].specials:
+			wanted.append(String(spec.name))
+			own_cues = own_cues and Sign.CUES.has(String(spec.name))
+		wanted.append(String(Roster.CHARACTERS[name].overdrive.finisher))
+		own_cues = own_cues and Sign.CUES.has(String(Roster.CHARACTERS[name].overdrive.finisher))
+		for clip in wanted:
+			own_moves = own_moves and table.has(clip)
+		for other in Roster.CHARS:
+			if other != name:
+				unique = unique and str(Clips.table(other).Heavy.keys) != str(table.Heavy.keys) and str(Clips.table(other).Stance.keys) != str(table.Stance.keys)
+	check("own_moves", own_moves and unique)
+	check("own_effects", own_cues)
+	# 22) Ultimates: Aktivierung und Finisher spielen ihre Szene ab, danach läuft das Match sauber weiter
+	r.present_headless = true
+	for slot in range(5):
+		r.select_character(slot)
+		foe = duel.call(1.4)
+		r.player.od_charge = 100
+		r.queue("overdrive")
+		advance(r, 1)
+		var awaken: bool = r.cinematic_timer > 0.0 and String(r.cine.get("phase", "")) == "awaken"
+		var ticks_before: int = r.sim_tick
+		advance(r, 90)
+		var frozen: bool = r.sim_tick == ticks_before
+		advance(r, 60)
+		foe.pos = r.player.pos + r.player.facing * 1.4
+		foe.kb = Vector3.ZERO
+		foe.stagger = 9.0
+		r.player.parry_ready = true
+		r.queue("overdrive")
+		var scene_seen := false
+		var poses_ok := true
+		for i in range(420):
+			advance(r, 1)
+			if not r.cine.is_empty() and r.cine.phase == "ult":
+				scene_seen = true
+				poses_ok = poses_ok and r.player.node.position.distance_to(r.cine.origin) < 0.01
+		var total: int = 230 if slot == 2 else int(r._move_data(r.player, String(Roster.CHARACTERS[r.player.char].overdrive.finisher))[3])
+		check("ultimate_%s" % r.player.char, awaken and frozen and scene_seen and poses_ok and r.cine.is_empty() and r.cinematic_timer <= 0.0 and r.arena.visible
+			and float(foe.hp) <= 1000.0 - total and float(foe.hp) > 1000.0 - total - 60.0)
+	# Szene abbrechen und neue Runde starten hinterlässt nichts
+	foe = duel.call(1.4)
+	r._start_scene(r.player, "ult", foe)
+	advance(r, 20)
+	r.start_match()
+	check("scene_reset", r.cine.is_empty() and r.cinematic_timer == 0.0 and r.arena.visible)
+	r.present_headless = false
 	r.select_character(0)
 	var passed := 0
 	for v in results:
