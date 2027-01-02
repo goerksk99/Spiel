@@ -115,12 +115,12 @@ func _draw() -> void:
 				caption(sx + 224, y2 + 9, "%d" % int(ceilf(float(m.hp))), 9, tint2)
 	# ================= OBEN MITTE: Match-Infos (minimal)
 	var cx := size.x * 0.5
-	plate(cx - 150.0, 14.0, 300.0, 48.0, INK_SOFT, GOLD)
-	caption(cx - 132.0, 33.0, "KUROGANE GROVE", 13, GOLD)
-	caption(cx - 132.0, 48.0, "Teams %d · Kämpfer %d/12" % [royale._alive_team_count(), royale.alive_fighter_count()], 9, MUTED)
-	caption(cx + 20.0, 48.0, royale.storm_status_text(), 9, PINK)
+	plate(cx - 200.0, 14.0, 400.0, 48.0, INK_SOFT, GOLD)
+	caption(cx - 182.0, 33.0, "KUROGANE GROVE", 13, GOLD)
+	caption(cx - 182.0, 48.0, "Teams %d · Kämpfer %d/12" % [royale._alive_team_count(), royale.alive_fighter_count()], 9, MUTED)
+	caption(cx + 4.0, 48.0, royale.storm_status_text(), 9, PINK)
 	if float(p.hp) > 0.0 and Vector2(float(p.pos.x), float(p.pos.z)).length() > royale.storm_radius:
-		caption(cx + 180.0, 34.0, "IM STORM!", 12, PINK)
+		caption(cx + 118.0, 33.0, "IM STORM!", 11, PINK)
 	# ================= OBEN RECHTS: Kompakter Kill-/Parry-Feed
 	var feed_count: int = royale.feed.size()
 	for i in range(feed_count):
@@ -204,7 +204,7 @@ func _draw() -> void:
 			draw_circle(point, 3.6 if f.is_player else 2.6, tint3)
 		if bool(f.bounty):
 			draw_arc(point, 5.8, 0.0, TAU, 12, GOLD, 1.5)
-	caption(map_x - 4.0, map_y + map_size + 28.0, "WASD · RMB Kamera · Tab Menü", 8, MUTED)
+	caption(map_x - 2.0, map_y - 10.0, "WASD · RMB · Tab Menü", 8, MUTED)
 	# ================= Namens-/HP-Marker über den Kämpfern
 	for f in royale.fighters:
 		if bool(f.eliminated):

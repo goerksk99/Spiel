@@ -839,32 +839,43 @@ func make_bush(at: Vector3, s: float, variant: int) -> void:
 	_place_nature(names[variant % names.size()], at, 1.5 * s, float(variant) * 1.9)
 
 func make_mountains() -> void:
-	# Ferne Gebirgs-Silhouette rund um die Arena
-	var cols := [Color("#2b3158"), Color("#343a66"), Color("#3d3f70"), Color("#2f2b54")]
-	for i in range(16):
-		var a := TAU * float(i) / 16.0 + 0.13
-		var r := 62.0 + float((i * 7) % 5) * 4.0
-		var h := 16.0 + float((i * 11) % 7) * 3.6
-		var rad := 13.0 + float((i * 5) % 4) * 3.4
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.0
-		cm.bottom_radius = rad
-		cm.height = h
-		cm.radial_segments = 5 + (i % 2)
-		cm.rings = 1
-		var m := solid(self, cm, Vector3(cos(a) * r, h * 0.5 - 1.0, sin(a) * r), cols[i % cols.size()])
-		m.rotation.y = float(i) * 0.6
-		m.material_override = Fx.toon_material(cols[i % cols.size()], 0.12, 0.25, Color("#ff9e8a"), false)
-		# Schnee-/Lichtspitze
-		var cap := CylinderMesh.new()
-		cap.top_radius = 0.0
-		cap.bottom_radius = rad * 0.36
-		cap.height = h * 0.3
-		cap.radial_segments = 5 + (i % 2)
-		cap.rings = 1
-		var c := solid(self, cap, Vector3(cos(a) * r, h - 1.0 - h * 0.15, sin(a) * r), Color("#e9d7e8"))
-		c.rotation.y = float(i) * 0.6
-		c.material_override = Fx.toon_material(Color("#e9d7e8"), 0.35, 0.4, Color("#ffb4a0"), false)
+	# Weiche, organische Gebirgs-Silhouette (überlappende Felsmassive statt spitzer Pyramiden)
+	var cols := [Color("#2a2f58"), Color("#333a68"), Color("#3b3f74"), Color("#2d2a56")]
+	for i in range(14):
+		var a := TAU * float(i) / 14.0 + 0.13
+		var r := 68.0 + float((i * 7) % 5) * 4.5
+		var h := 15.0 + float((i * 11) % 7) * 3.2
+		var rad := 12.0 + float((i * 5) % 4) * 3.0
+		var col: Color = cols[i % cols.size()]
+		var base := Vector3(cos(a) * r, 0.0, sin(a) * r)
+		var peak := SphereMesh.new()
+		peak.radius = rad
+		peak.height = h * 1.7
+		peak.radial_segments = 12
+		peak.rings = 6
+		var m := solid(self, peak, base + Vector3(0, h * 0.42, 0), col)
+		m.scale = Vector3(1.0, 1.0, 0.82)
+		m.rotation = Vector3(0.07 * float(i % 3), float(i) * 0.7, 0.05 * float(i % 2))
+		m.material_override = Fx.toon_material(col, 0.08, 0.22, Color("#ff9e8a"), false)
+		# zweiter, niedrigerer Nebengipfel
+		var side := SphereMesh.new()
+		side.radius = rad * 0.72
+		side.height = h * 1.15
+		side.radial_segments = 10
+		side.rings = 5
+		var ang := float(i) * 1.3
+		var m2 := solid(self, side, base + Vector3(cos(ang) * rad * 0.85, h * 0.3, sin(ang) * rad * 0.62), col.lightened(0.06))
+		m2.scale = Vector3(1.0, 1.0, 0.85)
+		m2.material_override = Fx.toon_material(col.lightened(0.06), 0.08, 0.22, Color("#ff9e8a"), false)
+		# weiche Schneehaube
+		var cap := SphereMesh.new()
+		cap.radius = rad * 0.42
+		cap.height = h * 0.5
+		cap.radial_segments = 10
+		cap.rings = 5
+		var sc := solid(self, cap, base + Vector3(0, h * 1.0, 0), Color("#e8d9ee"))
+		sc.scale = Vector3(1.0, 0.9, 0.85)
+		sc.material_override = Fx.toon_material(Color("#e8d9ee"), 0.18, 0.35, Color("#ffb4a0"), false)
 
 func make_lantern(at: Vector3) -> void:
 	box(self, at + Vector3(0, 0.22, 0), Vector3(0.8, 0.44, 0.8), Color("#5c5f6b"))
@@ -896,8 +907,8 @@ func make_lantern(at: Vector3) -> void:
 	arena_lights.append({"node": light, "base": 2.2, "phase": at.x * 0.7 + at.z * 0.3})
 
 func make_torii(at: Vector3) -> void:
-	var red := Color("#c2344a")
-	var dark := Color("#8f2436")
+	var red := Color("#a12a40")
+	var dark := Color("#74202f")
 	for side in [-1.0, 1.0]:
 		var pillar := CylinderMesh.new()
 		pillar.top_radius = 0.34
@@ -909,21 +920,48 @@ func make_torii(at: Vector3) -> void:
 	box(self, at + Vector3(0, 7.9, 0), Vector3(14.2, 0.62, 0.95), red)
 	box(self, at + Vector3(0, 8.32, 0), Vector3(15.4, 0.34, 1.25), dark)
 	box(self, at + Vector3(0, 6.65, 0), Vector3(11.6, 0.46, 0.7), red)
-	var emblem := box(self, at + Vector3(0, 7.3, 0.42), Vector3(1.0, 0.9, 0.16), Color("#ffd98a"))
-	emblem.material_override = Fx.toon_material(Color("#ffd98a"), 1.5, 0.2, Color("#ffca65"), false)
-	glow_sprite(at + Vector3(0, 7.3, 0.6), Color(1.0, 0.82, 0.5, 0.5), 3.0)
-	neon_box(at + Vector3(0, 7.9, 0.55), Vector3(9.6, 0.12, 0.1), Color("#ffca65"), 0.9)
+	var emblem := box(self, at + Vector3(0, 7.3, 0.42), Vector3(0.95, 0.85, 0.16), Color("#ffd98a"))
+	emblem.material_override = Fx.toon_material(Color("#ffd98a"), 0.85, 0.2, Color("#ffca65"), false)
+	glow_sprite(at + Vector3(0, 7.3, 0.6), Color(1.0, 0.82, 0.5, 0.22), 2.2)
+	neon_box(at + Vector3(0, 7.9, 0.55), Vector3(9.6, 0.12, 0.1), Color("#ffca65"), 0.4)
 	for side in [-1.0, 1.0]:
-		neon_box(at + Vector3(side * 5.4, 4.8, 0.45), Vector3(0.16, 3.4, 0.1), Color("#ffca65"), 0.55)
+		neon_box(at + Vector3(side * 5.4, 4.8, 0.45), Vector3(0.16, 3.4, 0.1), Color("#ffca65"), 0.28)
+
+func make_torii_lamp(at: Vector3) -> void:
+	# Kleine hölzerne Laternenpfähle neben dem Torii (warmes, dezentes Licht)
+	box(self, at + Vector3(0, 0.16, 0), Vector3(0.5, 0.32, 0.5), Color("#3a3c46"))
+	box(self, at + Vector3(0, 0.95, 0), Vector3(0.16, 1.4, 0.16), Color("#4a3226"))
+	box(self, at + Vector3(0, 1.68, 0), Vector3(0.52, 0.12, 0.52), Color("#2e2018"))
+	var lamp := box(self, at + Vector3(0, 1.95, 0), Vector3(0.34, 0.42, 0.34), Color("#ffd48a"))
+	lamp.material_override = Fx.toon_material(Color("#ffd48a"), 1.05, 0.05, Color("#ffca65"), false)
+	for side in [Vector3(0.19, 0, 0), Vector3(-0.19, 0, 0), Vector3(0, 0, 0.19), Vector3(0, 0, -0.19)]:
+		box(self, at + Vector3(0, 1.95, 0) + side * 1.05, Vector3(0.045 if side.x != 0.0 else 0.4, 0.46, 0.045 if side.z != 0.0 else 0.4), Color("#2b1d15"))
+	var roof := CylinderMesh.new()
+	roof.top_radius = 0.0
+	roof.bottom_radius = 0.44
+	roof.height = 0.26
+	roof.radial_segments = 4
+	var rp := solid(self, roof, at + Vector3(0, 2.3, 0), Color("#2e3f47"))
+	rp.rotation.y = PI / 4.0
+	glow_sprite(at + Vector3(0, 1.95, 0), Color(1.0, 0.76, 0.42, 0.35), 1.7)
+	var light := OmniLight3D.new()
+	light.light_color = Color("#ffc887")
+	light.light_energy = 1.35
+	light.omni_range = 6.5
+	light.omni_attenuation = 1.5
+	light.shadow_enabled = false
+	add_child(light)
+	light.position = at + Vector3(0, 2.0, 0)
+	arena_lights.append({"node": light, "base": 1.35, "phase": at.x * 0.9 + 0.4})
 
 func make_temple(at: Vector3) -> void:
 	# Neo-Dojo: Steinsockel, rote Säulen, dunkle geschwungene Dächer, warme Fenster
-	var roof_col := Color("#2d4a55")
-	var roof_edge := Color("#3f6570")
-	var red := Color("#b83349")
-	var wall := Color("#d9c9b0")
-	box(self, at + Vector3(0, 0.45, 0), Vector3(19.0, 0.9, 10.0), Color("#6e6a72"))
-	box(self, at + Vector3(0, 1.0, 0), Vector3(17.6, 0.35, 8.8), Color("#8a858c"))
+	var roof_col := Color("#1f3a45")
+	var roof_edge := Color("#2b5360")
+	var red := Color("#93253a")
+	var wall := Color("#8d7d6c")
+	box(self, at + Vector3(0, 0.45, 0), Vector3(19.0, 0.9, 10.0), Color("#55525c"))
+	box(self, at + Vector3(0, 1.0, 0), Vector3(17.6, 0.35, 8.8), Color("#6e6a74"))
 	# Hauptgeschoss
 	box(self, at + Vector3(0, 2.6, -0.6), Vector3(13.4, 3.0, 6.4), wall)
 	for i in range(6):
@@ -933,8 +971,8 @@ func make_temple(at: Vector3) -> void:
 	# Warme Fenster
 	for i in range(3):
 		var wx := -4.2 + float(i) * 4.2
-		var win := box(self, at + Vector3(wx, 2.45, 2.66), Vector3(2.2, 1.7, 0.08), Color("#ffd58a"))
-		win.material_override = Fx.toon_material(Color("#ffd58a"), 1.25, 0.0, Color("#ffca65"), false)
+		var win := box(self, at + Vector3(wx, 2.45, 2.66), Vector3(2.0, 1.55, 0.08), Color("#e8b96e"))
+		win.material_override = Fx.toon_material(Color("#e6b468"), 0.55, 0.0, Color("#ffca65"), false)
 	# Großes Dach (Pyramidenstumpf, 4-seitig)
 	var roof := CylinderMesh.new()
 	roof.top_radius = 5.2
@@ -953,10 +991,10 @@ func make_temple(at: Vector3) -> void:
 	roof_part2.rotation.y = PI / 4.0
 	roof_part2.scale = Vector3(1.0, 1.0, 0.62)
 	box(self, at + Vector3(0, 7.55, 2.9), Vector3(11.0, 0.28, 0.5), roof_col)
-	box(self, at + Vector3(0, 8.35, -0.4), Vector3(1.8, 0.44, 1.8), Color("#ffca65"))
-	neon_box(at + Vector3(0, 8.7, -0.4), Vector3(0.4, 0.7, 0.4), Color("#ffca65"), 1.4)
+	box(self, at + Vector3(0, 8.35, -0.4), Vector3(1.8, 0.44, 1.8), Color("#c9964e"))
+	neon_box(at + Vector3(0, 8.7, -0.4), Vector3(0.4, 0.7, 0.4), Color("#ffca65"), 0.6)
 	for side in [-1.0, 1.0]:
-		neon_box(at + Vector3(side * 5.2, 6.05, 3.1), Vector3(1.4, 0.16, 0.14), Color("#ff668a"), 1.0)
+		neon_box(at + Vector3(side * 5.2, 6.05, 3.1), Vector3(1.4, 0.16, 0.14), Color("#ff668a"), 0.45)
 	# Seitliche kleine Schreine
 	for side in [-1.0, 1.0]:
 		box(self, at + Vector3(side * 9.2, 1.2, 1.5), Vector3(2.2, 2.4, 2.2), Color("#7a6a66"))
@@ -967,8 +1005,20 @@ func make_temple(at: Vector3) -> void:
 		r2.radial_segments = 4
 		var cap := solid(self, r2, at + Vector3(side * 9.2, 2.85, 1.5), roof_col)
 		cap.rotation.y = PI / 4.0
-		glow_sprite(at + Vector3(side * 9.2, 2.1, 2.4), Color(1.0, 0.72, 0.45, 0.5), 2.0)
-	glow_sprite(at + Vector3(0, 3.1, 2.8), Color(1.0, 0.78, 0.5, 0.4), 7.0)
+		glow_sprite(at + Vector3(side * 9.2, 2.1, 2.4), Color(1.0, 0.72, 0.45, 0.20), 1.3)
+	glow_sprite(at + Vector3(0, 3.1, 2.8), Color(1.0, 0.78, 0.5, 0.14), 3.2)
+	# Dezente warme Schrein-Lichter an den Fenstern
+	for i in range(3):
+		var lx := -4.2 + float(i) * 4.2
+		var lamp := OmniLight3D.new()
+		lamp.light_color = Color("#ffbf80")
+		lamp.light_energy = 0.9
+		lamp.omni_range = 6.0
+		lamp.omni_attenuation = 1.6
+		lamp.shadow_enabled = false
+		add_child(lamp)
+		lamp.position = at + Vector3(lx, 2.5, 3.6)
+		arena_lights.append({"node": lamp, "base": 0.9, "phase": float(i) * 1.7})
 
 func make_floating_island(at: Vector3, s: float, variant: int) -> void:
 	# Schwebende Insel: Grasschicht + Felsenkegel nach unten + Baum + Leuchtpunkt
@@ -1015,8 +1065,35 @@ func build_arena() -> void:
 	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ground)
 	ground.position = Vector3(0, 0.0, 0)
+	# --- Detaillierter Kampfring (Holz + Stein, hochauflösende Textur) + flache Steinkante
+	var ring_quad := PlaneMesh.new()
+	ring_quad.size = Vector2(12.6, 12.6)
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.albedo_texture = load("res://art/arena/ring_albedo.png")
+	ring_mat.roughness = 0.86
+	ring_mat.metallic = 0.0
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(0, 0, 0)
+	ring_mat.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
+	ring_mat.emission_energy_multiplier = 0.85
+	ring_mat.emission_texture = load("res://art/arena/ring_emission.png")
+	ring_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var ring_plane := MeshInstance3D.new()
+	ring_plane.mesh = ring_quad
+	ring_plane.material_override = ring_mat
+	ring_plane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ring_plane)
+	ring_plane.position = Vector3(0, 0.012, 0)
+	for i in range(28):
+		var a := TAU * float(i) / 28.0
+		var stone_col: Color = [Color("#8e8a94"), Color("#7c7984"), Color("#9a959b"), Color("#74717c")][i % 4]
+		var curb := box(self, Vector3(cos(a) * 6.42, 0.045, sin(a) * 6.42), Vector3(1.34, 0.09, 0.5), stone_col)
+		curb.rotation.y = -a - PI / 2.0
+		if i % 5 == 0:
+			box(self, Vector3(cos(a) * 6.3, 0.1, sin(a) * 6.3), Vector3(0.5, 0.04, 0.18), Color("#5f9f6b")).rotation.y = -a - PI / 2.0
 	# Zarter Lichtschimmer über der Lichtung
-	glow_sprite(Vector3(0, 0.25, 0), Color(0.45, 0.95, 0.75, 0.10), 22.0)
+	glow_sprite(Vector3(0, 0.25, 0), Color(0.45, 0.95, 0.75, 0.08), 20.0)
 	# --- Grenzsteine um die Kampfzone (Radius ~20.75), Lücke im Norden für das Tor
 	for i in range(18):
 		var ra := TAU * float(i) / 18.0 + 0.12
@@ -1024,23 +1101,24 @@ func build_arena() -> void:
 			continue
 		var rx := cos(ra) * 20.75
 		var rz := sin(ra) * 20.75
-		var stone := SphereMesh.new()
 		var sz := 0.55 + float(i % 3) * 0.28
-		stone.radius = sz
-		stone.height = sz * 1.9
-		stone.radial_segments = 6
-		stone.rings = 3
-		var rock := solid(self, stone, Vector3(rx, sz * 0.72, rz), Color("#6e7480") if i % 2 == 0 else Color("#5d6370"))
-		rock.rotation = Vector3(0.15 * float(i % 3), ra * 2.0 + float(i), 0.12 * float(i % 2))
-		rock.scale = Vector3(1.0, 1.25, 0.85)
+		var stone := CylinderMesh.new()
+		stone.top_radius = sz * 0.62
+		stone.bottom_radius = sz
+		stone.height = sz * 1.8
+		stone.radial_segments = 5
+		stone.rings = 1
+		var rock := solid(self, stone, Vector3(rx, sz * 0.82, rz), Color("#6e7480") if i % 2 == 0 else Color("#5d6370"))
+		rock.rotation = Vector3(0.12 * float(i % 3), ra * 2.0 + float(i), 0.1 * float(i % 2))
+		rock.scale = Vector3(1.0, 1.0, 0.85)
 		if i % 3 == 0:
 			var glow_mesh := SphereMesh.new()
 			glow_mesh.radius = 0.12
 			glow_mesh.height = 0.24
 			glow_mesh.radial_segments = 6
 			glow_mesh.rings = 3
-			var gm := solid(self, glow_mesh, Vector3(rx, sz * 1.62, rz), Color("#69f6db"))
-			gm.material_override = Fx.toon_material(Color("#69f6db"), 1.4, 0.2, Color("#69f6db"), false)
+			var gm := solid(self, glow_mesh, Vector3(rx, sz * 1.82, rz), Color("#69f6db"))
+			gm.material_override = Fx.toon_material(Color("#69f6db"), 1.1, 0.2, Color("#69f6db"), false)
 	# --- Erster Baumkranz rund um die Arena
 	for i in range(26):
 		var ta := TAU * float(i) / 26.0 + 0.07
@@ -1062,14 +1140,10 @@ func build_arena() -> void:
 	# --- Tempel, Torii & Riesen-Sakura im Norden (Neo-Dojō)
 	make_temple(Vector3(0, 0, -34.5))
 	make_torii(Vector3(0, 0, -24.8))
+	make_torii_lamp(Vector3(-7.4, 0, -23.9))
+	make_torii_lamp(Vector3(7.4, 0, -23.9))
 	make_tree(Vector3(-16.8, 0, -31.0), 2.3, 1)
 	make_tree(Vector3(16.8, 0, -32.0), 2.1, 4)
-	# --- Schwebende Inseln über dem Wald
-	make_floating_island(Vector3(-23, 14.0, -34), 1.7, 1)
-	make_floating_island(Vector3(21, 16.0, -38), 1.9, 2)
-	make_floating_island(Vector3(-29, 12.0, -16), 1.4, 3)
-	make_floating_island(Vector3(28, 13.0, -20), 1.5, 4)
-	make_floating_island(Vector3(4, 19.0, -48), 1.6, 5)
 	# --- Ferne Gebirgs-Silhouette + Hintergrund-Torii
 	make_mountains()
 	make_torii(Vector3(-27.0, 0, -42.0))
@@ -1078,20 +1152,22 @@ func build_arena() -> void:
 	for i in range(6):
 		var la := TAU * float(i) / 6.0 + PI / 6.0
 		make_lantern(Vector3(cos(la) * 22.4, 0, sin(la) * 22.4))
-	# --- Felsen, Büsche am Rand (außerhalb der Kampfzone)
-	for i in range(20):
-		var ba := TAU * float(i) / 20.0 + 0.21
-		var br := 21.5 + float((i * 5) % 4) * 0.75
-		if absf(wrapf(ba - (-PI / 2.0), -PI, PI)) < 0.26:
+	# --- Felsen, Büsche am Rand (außerhalb der Kampfzone, dichter)
+	for i in range(36):
+		var ba := TAU * float(i) / 36.0 + 0.15
+		var br := 21.3 + float((i * 5) % 5) * 0.85
+		if absf(wrapf(ba - (-PI / 2.0), -PI, PI)) < 0.24:
 			continue
 		var bp := Vector3(cos(ba) * br, 0, sin(ba) * br)
 		if i % 3 == 0:
-			make_rock(bp, 0.9 + float(i % 4) * 0.25, i)
+			make_rock(bp, 1.0 + float(i % 4) * 0.28, i)
+			if i % 6 == 0:
+				make_rock(bp + Vector3(0.95, 0, 0.4), 0.7, i + 1)
 		elif i % 3 == 1:
-			make_bush(bp, 1.0 + float(i % 3) * 0.25, i)
+			make_bush(bp, 1.05 + float(i % 3) * 0.25, i)
 		else:
-			make_bush(bp + Vector3(0.7, 0, 0.4), 0.85, i + 1)
-			make_rock(bp + Vector3(-0.8, 0, -0.3), 0.6, i + 2)
+			make_bush(bp + Vector3(0.75, 0, 0.4), 0.9, i + 1)
+			make_rock(bp + Vector3(-0.85, 0, -0.3), 0.65, i + 2)
 	# --- Gras, Blumen & Unterholz (Quaternius Ultimate Stylized Nature, CC0)
 	var grass_names := ["Grass_Large", "Grass_Large_Extruded", "Grass_Small"]
 	for i in range(150):
@@ -1103,6 +1179,15 @@ func build_arena() -> void:
 		var fa := TAU * float(i) / 38.0 + float(i) * 0.37
 		var fr := 6.8 + float((i * 5) % 12) * 1.1
 		_place_nature(flower_names[i % 5], Vector3(cos(fa) * fr, 0, sin(fa) * fr), 0.52 + float(i % 3) * 0.1, float(i) * 2.1)
+	# dichteres Gras & Blumen am äußeren Ring
+	for i in range(110):
+		var go := TAU * float(i * 53 % 110) / 110.0 * 2.0 + float(i) * 0.47
+		var gro := 15.5 + float((i * 11) % 9) * 0.55
+		_place_nature(grass_names[(i + 1) % 3], Vector3(cos(go) * gro, 0, sin(go) * gro), 0.55 + float(i % 4) * 0.12, float(i) * 1.3)
+	for i in range(22):
+		var fo := TAU * float(i) / 22.0 + float(i) * 0.61
+		var fro := 16.2 + float((i * 7) % 7) * 0.55
+		_place_nature(flower_names[(i + 2) % 5], Vector3(cos(fo) * fro, 0, sin(fo) * fro), 0.6 + float(i % 3) * 0.12, float(i) * 1.9)
 	# --- Kleiner Teich außerhalb der Arena (Osten)
 	var pond := CylinderMesh.new()
 	pond.top_radius = 4.6
@@ -1198,10 +1283,62 @@ func build_loot() -> void:
 		var node := Node3D.new()
 		add_child(node)
 		node.position = pos
-		box(node, Vector3.UP * 0.35, Vector3(0.5, 0.7, 0.5), tint)
-		box(node, Vector3.UP * 0.04, Vector3(0.9, 0.08, 0.9), Color("#2c3346"))
-		label3d(node, Vector3.UP * 1.05, String(Roster.BUFFS[key].name).to_upper(), tint, 22)
-		pods[key] = {"node": node, "home": pos, "available": true}
+		# Steinsockel mit leuchtendem Ring
+		var plinth := CylinderMesh.new()
+		plinth.top_radius = 0.62
+		plinth.bottom_radius = 0.74
+		plinth.height = 0.16
+		plinth.radial_segments = 10
+		solid(node, plinth, Vector3(0, 0.08, 0), Color("#4c4658"))
+		var ring_mesh := TorusMesh.new()
+		ring_mesh.inner_radius = 0.5
+		ring_mesh.outer_radius = 0.56
+		ring_mesh.rings = 20
+		ring_mesh.ring_segments = 5
+		var ring := solid(node, ring_mesh, Vector3(0, 0.2, 0), tint)
+		ring.material_override = Fx.toon_material(tint, 1.05, 0.2, tint, false)
+		# Schwebender Kristall (Doppelpyramide + Kern + Splitter)
+		var visual := Node3D.new()
+		visual.name = "PodVisual"
+		node.add_child(visual)
+		visual.position = Vector3(0, 0.98, 0)
+		var up := CylinderMesh.new()
+		up.top_radius = 0.0
+		up.bottom_radius = 0.27
+		up.height = 0.72
+		up.radial_segments = 6
+		up.rings = 1
+		var top_part := solid(visual, up, Vector3(0, 0.36, 0), tint)
+		top_part.material_override = Fx.toon_material(tint.lightened(0.15), 1.0, 0.45, tint.lightened(0.5), true)
+		var down := CylinderMesh.new()
+		down.top_radius = 0.27
+		down.bottom_radius = 0.0
+		down.height = 0.48
+		down.radial_segments = 6
+		down.rings = 1
+		var bot_part := solid(visual, down, Vector3(0, -0.24, 0), tint)
+		bot_part.material_override = Fx.toon_material(tint.darkened(0.08), 0.9, 0.4, tint.lightened(0.5), true)
+		var core := SphereMesh.new()
+		core.radius = 0.13
+		core.height = 0.26
+		core.radial_segments = 8
+		core.rings = 4
+		var core_part := solid(visual, core, Vector3.ZERO, tint.lightened(0.5))
+		core_part.material_override = Fx.toon_material(tint.lightened(0.55), 1.6, 0.0, tint, false)
+		for k in range(3):
+			var sp := CylinderMesh.new()
+			sp.top_radius = 0.0
+			sp.bottom_radius = 0.085
+			sp.height = 0.3
+			sp.radial_segments = 5
+			sp.rings = 1
+			var ang := TAU * float(k) / 3.0
+			var shard := solid(visual, sp, Vector3(cos(ang) * 0.44, 0.08 + 0.12 * float(k), sin(ang) * 0.44), tint.lightened(0.2))
+			shard.rotation = Vector3(0.4, ang, 0.5 + float(k) * 0.3)
+			shard.material_override = Fx.toon_material(tint.lightened(0.2), 1.0, 0.3, tint.lightened(0.45), true)
+		glow_sprite(pos + Vector3(0, 1.0, 0), Color(tint.r, tint.g, tint.b, 0.32), 1.9)
+		label3d(node, Vector3(0, 1.95, 0), String(Roster.BUFFS[key].name).to_upper(), tint, 22)
+		pods[key] = {"node": node, "home": pos, "available": true, "visual": visual}
 
 func start_match() -> void:
 	for f in fighters:
@@ -2651,6 +2788,16 @@ func _update_visuals(delta: float) -> void:
 		if is_instance_valid(cnode):
 			cnode.position.y = float(crystal.base_y) + sin(elapsed * 1.9 + float(crystal.phase)) * 0.22
 			cnode.rotation.y = cnode.rotation.y + delta * 0.9
+	# Schwebende, rotierende Buff-Kristalle
+	var pod_i := 0
+	for pod_key in pods.keys():
+		var pod: Dictionary = pods[pod_key]
+		if bool(pod.available) and pod.has("visual"):
+			var vis: Node3D = pod.visual
+			if is_instance_valid(vis):
+				vis.rotation.y = vis.rotation.y + delta * 1.7 + 0.0001
+				vis.position.y = 0.98 + sin(elapsed * 2.3 + float(pod_i) * 1.9) * 0.12
+		pod_i += 1
 	for flame_entry in arena_flames:
 		var fnode: Node3D = flame_entry.node
 		if is_instance_valid(fnode):

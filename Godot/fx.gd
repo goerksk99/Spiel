@@ -101,11 +101,11 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	env.adjustment_saturation = 1.12
 	# Bloom / Glow
 	env.glow_enabled = true
-	env.glow_intensity = 1.05
-	env.glow_strength = 1.1
-	env.glow_bloom = 0.2
-	env.glow_hdr_threshold = 0.78
-	env.glow_hdr_scale = 1.6
+	env.glow_intensity = 0.85
+	env.glow_strength = 1.05
+	env.glow_bloom = 0.12
+	env.glow_hdr_threshold = 0.9
+	env.glow_hdr_scale = 1.5
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	# SSAO für Tiefe
 	env.ssao_enabled = true
@@ -115,16 +115,16 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	env.ssao_detail = 0.6
 	# Leichter Distanznebel
 	env.fog_enabled = true
-	env.fog_light_color = Color("#4a3560")
-	env.fog_density = 0.0024
-	env.fog_sky_affect = 0.25
-	env.fog_aerial_perspective = 0.35
+	env.fog_light_color = Color("#5b466f")
+	env.fog_density = 0.0042
+	env.fog_sky_affect = 0.38
+	env.fog_aerial_perspective = 0.5
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.003
+	env.volumetric_fog_density = 0.0042
 	env.volumetric_fog_albedo = Color("#e0b4d0")
 	env.volumetric_fog_emission = Color("#3a2444")
 	env.volumetric_fog_emission_energy = 0.14
-	env.volumetric_fog_length = 48.0
+	env.volumetric_fog_length = 60.0
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	parent.add_child(world_env)
