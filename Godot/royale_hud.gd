@@ -84,6 +84,7 @@ func bar(x: float, y: float, w: float, h: float, ratio: float, tint: Color, skew
 const coach_delay := 3.0
 var trails := {}
 var trail_clock := 0
+var show_peek := false     # F1 halten (im Test/Screenshot auch direkt setzbar)
 
 func _trail(id, share: float) -> float:
 	var value: float = maxf(share, float(trails.get(id, share)))
@@ -291,6 +292,15 @@ func _draw() -> void:
 	_draw_duel_prompts(p, foe)
 	_draw_coach()
 	_draw_intro()
+	# ================= F1 halten: Detail-Overlay zu Techniken, Overdrive und Waffe
+	if (show_peek or Input.is_key_pressed(KEY_F1)) and not royale.match_over:
+		_draw_skill_peek(p, info)
+	elif royale.elapsed < 25.0 or royale.training:
+		var hint := "F1 halten · Details"
+		var hx := 40.0 + 5.0 * 66.0 + 8.0
+		var hy := size.y - 19.0
+		draw_rect(Rect2(hx - 8.0, hy - 13.0, text_w(hint, 11) + 16.0, 18.0), Color(INK.r, INK.g, INK.b, 0.55))
+		tag(hx, hy, hint, 11, Color(1, 1, 1, 0.62))
 	# ================= Hinweis-/Meldungstext
 	if not royale.notice.is_empty() and float(royale.notice_timer) > 0.0:
 		tag(size.x * 0.5 - 300.0, 118.0, royale.notice, 15, Color(1, 1, 1, clampf(float(royale.notice_timer) / 0.3, 0.0, 1.0)), 600.0, HORIZONTAL_ALIGNMENT_CENTER)
@@ -425,6 +435,81 @@ func _draw_combo(hits: int, pop: float) -> void:
 	slant(x, y, "%d" % hits, 64 + int(pop * 26.0), tint, 120.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	slant(x + 128.0, y, "HITS", 24, TEXT)
 	meter(x + 130.0, y + 8.0, 70.0, 4.0, float(royale.player_combo_timer) / 3.0, tint)
+
+# Detail-Overlay nur solange F1 gehalten wird (wie ein "Peek"): Namen, Kosten,
+# Cooldown/Status und Beschreibung aller Techniken, des Overdrives und der Waffe.
+func _draw_skill_peek(p: Dictionary, info: Dictionary) -> void:
+	var w := 640.0
+	var x := 24.0
+	var bottom := size.y - 96.0
+	var low := String(p.char).to_lower()
+	var rows: Array = []
+	for i in range(3):
+		var spec: Dictionary = info.specials[i]
+		var cd := float(p.cds[i])
+		var state := "BEREIT"
+		var state_tint := TEAL
+		if cd > 0.0:
+			state = "COOLDOWN %.1f s" % cd
+			state_tint = MUTED.lightened(0.25)
+		elif float(p.flow) < float(spec.cost):
+			state = "ZU WENIG FLOW"
+			state_tint = FOE
+		rows.append({"icon": "%s_%d" % [low, i + 1], "key": str(i + 1), "name": String(spec.name).to_upper(),
+			"meta": "%d FLOW · %d s" % [int(spec.cost), int(spec.cooldown)], "state": state,
+			"tint": state_tint, "desc": String(spec.desc), "itint": Color.WHITE})
+	var od: Dictionary = info.overdrive
+	var od_active := float(p.od_ticks) > 0.0
+	var od_ready := od_active or int(p.od_charge) >= 100
+	var od_state := "BEREIT" if od_ready else "%d%% GELADEN" % int(p.od_charge)
+	if od_active:
+		od_state = "AKTIV · %.1f s" % float(p.od_ticks)
+	rows.append({"icon": low + "_od", "key": "P", "name": String(od.name).to_upper(), "meta": "OVERDRIVE",
+		"state": od_state, "tint": GOLD if od_ready else MUTED.lightened(0.2), "desc": String(od.desc), "itint": GOLD})
+	var wname := "FÄUSTE"
+	var wmeta := "KEINE WAFFE"
+	var wstate := "—"
+	var wtint := MUTED.lightened(0.2)
+	var wdesc := "Waffen liegen in der Arena — mit E aufheben, G wirft sie."
+	var wicon := ""
+	var witint := TEXT
+	if String(p.weapon) != "" and int(p.weapon_uses) > 0:
+		var bow: Dictionary = Roster.WEAPONS[p.weapon]
+		wname = String(bow.name).to_upper()
+		wmeta = "%d / %d HALTBAKEIT" % [int(p.weapon_uses), int(bow.durability)]
+		wstate = "BEREIT"
+		wtint = TEAL
+		wdesc = String(bow.desc)
+		wicon = "weapon_" + String(p.weapon)
+		witint = Color("#e9eef6")
+	rows.append({"icon": wicon, "key": "E", "name": wname, "meta": wmeta, "state": wstate,
+		"tint": wtint, "desc": wdesc, "itint": witint})
+	# Höhe anhand der umgebrochenen Beschreibungen bestimmen
+	var total_h := 36.0
+	for row in rows:
+		var lines: Array = _wrap(String(row.desc), 11, w - 68.0).slice(0, 2)
+		row["lines"] = lines
+		total_h += 24.0 + float(lines.size()) * 13.0 + 5.0
+	total_h += 10.0
+	var top := bottom - total_h
+	solid_panel(x, top, w, total_h, Color(0.122, 0.651, 0.722, 0.9), Color(INK.r, INK.g, INK.b, 0.96), 10.0)
+	draw_rect(Rect2(x + 14.0, top + 2.0, 3.0, total_h - 4.0), TEAL)
+	tag(x + 24.0, top + 24.0, "TECHNIKEN · %s" % String(info.name).to_upper(), 14, TEXT)
+	tag(x, top + 24.0, "F1 halten — Details", 11, MUTED.lightened(0.2), w - 22.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	draw_line(Vector2(x + 22.0, top + 31.0), Vector2(x + w - 20.0, top + 31.0), Color(BORDER.r, BORDER.g, BORDER.b, 0.9), 1.0)
+	var ry := top + 38.0
+	for row in rows:
+		var tex := icon(String(row.icon)) if String(row.icon) != "" else null
+		if tex != null:
+			draw_texture_rect(tex, Rect2(x + 20.0, ry + 2.0, 20.0, 20.0), false, Color(row.itint, 0.95))
+		tag(x + 54.0, ry + 15.0, "%s  %s" % [String(row.key), String(row.name)], 12, TEXT)
+		tag(x + 292.0, ry + 15.0, String(row.meta), 11, MUTED.lightened(0.2))
+		tag(x, ry + 15.0, String(row.state), 11, row.tint, w - 22.0, HORIZONTAL_ALIGNMENT_RIGHT)
+		var ly := ry + 30.0
+		for line2 in row.lines:
+			caption(x + 54.0, ly, String(line2), 11, MUTED.lightened(0.28))
+			ly += 13.0
+		ry += 24.0 + float(row.lines.size()) * 13.0 + 5.0
 
 # Zielmarke am erfassten Gegner und Aufforderung zum Verfolgen
 func _draw_duel_prompts(p: Dictionary, foe) -> void:
