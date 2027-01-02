@@ -1,16 +1,18 @@
 extends Control
 
 # HUD für den Battle-Royale-Modus "Kurogane Grove" (royale.gd).
-# Kritika-Style: scharfe, angeschrägte Anime-Panels mit dünnen Akzentlinien.
+# Anime-Action-Brawler-Stil: dunkle, angeschrägte Panels mit Cyan-Kanten,
+# Diamant-Porträt, Ribbon-Header, Skill-Karten mit Icons und runde Minimap.
 
 const Roster = preload("res://roster.gd")
-const INK := Color(0.035, 0.05, 0.10, 0.88)
-const INK_SOFT := Color(0.035, 0.05, 0.10, 0.62)
+const INK := Color(0.035, 0.07, 0.12, 0.88)
+const INK_SOFT := Color(0.04, 0.08, 0.13, 0.72)
 const TEAL := Color("#69f6db")
+const CYAN := Color("#58d8f0")
 const PINK := Color("#ff668a")
 const GOLD := Color("#ffca65")
 const MUTED := Color("#becbda")
-const TRACK := Color("#1d2638")
+const TRACK := Color("#122234")
 const PORTRAITS := {
 	"Kai": preload("res://art/portraits/kai_bust.png"),
 	"Mora": preload("res://art/portraits/mora_bust.png"),
@@ -29,24 +31,43 @@ func _ready() -> void:
 func caption(x: float, y: float, value: String, height: int, tint := Color.WHITE, width := -1.0, align := HORIZONTAL_ALIGNMENT_LEFT) -> void:
 	draw_string(face, Vector2(x, y), value, align, width, height, tint)
 
-# Angeschrägtes Anime-Panel mit dünner Akzentlinie oben/unten
-func plate(x: float, y: float, w: float, h: float, tint: Color, accent := Color(0, 0, 0, 0)) -> void:
-	var cut := minf(9.0, h * 0.35)
-	draw_colored_polygon(PackedVector2Array([
-		Vector2(x + cut + 4, y + 4), Vector2(x + w + 4, y + 4),
-		Vector2(x + w - cut + 4, y + h + 4), Vector2(x + 4, y + h + 4)]), Color(0, 0, 0, 0.28 * tint.a))
-	draw_colored_polygon(PackedVector2Array([
-		Vector2(x + cut, y), Vector2(x + w, y),
-		Vector2(x + w - cut, y + h), Vector2(x, y + h)]), tint)
+func _quad(x: float, y: float, w: float, h: float, skew := 9.0) -> PackedVector2Array:
+	return PackedVector2Array([Vector2(x + skew, y), Vector2(x + w, y), Vector2(x + w - skew, y + h), Vector2(x, y + h)])
+
+func plate(x: float, y: float, w: float, h: float, tint: Color, accent := Color(0, 0, 0, 0), skew := 9.0) -> void:
+	var q := _quad(x, y, w, h, skew)
+	draw_colored_polygon(PackedVector2Array([Vector2(q[0].x + 4, q[0].y + 4), Vector2(q[1].x + 4, q[1].y + 4), Vector2(q[2].x + 4, q[2].y + 4), Vector2(q[3].x + 4, q[3].y + 4)]), Color(0, 0, 0, 0.30 * tint.a))
+	draw_colored_polygon(q, tint)
 	if accent.a > 0.0:
-		draw_line(Vector2(x + cut, y), Vector2(x + w, y), Color(accent.r, accent.g, accent.b, 0.9), 2.0)
-		draw_line(Vector2(x + cut, y), Vector2(x + cut + 26.0, y), Color(1, 1, 1, 0.9), 2.0)
-		draw_line(Vector2(x, y + h), Vector2(x + w - cut, y + h), Color(accent.r, accent.g, accent.b, 0.35), 1.0)
+		var closed := PackedVector2Array([q[0], q[1], q[2], q[3], q[0]])
+		draw_polyline(closed, Color(accent.r, accent.g, accent.b, 0.85), 1.6, true)
+		draw_line(q[0] + Vector2(4, 2.5), q[1] - Vector2(4, 2.5), Color(1, 1, 1, 0.22), 1.0)
+
+func solid_panel(x: float, y: float, w: float, h: float, accent: Color, fill := INK, skew := 9.0) -> void:
+	plate(x, y, w, h, fill, accent, skew)
 
 func meter(x: float, y: float, w: float, h: float, ratio: float, tint: Color) -> void:
 	draw_rect(Rect2(x, y, w, h), TRACK)
 	draw_rect(Rect2(x, y, w * clampf(ratio, 0.0, 1.0), h), tint)
-	draw_rect(Rect2(x, y, w, h), Color(1, 1, 1, 0.10), false, 1.0)
+	draw_rect(Rect2(x, y, w, h), Color(1, 1, 1, 0.12), false, 1.0)
+
+func skew_meter(x: float, y: float, w: float, h: float, ratio: float, tint: Color) -> void:
+	var track := _quad(x, y, w, h, 3.0)
+	draw_colored_polygon(track, TRACK)
+	var r := clampf(ratio, 0.0, 1.0)
+	if r > 0.002:
+		var fw := w * r
+		var fill := _quad(x, y, fw, h, 3.0)
+		draw_colored_polygon(fill, tint)
+		draw_polyline(PackedVector2Array([fill[0] + Vector2(2, 1.5), fill[1] - Vector2(2, 1.5)]), Color(1, 1, 1, 0.35), 1.0)
+	var closed := PackedVector2Array([track[0], track[1], track[2], track[3], track[0]])
+	draw_polyline(closed, Color(1, 1, 1, 0.16), 1.0)
+
+func diamond(cx: float, cy: float, rad: float, fill: Color, accent: Color, line_w := 2.0) -> void:
+	var pts := PackedVector2Array([Vector2(cx, cy - rad), Vector2(cx + rad, cy), Vector2(cx, cy + rad), Vector2(cx - rad, cy)])
+	draw_colored_polygon(pts, fill)
+	if accent.a > 0.0:
+		draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), accent, line_w, true)
 
 func team_color(team: int) -> Color:
 	var palette := [TEAL, Color("#ff7a59"), Color("#c78bff"), Color("#ffca65"), Color("#7ad3ff"), Color("#ff8dc7"), Color("#a6f06b"), Color("#e8eef7")]
@@ -69,59 +90,76 @@ func _draw() -> void:
 	if float(p.hp) > 0.0 and float(p.hp) < 300.0 and not bool(p.eliminated):
 		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.008)
 		draw_rect(Rect2(0.0, 0.0, size.x, size.y), Color(1.0, 0.12, 0.25, 0.16 + 0.20 * pulse), false, 24.0)
-	# ================= OBEN LINKS: Status mit Porträt
-	var sx := 22.0
-	var sy := 18.0
-	plate(sx, sy, 348.0, 104.0, INK, accent)
+	# ================= OBEN LINKS: Diamant-Porträt + Status
+	var dc := Vector2(74.0, 72.0)
+	diamond(dc.x, dc.y, 56.0, Color("#0c1a2a"), Color(0.35, 0.86, 0.95, 0.9), 2.6)
+	diamond(dc.x, dc.y, 49.0, Color("#10283c"), Color(1, 1, 1, 0.18), 1.0)
 	var bust: Texture2D = PORTRAITS.get(String(p.char), null)
 	if bust != null:
-		draw_rect(Rect2(sx + 14, sy + 16, 66, 72), Color(accent.r * 0.22, accent.g * 0.22, accent.b * 0.28, 1.0))
 		var tw := float(bust.get_width())
 		var th := float(bust.get_height())
-		var src_h := minf(th, tw * 72.0 / 66.0)
-		draw_texture_rect_region(bust, Rect2(sx + 14, sy + 16, 66, 72), Rect2(0, th * 0.03, tw, src_h), Color(1, 1, 1, 1))
-		draw_rect(Rect2(sx + 14, sy + 16, 66, 72), Color(accent.r, accent.g, accent.b, 0.55), false, 1.0)
-	var bx := sx + 92.0
-	caption(bx, sy + 24, String(p.char).to_upper(), 19)
-	caption(bx + 96, sy + 23, "TEAM %d · %s" % [int(p.team) + 1, royale.mode_title()], 9, MUTED)
-	caption(sx + 280, sy + 24, "%d" % int(ceilf(float(p.hp))), 17, accent, 56.0, HORIZONTAL_ALIGNMENT_RIGHT)
-	meter(bx, sy + 31, 188.0, 9.0, float(p.hp) / 1000.0, accent)
-	meter(bx, sy + 42, 188.0, 3.0, float(p.guard_meter) / 100.0, GOLD if float(p.guard_meter) > 30.0 else PINK)
-	caption(bx, sy + 62, "FLOW", 8, MUTED)
-	meter(bx + 34, sy + 54, 104.0, 5.0, float(p.flow) / 100.0, TEAL)
-	caption(bx + 150, sy + 62, "K.O. %d" % int(p.kills), 10, GOLD)
-	caption(bx + 150, sy + 78, "BLUTRAUSCH x%d" % int(p.bloodrush), 8, GOLD if int(p.bloodrush) > 0 else MUTED)
-	caption(sx + 14, sy + 98, String(info.passive).to_upper(), 8, MUTED)
+		draw_texture_rect_region(bust, Rect2(dc.x - 25.0, dc.y - 31.0, 50.0, 60.0), Rect2(0, th * 0.02, tw, minf(th, tw * 60.0 / 50.0)), Color(1, 1, 1, 1))
+	draw_polyline(PackedVector2Array([Vector2(dc.x, dc.y - 56.0), Vector2(dc.x + 56.0, dc.y), Vector2(dc.x, dc.y + 56.0), Vector2(dc.x - 56.0, dc.y), Vector2(dc.x, dc.y - 56.0)]), Color(0.35, 0.86, 0.95, 0.9), 2.4, true)
+	# Namensplatte
+	solid_panel(128.0, 18.0, 252.0, 100.0, Color(0.35, 0.86, 0.95, 0.85))
+	caption(146.0, 44.0, String(p.char).to_upper(), 22, Color.WHITE)
+	caption(146.0, 58.0, String(info.passive).to_upper(), 8, GOLD)
+	skew_meter(146.0, 64.0, 216.0, 11.0, float(p.hp) / 1000.0, Color("#3fe6c8"))
+	caption(250.0, 73.0, "%d / 1000 HP" % int(ceilf(float(p.hp))), 9, Color(1, 1, 1, 0.95), 106.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	caption(146.0, 92.0, "FLOW: %d%%" % int(clampf(float(p.flow), 0.0, 100.0)), 8, MUTED)
+	skew_meter(212.0, 86.0, 150.0, 6.0, float(p.flow) / 100.0, Color("#3fb9e6"))
+	caption(146.0, 108.0, "BLUTRAUSCH x%d%s" % [int(p.bloodrush), " (MAX)" if int(p.bloodrush) >= 5 else ""], 8, GOLD if int(p.bloodrush) > 0 else MUTED)
+	# Blutrausch-Pips
+	for i in range(5):
+		var on: bool = i < int(p.bloodrush)
+		diamond(272.0 + i * 13.0, 103.0, 4.6, GOLD if on else Color("#223346"), GOLD if on else Color(1, 1, 1, 0.15), 1.0)
+	solid_panel(128.0, 124.0, 148.0, 22.0, Color(0.35, 0.86, 0.95, 0.55), INK_SOFT, 7.0)
+	caption(144.0, 139.0, "TEAM %d · %s" % [int(p.team) + 1, royale.mode_title()], 9, Color.WHITE)
+	# Guard-Balken klein unter der Team-Platte
+	skew_meter(128.0, 150.0, 148.0, 4.0, float(p.guard_meter) / 100.0, GOLD if float(p.guard_meter) > 30.0 else PINK)
 	if bool(p.blocking):
-		caption(sx + 250, sy + 98, "L BLOCK %d" % int(ceilf(float(p.guard_meter))), 9, GOLD)
+		caption(282.0, 139.0, "L BLOCK %d" % int(ceilf(float(p.guard_meter))), 9, GOLD)
 	elif bool(p.bounty):
-		caption(sx + 258, sy + 98, "BOUNTY-JACKPOT", 9, GOLD)
+		caption(282.0, 139.0, "BOUNTY-JACKPOT", 9, GOLD)
 	# --- Team-Liste kompakt darunter
 	var members: Array = royale.player_team_members()
 	if members.size() > 1:
-		plate(sx, sy + 110.0, 262.0, 16.0 + members.size() * 19.0, INK_SOFT, accent)
+		var ty := 162.0
+		solid_panel(24.0, ty, 252.0, 10.0 + members.size() * 20.0, Color(0.35, 0.86, 0.95, 0.45), INK_SOFT, 7.0)
 		for i in range(members.size()):
 			var m: Dictionary = members[i]
-			var y2 := sy + 118.0 + i * 19.0
+			var y2 := ty + 6.0 + i * 20.0
 			var tint2 := teal_of(m)
-			caption(sx + 14, y2 + 9, String(m.label), 10, tint2 if not bool(m.eliminated) else MUTED)
+			caption(40.0, y2 + 11.0, String(m.label), 10, tint2 if not bool(m.eliminated) else MUTED)
 			if bool(m.eliminated):
-				caption(sx + 88, y2 + 9, "AUSGESCHIEDEN", 9, MUTED)
+				caption(114.0, y2 + 11.0, "AUSGESCHIEDEN", 9, MUTED)
 			elif bool(m.downed):
-				caption(sx + 88, y2 + 9, "DOWN %.0fs" % float(m.bleed), 9, PINK)
-				meter(sx + 160, y2 + 2, 88, 5, float(m.revive_meter) / 100.0, TEAL)
+				caption(114.0, y2 + 11.0, "DOWN %.0fs" % float(m.bleed), 9, PINK)
+				meter(186.0, y2 + 4.0, 80.0, 5.0, float(m.revive_meter) / 100.0, TEAL)
 			else:
-				meter(sx + 88, y2 + 2, 130, 5, float(m.hp) / 1000.0, tint2)
-				caption(sx + 224, y2 + 9, "%d" % int(ceilf(float(m.hp))), 9, tint2)
-	# ================= OBEN MITTE: Match-Infos (minimal)
+				meter(114.0, y2 + 4.0, 130.0, 5.0, float(m.hp) / 1000.0, tint2)
+				caption(246.0, y2 + 11.0, "%d" % int(ceilf(float(m.hp))), 9, tint2)
+	# ================= OBEN MITTE: Ribbon-Header + Storm-Panel
 	var cx := size.x * 0.5
-	plate(cx - 200.0, 14.0, 400.0, 48.0, INK_SOFT, GOLD)
-	caption(cx - 182.0, 33.0, "KUROGANE GROVE", 13, GOLD)
-	caption(cx - 182.0, 48.0, "Teams %d · Kämpfer %d/12" % [royale._alive_team_count(), royale.alive_fighter_count()], 9, MUTED)
-	caption(cx + 4.0, 48.0, royale.storm_status_text(), 9, PINK)
+	var ribbon := PackedVector2Array([Vector2(cx - 196.0, 10.0), Vector2(cx - 176.0, 0.0), Vector2(cx + 176.0, 0.0), Vector2(cx + 196.0, 10.0), Vector2(cx + 166.0, 40.0), Vector2(cx - 166.0, 40.0)])
+	draw_colored_polygon(PackedVector2Array([Vector2(ribbon[0].x + 4, ribbon[0].y + 4), Vector2(ribbon[1].x + 4, ribbon[1].y + 4), Vector2(ribbon[2].x + 4, ribbon[2].y + 4), Vector2(ribbon[3].x + 4, ribbon[3].y + 4), Vector2(ribbon[4].x + 4, ribbon[4].y + 4), Vector2(ribbon[5].x + 4, ribbon[5].y + 4)]), Color(0, 0, 0, 0.30))
+	draw_colored_polygon(ribbon, Color(0.04, 0.11, 0.17, 0.94))
+	var ribbon_closed := PackedVector2Array([ribbon[0], ribbon[1], ribbon[2], ribbon[3], ribbon[4], ribbon[5], ribbon[0]])
+	draw_polyline(ribbon_closed, Color(0.35, 0.86, 0.95, 0.95), 2.0, true)
+	draw_line(Vector2(cx - 150.0, 2.0), Vector2(cx - 60.0, 2.0), Color(0.35, 0.86, 0.95, 0.9), 2.0)
+	draw_line(Vector2(cx + 60.0, 2.0), Vector2(cx + 150.0, 2.0), Color(0.35, 0.86, 0.95, 0.9), 2.0)
+	caption(cx - 150.0, 29.0, "KUROGANE GROVE", 22, Color.WHITE, 300.0, HORIZONTAL_ALIGNMENT_CENTER)
+	# Storm-Panel
+	solid_panel(cx - 190.0, 44.0, 380.0, 24.0, Color(0.35, 0.86, 0.95, 0.75), INK_SOFT, 12.0)
+	caption(cx - 160.0, 60.0, royale.storm_status_text().to_upper(), 11, Color.WHITE, 320.0, HORIZONTAL_ALIGNMENT_CENTER)
+	# Teams-Zeile
+	draw_line(Vector2(cx - 128.0, 77.0), Vector2(cx - 118.0, 77.0), Color(0.35, 0.86, 0.95, 0.5), 1.0)
+	draw_line(Vector2(cx + 118.0, 77.0), Vector2(cx + 128.0, 77.0), Color(0.35, 0.86, 0.95, 0.5), 1.0)
+	caption(cx - 110.0, 81.0, "TEAMS: %d  ·  KÄMPFER: %d/12" % [royale._alive_team_count(), royale.alive_fighter_count()], 10, MUTED, 220.0, HORIZONTAL_ALIGNMENT_CENTER)
 	if float(p.hp) > 0.0 and Vector2(float(p.pos.x), float(p.pos.z)).length() > royale.storm_radius:
-		caption(cx + 118.0, 33.0, "IM STORM!", 11, PINK)
-	# ================= OBEN RECHTS: Kompakter Kill-/Parry-Feed
+		solid_panel(cx + 196.0, 44.0, 96.0, 24.0, PINK, INK_SOFT, 8.0)
+		caption(cx + 204.0, 60.0, "IM STORM!", 11, PINK)
+	# ================= OBEN RECHTS: Kompakter Kill-/Parry-Feed als Chips
 	var feed_count: int = royale.feed.size()
 	for i in range(feed_count):
 		var entry: Array = royale.feed[i]
@@ -129,62 +167,89 @@ func _draw() -> void:
 		var tint := Color(entry[2])
 		var ttl := float(entry[1])
 		var alpha := clampf(ttl / 0.9, 0.0, 1.0)
-		tint.a = alpha
-		var fy := 22.0 + i * 19.0
-		draw_rect(Rect2(right - 236.0, fy, 236.0, 16.0), Color(0.03, 0.04, 0.08, 0.55 * alpha))
-		draw_rect(Rect2(right - 2.0, fy, 2.0, 16.0), Color(tint.r, tint.g, tint.b, alpha))
-		caption(right - 226.0, fy + 12.0, text, 9, tint)
+		var fy := 20.0 + i * 23.0
+		solid_panel(right - 252.0, fy, 252.0, 20.0, Color(tint.r, tint.g, tint.b, 0.8 * alpha), Color(INK.r, INK.g, INK.b, 0.62 * alpha), 7.0)
+		draw_rect(Rect2(right - 240.0, fy + 3.0, 14.0, 14.0), Color(tint.r, tint.g, tint.b, 0.45 * alpha))
+		draw_rect(Rect2(right - 240.0, fy + 3.0, 14.0, 14.0), Color(tint.r, tint.g, tint.b, 0.95 * alpha), false, 1.0)
+		caption(right - 220.0, fy + 14.0, text.substr(0, 32), 9, Color(tint.r, tint.g, tint.b, alpha))
 	# ================= MITTE RECHTS: Combo
 	if royale.player_combo >= 2 and float(royale.player_combo_timer) > 0.0:
-		caption(size.x * 0.62, 210.0, "%02d" % royale.player_combo, 44, GOLD)
-		caption(size.x * 0.62 + 66.0, 206.0, "HITS", 13, Color.WHITE)
-	# ================= UNTEN MITTE: Skill-Buttons (1,2,3,E,P)
+		var cbx := size.x * 0.66
+		caption(cbx, 210.0, "%02d" % royale.player_combo, 46, GOLD)
+		caption(cbx + 70.0, 206.0, "HITS", 14, Color.WHITE)
+	# ================= UNTEN MITTE: Skill-Karten
 	var specs: Array = info.specials
-	var bw := 108.0
-	var gap := 6.0
-	var total_w := bw * 5.0 + gap * 4.0
+	var cw := 92.0
+	var gap := 10.0
+	var total_w := cw * 5.0 + gap * 4.0
 	var bx0 := size.x * 0.5 - total_w * 0.5
-	var by0 := floor_y - 46.0
+	var card_y := size.y - 128.0
 	for i in range(3):
 		var spec: Dictionary = specs[i]
-		var ready := float(p.cds[i]) <= 0.0 and float(p.flow) >= float(spec.cost)
-		var value := "BEREIT" if ready else ("%.1fs" % float(p.cds[i]) if float(p.cds[i]) > 0.0 else "%d Flow" % int(spec.cost))
-		var tint_b := GOLD if ready else MUTED
-		_draw_skill_button(bx0 + i * (bw + gap), by0, bw, 44.0, str(i + 1), String(spec.name).to_upper(), value, tint_b, 1.0 if float(p.cds[i]) <= 0.0 else clampf(1.0 - float(p.cds[i]) / maxf(float(spec.cooldown), 0.01), 0.0, 1.0))
-	var weapon_title := "E  FÄUSTE"
+		var cd := float(p.cds[i])
+		var ready := cd <= 0.0 and float(p.flow) >= float(spec.cost)
+		var value := "BEREIT" if ready else ("%.1fs" % cd if cd > 0.0 else "%d FLOW" % int(spec.cost))
+		if ready and i == 1:
+			value = "%d FLOW" % int(spec.cost)
+		var tint_b := accent if ready else MUTED.darkened(0.15)
+		if cd > 0.0:
+			tint_b = MUTED.darkened(0.25)
+		var fill_ratio := 1.0 if cd <= 0.0 else clampf(1.0 - cd / maxf(float(spec.cooldown), 0.01), 0.0, 1.0)
+		_draw_skill_card(bx0 + i * (cw + gap), card_y, cw, 74.0, str(i + 1), String(spec.name).to_upper(), value, tint_b, fill_ratio, i)
+	# Weapon
+	var weapon_title := "FÄUSTE"
 	var weapon_value := "BEREIT"
-	var weapon_tint := Color.WHITE
 	if String(p.weapon) != "" and int(p.weapon_uses) > 0:
 		var bow: Dictionary = Roster.WEAPONS[p.weapon]
-		weapon_title = "E  " + String(bow.short).to_upper()
+		weapon_title = String(bow.short).to_upper()
 		weapon_value = "%d/%d" % [int(p.weapon_uses), int(bow.durability)]
 		if String(p.weapon) == "sign":
-			weapon_value += "  G"
-	_draw_skill_button(bx0 + 3 * (bw + gap), by0, bw, 44.0, "E", weapon_title.substr(3), weapon_value, weapon_tint, 1.0)
+			weapon_value += " · G"
+	_draw_skill_card(bx0 + 3 * (cw + gap), card_y, cw, 74.0, "E", weapon_title, weapon_value, Color.WHITE, 1.0, 3)
+	# Overdrive
 	var od: Dictionary = info.overdrive
-	var od_value := "BEREIT" if int(p.od_charge) >= 100 or float(p.od_ticks) > 0.0 else "%d%%" % int(p.od_charge)
+	var od_value := "BEREIT"
+	var od_tint := MUTED.darkened(0.15)
+	var od_ready := int(p.od_charge) >= 100 or float(p.od_ticks) > 0.0
 	if float(p.od_ticks) > 0.0:
 		od_value = "%.1fs" % float(p.od_ticks)
 		if String(od.finisher) == "Silent Frame":
 			od_value = "FINISHER!" if bool(p.parry_ready) else "TREFFER NÖTIG"
-	var od_tint := GOLD if (int(p.od_charge) >= 100 or float(p.od_ticks) > 0.0) else MUTED
-	_draw_skill_button(bx0 + 4 * (bw + gap), by0, bw, 44.0, "P", String(od.name).to_upper(), od_value, od_tint, 1.0 if int(p.od_charge) >= 100 or float(p.od_ticks) > 0.0 else float(p.od_charge) / 100.0)
+	elif int(p.od_charge) >= 100:
+		od_value = "BEREIT"
+	else:
+		od_value = "%d%% CHARGE" % int(p.od_charge)
+	if od_ready:
+		od_tint = GOLD
+	_draw_skill_card(bx0 + 4 * (cw + gap), card_y, cw, 74.0, "P", String(od.name).to_upper(), od_value, od_tint, 1.0 if od_ready else float(p.od_charge) / 100.0, 4)
 	# Buff-Zeilen links über der Skill-Leiste
 	var buff_lines: Array = []
 	for buff_key in ["adrenalin", "ghost", "iron", "magnet"]:
 		if float(p.buffs.get(buff_key, 0.0)) > 0.0:
 			buff_lines.append(["%s %.0fs" % [String(Roster.BUFFS[buff_key].name).to_upper(), ceilf(float(p.buffs[buff_key]))], royale.buff_color(buff_key)])
 	for i in range(buff_lines.size()):
-		caption(bx0, by0 - 10.0 - i * 15.0, buff_lines[i][0], 10, buff_lines[i][1])
-	# ================= UNTEN RECHTS: Kompakte Minimap
-	var map_size := 112.0
-	var map_x := right - map_size
-	var map_y := floor_y - map_size - 14.0
-	plate(map_x - 8.0, map_y - 8.0, map_size + 16.0, map_size + 16.0, INK, accent)
-	draw_rect(Rect2(map_x, map_y, map_size, map_size), Color("#142033"))
+		caption(bx0, card_y - 14.0 - i * 15.0, String(buff_lines[i][0]), 10, buff_lines[i][1])
+	# ================= UNTEN RECHTS: Runde Minimap
+	var map_c := Vector2(size.x - 86.0, size.y - 90.0)
+	var map_r := 58.0
+	caption(size.x - 244.0, map_c.y - map_r - 10.0, "WASD · RMB: KAMERA · [TAB]: MENÜ", 8, MUTED, 228.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	draw_circle(map_c, map_r + 6.0, Color(0.03, 0.07, 0.11, 0.80))
+	draw_arc(map_c, map_r + 6.0, 0.0, TAU, 48, Color(0.35, 0.86, 0.95, 0.65), 1.5, true)
+	draw_circle(map_c, map_r, Color("#102334"))
+	# Kompass-Marken
+	for i in range(8):
+		var ca := TAU * float(i) / 8.0
+		var p0 := map_c + Vector2(cos(ca), sin(ca)) * (map_r - (8.0 if i % 2 == 0 else 4.0))
+		var p1 := map_c + Vector2(cos(ca), sin(ca)) * map_r
+		draw_line(p0, p1, Color(0.35, 0.86, 0.95, 0.45), 1.0)
+	draw_arc(map_c, map_r, 0.0, TAU, 48, Color(0.35, 0.86, 0.95, 0.85), 1.8, true)
 	var to_map := func(pos: Vector3) -> Vector2:
-		return Vector2(map_x + (float(pos.x) + 22.0) / 44.0 * map_size, map_y + (float(pos.z) + 22.0) / 44.0 * map_size)
-	draw_arc(to_map.call(Vector3.ZERO), royale.storm_radius / 44.0 * map_size, 0.0, TAU, 40, PINK, 1.5)
+		var v := Vector2(float(pos.x), float(pos.z)) / 22.0 * map_r
+		if v.length() > map_r:
+			v = v.normalized() * map_r
+		return map_c + v
+	var storm_r: float = clampf(royale.storm_radius / 22.0, 0.0, 1.0) * map_r
+	draw_arc(map_c, storm_r, 0.0, TAU, 44, PINK, 1.5, true)
 	for key in Roster.WEAPON_ORDER:
 		var wentry: Dictionary = royale.weapons[key]
 		if bool(wentry.available):
@@ -196,15 +261,17 @@ func _draw() -> void:
 	for f in royale.fighters:
 		if bool(f.eliminated):
 			continue
-		var point: Vector2 = to_map.call(f.pos)
+		var pt: Vector2 = to_map.call(f.pos)
 		var tint3 := teal_of(f) if int(f.team) == int(p.team) else team_color(int(f.team))
 		if bool(f.downed):
-			draw_arc(point, 3.6, 0.0, TAU, 10, tint3, 1.5)
+			draw_arc(pt, 3.8, 0.0, TAU, 10, tint3, 1.5)
+		elif bool(f.is_player):
+			draw_circle(pt, 4.2, Color("#eafcff"))
+			draw_arc(pt, 5.6, 0.0, TAU, 12, TEAL, 1.2)
 		else:
-			draw_circle(point, 3.6 if f.is_player else 2.6, tint3)
+			draw_circle(pt, 2.8, tint3)
 		if bool(f.bounty):
-			draw_arc(point, 5.8, 0.0, TAU, 12, GOLD, 1.5)
-	caption(map_x - 2.0, map_y - 10.0, "WASD · RMB · Tab Menü", 8, MUTED)
+			draw_arc(pt, 6.4, 0.0, TAU, 12, GOLD, 1.5)
 	# ================= Namens-/HP-Marker über den Kämpfern
 	for f in royale.fighters:
 		if bool(f.eliminated):
@@ -223,9 +290,9 @@ func _draw() -> void:
 			caption(screen.x + 28.0, screen.y + 1.0, "BOUNTY", 9, GOLD)
 	# ================= Hinweis-/Meldungstext
 	if not royale.notice.is_empty() and float(royale.notice_timer) > 0.0:
-		var nw := 300.0
-		plate(size.x * 0.5 - nw * 0.5, 96.0, nw, 28.0, INK_SOFT, PINK)
-		caption(size.x * 0.5 - nw * 0.5 + 16.0, 115.0, royale.notice, 12)
+		var nw := 320.0
+		plate(size.x * 0.5 - nw * 0.5, 92.0, nw, 28.0, INK_SOFT, PINK, 10.0)
+		caption(size.x * 0.5 - nw * 0.5 + 18.0, 111.0, royale.notice, 12, Color.WHITE, nw - 36.0, HORIZONTAL_ALIGNMENT_CENTER)
 	# ================= Anime-Cut-in (Overdrive / Finisher)
 	if royale.cutin_timer > 0.0:
 		var total := 1.25
@@ -258,7 +325,7 @@ func _draw() -> void:
 		var tint5 := GOLD if won else PINK
 		var px := size.x * 0.5 - 310.0
 		var py := size.y * 0.5 - 108.0
-		plate(px, py, 620.0, 216.0, INK, tint5)
+		plate(px, py, 620.0, 216.0, INK, tint5, 14.0)
 		draw_rect(Rect2(px + 12.0, py + 14.0, 6.0, 188.0), tint5)
 		var ebust: Texture2D = PORTRAITS.get(String(royale.player_char), null)
 		if ebust != null:
@@ -277,15 +344,54 @@ func _draw() -> void:
 			caption(tx, py + 148.0, "Profil: %d Siege / %d Matches / %d K.O.s" % [int(royale.profile.data.wins), int(royale.profile.data.matches), int(royale.profile.data.kos)], 9, MUTED)
 		caption(tx, py + 186.0, "R = Neustart · Tab = Menü · Esc = Hauptmenü", 10, TEAL)
 
-func _draw_skill_button(x: float, y: float, w: float, h: float, key: String, title: String, value: String, tint: Color, fill_ratio: float) -> void:
-	plate(x, y, w, h, INK, tint)
-	# Kooldown-/Ladefüllung als dunkler Schleier von links
+func _draw_skill_card(x: float, y: float, w: float, h: float, key: String, title: String, value: String, tint: Color, fill_ratio: float, icon_kind: int) -> void:
+	plate(x, y, w, h, INK, Color(tint.r, tint.g, tint.b, 0.85), 9.0)
+	# Icon-Fläche
+	draw_rect(Rect2(x + 10.0, y + 8.0, w - 20.0, h - 30.0), Color(tint.r * 0.18 + 0.02, tint.g * 0.18 + 0.03, tint.b * 0.18 + 0.05, 0.9))
+	_draw_skill_icon(x + w * 0.5, y + 8.0 + (h - 30.0) * 0.5, icon_kind, tint)
 	if fill_ratio < 0.999:
-		var wfill := (w - 12.0) * (1.0 - clampf(fill_ratio, 0.0, 1.0))
-		draw_rect(Rect2(x + 6.0, y + 3.0, wfill, h - 6.0), Color(0, 0, 0, 0.42))
-	# Tasten-Badge
-	draw_rect(Rect2(x + 12.0, y + 9.0, 22.0, 22.0), Color(tint.r, tint.g, tint.b, 0.20))
-	draw_rect(Rect2(x + 12.0, y + 9.0, 22.0, 22.0), Color(tint.r, tint.g, tint.b, 0.8), false, 1.0)
-	caption(x + 18.0 + (0.0 if key.length() == 1 else -1.0), y + 25.0, key, 13, tint)
-	caption(x + 40.0, y + 18.0, title.substr(0, 12), 8, MUTED)
-	caption(x + 40.0, y + 35.0, value, 12, tint)
+		var overlay_h := (h - 30.0) * (1.0 - clampf(fill_ratio, 0.0, 1.0))
+		draw_rect(Rect2(x + 10.0, y + 8.0 + (h - 30.0 - overlay_h), w - 20.0, overlay_h), Color(0.0, 0.0, 0.0, 0.45))
+	# Status unten im Card
+	caption(x, y + h - 8.0, value, 9, tint, w, HORIZONTAL_ALIGNMENT_CENTER)
+	# Tasten-Badge oben auf der Karte
+	var kb := 22.0
+	var kx := x + w * 0.5 - kb * 0.5
+	var ky := y - 10.0
+	draw_colored_polygon(_quad(kx, ky, kb, kb, 4.0), Color(0.03, 0.06, 0.10, 0.96))
+	draw_polyline(PackedVector2Array([Vector2(kx + 4.0, ky), Vector2(kx + kb, ky), Vector2(kx + kb - 4.0, ky + kb), Vector2(kx, ky + kb), Vector2(kx + 4.0, ky)]), Color(tint.r, tint.g, tint.b, 0.9), 1.4, true)
+	caption(kx, ky + 16.0, key, 12, Color.WHITE, kb, HORIZONTAL_ALIGNMENT_CENTER)
+	# Name unter der Karte
+	var title_text := title.substr(0, 18)
+	var title_size := 9 if title.length() <= 13 else 8
+	caption(x - 12.0, y + h + 16.0, title_text, title_size, Color(1, 1, 1, 0.92), w + 24.0, HORIZONTAL_ALIGNMENT_CENTER)
+
+func _draw_skill_icon(cx: float, cy: float, kind: int, tint: Color) -> void:
+	var c := Color(tint.r, tint.g, tint.b, 0.95)
+	var hi := Color(1, 1, 1, 0.9)
+	match kind:
+		0:
+			# Slipstream: zwei Schwungbögen
+			draw_arc(Vector2(cx - 4.0, cy), 15.0, -1.1, 1.0, 14, c, 3.0, true)
+			draw_arc(Vector2(cx + 7.0, cy), 12.0, -1.0, 1.1, 12, hi, 2.0, true)
+		1:
+			# Volt Upper: Aufwärts-Chevrons + Funke
+			for k in range(2):
+				var oy := 6.0 - float(k) * 9.0
+				draw_polyline(PackedVector2Array([Vector2(cx - 12.0, cy + oy), Vector2(cx, cy + oy - 9.0), Vector2(cx + 12.0, cy + oy)]), c if k == 0 else hi, 3.0, true)
+			draw_circle(Vector2(cx, cy - 12.0), 2.6, hi)
+		2:
+			# Corner Rush: drei Pfeilspitzen
+			for k in range(3):
+				var ox := -11.0 + float(k) * 9.0
+				draw_polyline(PackedVector2Array([Vector2(cx + ox - 3.0, cy - 10.0), Vector2(cx + ox + 6.0, cy), Vector2(cx + ox - 3.0, cy + 10.0)]), c if k % 2 == 0 else hi, 2.6, true)
+		3:
+			# Waffe: Faust / Kreis
+			draw_arc(Vector2(cx, cy), 13.0, 0.0, TAU, 20, c, 3.0, true)
+			draw_line(Vector2(cx - 7.0, cy - 2.0), Vector2(cx + 7.0, cy - 2.0), hi, 2.2)
+			draw_line(Vector2(cx - 5.0, cy + 4.0), Vector2(cx + 5.0, cy + 4.0), c, 2.2)
+		_:
+			# Overdrive: Tacho-Bogen
+			draw_arc(Vector2(cx, cy + 4.0), 14.0, PI, TAU, 20, c, 3.2, true)
+			draw_line(Vector2(cx, cy + 4.0), Vector2(cx + 9.0, cy - 7.0), hi, 2.4)
+			draw_circle(Vector2(cx, cy + 4.0), 2.6, hi)

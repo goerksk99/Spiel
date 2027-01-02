@@ -80,10 +80,10 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	var env := Environment.new()
 	# Nachthimmel mit Verlauf
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color("#13204b")
-	sky_mat.sky_horizon_color = Color("#f08f7e")
-	sky_mat.ground_bottom_color = Color("#0d1018")
-	sky_mat.ground_horizon_color = Color("#8a5872")
+	sky_mat.sky_top_color = Color("#1b2a54")
+	sky_mat.sky_horizon_color = Color("#ffb47a")
+	sky_mat.ground_bottom_color = Color("#141018")
+	sky_mat.ground_horizon_color = Color("#b0708a")
 	sky_mat.sun_angle_max = 2.0
 	sky_mat.sun_curve = 0.2
 	var sky := Sky.new()
@@ -91,8 +91,8 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#a892c8")
-	env.ambient_light_energy = 0.32
+	env.ambient_light_color = Color("#c2a6c0")
+	env.ambient_light_energy = 0.33
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 0.9
 	env.adjustment_enabled = true
@@ -131,9 +131,9 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	# Mond-Key-Licht mit echten Schatten
 	var key := DirectionalLight3D.new()
 	key.name = "MoonKey"
-	key.rotation_degrees = Vector3(-48.0, 140.0, 0.0)
-	key.light_color = Color("#ffe2c2")
-	key.light_energy = 1.5
+	key.rotation_degrees = Vector3(-38.0, 130.0, 0.0)
+	key.light_color = Color("#ffd7a6")
+	key.light_energy = 1.6
 	key.shadow_enabled = true
 	key.shadow_blur = 1.4
 	key.directional_shadow_max_distance = 55.0
@@ -143,7 +143,7 @@ static func add_environment(parent: Node3D) -> WorldEnvironment:
 	fill.name = "TorchFill"
 	fill.rotation_degrees = Vector3(-30.0, -40.0, 0.0)
 	fill.light_color = Color("#8fc6ff")
-	fill.light_energy = 0.5
+	fill.light_energy = 0.42
 	fill.shadow_enabled = false
 	parent.add_child(fill)
 	return world_env

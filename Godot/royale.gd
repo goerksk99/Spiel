@@ -809,9 +809,9 @@ func make_tree(at: Vector3, s: float, variant: int) -> void:
 	var maples := ["MapleTree_1", "MapleTree_2", "MapleTree_3", "MapleTree_4", "MapleTree_5"]
 	var birches := ["BirchTree_1", "BirchTree_2", "BirchTree_3", "BirchTree_4", "BirchTree_5"]
 	var name: String = birches[variant % birches.size()]
-	if variant % 3 == 1:
+	if variant % 2 == 1:
 		name = maples[variant % maples.size()]
-	elif variant % 7 == 0:
+	elif variant % 5 == 0:
 		name = maples[(variant + 2) % maples.size()]
 	_place_nature(name, at, 5.6 * s, float(variant) * 1.37)
 
@@ -837,6 +837,46 @@ func make_rock(at: Vector3, s: float, variant: int) -> void:
 func make_bush(at: Vector3, s: float, variant: int) -> void:
 	var names := ["Bush", "Bush_Flowers", "Bush_Large", "Bush_Large_Flowers", "Bush_Small", "Bush_Small_Flowers"]
 	_place_nature(names[variant % names.size()], at, 1.5 * s, float(variant) * 1.9)
+
+func make_ring_fence() -> void:
+	# Holzpflöcke mit Seilen rund um die Kampfbühne (wie im Referenzbild)
+	var post_col := Color("#7a5236")
+	var post_dark := Color("#5a3a26")
+	var rope_col := Color("#c9a06a")
+	var n := 16
+	var radius := 7.02
+	for i in range(n):
+		var a := TAU * float(i) / float(n)
+		var px := cos(a) * radius
+		var pz := sin(a) * radius
+		box(self, Vector3(px, 0.52, pz), Vector3(0.15, 1.04, 0.15), post_col)
+		box(self, Vector3(px, 0.16, pz), Vector3(0.22, 0.14, 0.22), post_dark)
+		box(self, Vector3(px, 1.08, pz), Vector3(0.22, 0.07, 0.22), post_dark)
+		box(self, Vector3(px, 1.14, pz), Vector3(0.12, 0.06, 0.12), Color("#d9b26a"))
+	# Seile zwischen den Pfosten
+	for i in range(n):
+		var a0 := TAU * float(i) / float(n)
+		var a1 := TAU * float(i + 1) / float(n)
+		var mid := (a0 + a1) * 0.5
+		var chord := 2.0 * radius * sin(PI / float(n)) * 1.02
+		var mr := radius * cos(PI / float(n))
+		for h in [0.84, 0.58]:
+			var rope := box(self, Vector3(cos(mid) * mr, float(h), sin(mid) * mr), Vector3(chord, 0.035, 0.035), rope_col)
+			rope.rotation.y = -mid - PI / 2.0
+			rope.material_override = Fx.toon_material(rope_col, 0.0, 0.2, Color("#ffe0a8"), false)
+
+func make_stage_steps() -> void:
+	# Flache Steinstufen auf der Südseite der Bühne
+	var cols := [Color("#8a8792"), Color("#7b7884"), Color("#98949c")]
+	for row in range(3):
+		var radius := 7.42 + float(row) * 0.46
+		var h := 0.16 - float(row) * 0.045
+		var blocks := 9
+		for i in range(blocks):
+			var a := 0.95 + (2.19 - 0.95) * (float(i) + 0.5) / float(blocks)
+			var w := radius * 1.24 / float(blocks) * 1.02
+			var step := box(self, Vector3(cos(a) * radius, h * 0.5, sin(a) * radius), Vector3(w, h, 0.46), cols[(i + row) % 3])
+			step.rotation.y = -a - PI / 2.0
 
 func make_mountains() -> void:
 	# Weiche, organische Gebirgs-Silhouette (überlappende Felsmassive statt spitzer Pyramiden)
@@ -1092,6 +1132,9 @@ func build_arena() -> void:
 		curb.rotation.y = -a - PI / 2.0
 		if i % 5 == 0:
 			box(self, Vector3(cos(a) * 6.3, 0.1, sin(a) * 6.3), Vector3(0.5, 0.04, 0.18), Color("#5f9f6b")).rotation.y = -a - PI / 2.0
+	# Seilzaun & Steinstufen um die Bühne
+	make_ring_fence()
+	make_stage_steps()
 	# Zarter Lichtschimmer über der Lichtung
 	glow_sprite(Vector3(0, 0.25, 0), Color(0.45, 0.95, 0.75, 0.08), 20.0)
 	# --- Grenzsteine um die Kampfzone (Radius ~20.75), Lücke im Norden für das Tor
@@ -2406,9 +2449,11 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			slowmo_timer = maxf(slowmo_timer, 0.55)
 	if kind == "chain_pull":
 		Fx.beam(self, Vector3(float(attacker.pos.x), 1.2, float(attacker.pos.z)), Vector3(float(target.pos.x), 1.1, float(target.pos.z)), Color(attacker.color), 0.055, 0.24)
-	if int(target.hp) > 0 and (heavy or actual >= 80):
-		var words := ["BAM!", "POW!", "CRACK!", "SLAM!", "ZAP!", "WHAM!"]
-		_spawn_popup(target.pos, String(words[rng.randi() % words.size()]), Color("#ffd577") if not heavy else Color("#ff668a"))
+	if int(target.hp) > 0:
+		var dmg_text := "%d" % actual
+		if heavy or is_finisher:
+			dmg_text += "\nCRITICAL!"
+		_spawn_popup(target.pos, dmg_text, Color("#ffd24a") if (heavy or is_finisher) else Color("#fff3d0"))
 	if int(target.hp) <= 0:
 		_down_fighter(target, attacker, "KO")
 
@@ -2633,7 +2678,8 @@ func _burst(pos: Vector3, color: Color, count := 12, speed := 6.0, lifetime := 0
 func _spawn_popup(pos: Vector3, text: String, tint: Color) -> void:
 	var label := Label3D.new()
 	label.text = text
-	label.font_size = 76
+	label.font_size = 68
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.pixel_size = 0.008
 	label.modulate = tint
 	label.outline_size = 20
