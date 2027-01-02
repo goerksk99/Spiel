@@ -413,6 +413,103 @@ func run() -> void:
 	r.net_mode = ""
 	r.net_controlled.clear()
 	r.remote_inputs.clear()
+	# 17) Arena-Brawler-Kampf: Wegschleudern, Landung, Verfolgung, String, Luftkombo, Aufladen
+	var duel := func(gap: float) -> Dictionary:
+		r.select_mode(0)
+		var other: Dictionary = r._nearest_enemy(r.player, 100.0)
+		isolate(r, [r.player, other])
+		r.player.pos = Vector3.ZERO
+		r.player.facing = Vector3(1, 0, 0)
+		other.pos = Vector3(gap, 0, 0)
+		other.ai.timer = 99.0
+		other.flow = 100.0
+		return other
+	foe = duel.call(1.3)
+	r.queue("heavy")
+	advance(r, 32)
+	check("knockback_flight", bool(foe.flung) and float(foe.height) > 0.2 and float(foe.pos.x) > 2.5 and float(r.player.chase_time) > 0.0)
+	var flow_before: float = r.player.flow
+	r.queue("dash")
+	advance(r, 1)
+	check("chase_teleport", r.player.move == "Vanish Strike" and float(r.player.pos.x) > float(foe.pos.x) and float(r.player.flow) < flow_before - 14.0)
+	advance(r, 110)
+	check("landing", float(foe.height) == 0.0 and not bool(foe.flung) and float(r.player.height) == 0.0)
+	# J J J J läuft als String durch und endet mit dem Schmetterschlag
+	foe = duel.call(1.3)
+	var seen := {}
+	for i in range(110):
+		if String(r.player.buffer) == "" and not seen.has("Smash"):
+			r.queue("light")
+		r.tick(Vector3.ZERO, 1.0 / 60.0)
+		seen[String(r.player.move)] = true
+	check("light_string", seen.has("Jab") and seen.has("Cross") and seen.has("Roundhouse") and seen.has("Smash") and int(r.player.damage_dealt) >= 190)
+	# Launcher, danach folgt der Angreifer in die Luft
+	foe = duel.call(1.3)
+	r.queue("launcher")
+	advance(r, 20)
+	r.queue("light")
+	var air_hit := false
+	for i in range(40):
+		r.tick(Vector3.ZERO, 1.0 / 60.0)
+		if int(foe.combo_hits) >= 2 and float(foe.height) > 0.5 and float(r.player.height) > 0.5:
+			air_hit = true
+	check("air_combo", air_hit)
+	# Energie-Sprint auf Distanz
+	foe = duel.call(6.0)
+	r.queue("light")
+	advance(r, 30)
+	check("homing_attack", float(foe.hp) < 1000.0 and float(r.player.pos.x) > 3.0)
+	# Wandeinschlag an der kreisrunden Arenagrenze
+	foe = duel.call(1.3)
+	r.player.pos = Vector3(15.5, 0, 0)
+	foe.pos = Vector3(16.8, 0, 0)
+	foe.stagger = 0.4      # bleibt stehen, statt Loot zu holen
+	r.storm_radius = 20.0
+	r.queue("heavy")
+	advance(r, 45)
+	check("wall_splat", float(foe.hp) <= 875.0 and Vector2(float(foe.pos.x), float(foe.pos.z)).length() <= 20.01)
+	# Aufladen + Snapshot überträgt Flughöhe
+	foe = duel.call(12.0)
+	r.player.flow = 10.0
+	foe.ai.timer = 99.0
+	for i in range(30):
+		r.tick(Vector3.ZERO, 1.0 / 60.0, false, true)
+	check("charge", bool(r.player.charging) and float(r.player.flow) > 20.0 and int(r.player.od_charge) >= 3)
+	r.player.height = 1.5
+	check("net_height", is_equal_approx(float(r._encode_snapshot()[17][0][51]), 1.5))
+	# Dash weicht einem aktiven Angriff aus
+	foe = duel.call(1.2)
+	foe.facing = Vector3(-1, 0, 0)
+	r.player.flow = 50.0
+	r._start_move(foe, "Heavy")
+	foe.frame = 15
+	r._start_move(r.player, "Dash")
+	r.player.dash_dir = Vector3(0, 0, 1)
+	advance(r, 3)
+	check("perfect_dodge", float(r.player.hp) == 1000.0 and float(r.player.flow) >= 62.0)
+	# Jinx' Finisher landet hinter dem Ziel und trifft
+	r.select_character(3)
+	foe = duel.call(2.0)
+	foe.facing = Vector3(-1, 0, 0)
+	r._start_move(r.player, "Broken Panel", Roster.CHARACTERS["Jinx"].overdrive)
+	advance(r, 20)
+	check("jinx_finisher_hits", float(foe.hp) <= 800.0)
+	# Kais Clips dürfen fremde Frisuren nicht verbiegen; kleine Figuren stehen auf dem Boden
+	var mora: Node3D = preload("res://vroid_character.gd").build("Mora", Color.RED)
+	r.add_child(mora)
+	var idle: Animation = mora.get_meta("vroid_anim_player").get_animation("Idle")
+	var hair_tracks := 0
+	var hip_y := 0.0
+	for i in range(idle.get_track_count()):
+		var bone := String(idle.track_get_path(i).get_concatenated_subnames())
+		if bone.begins_with("J_Sec_"):
+			hair_tracks += 1
+		if bone == "J_Bip_C_Hips" and idle.track_get_type(i) == Animation.TYPE_POSITION_3D:
+			hip_y = (idle.track_get_key_value(i, 0) as Vector3).y
+	check("no_foreign_hair", hair_tracks == 0)
+	check("feet_on_ground", hip_y > 0.8 and hip_y < 0.96)
+	mora.queue_free()
+	r.select_character(0)
 	var passed := 0
 	for v in results:
 		if v:

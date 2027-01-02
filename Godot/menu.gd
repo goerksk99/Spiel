@@ -168,6 +168,8 @@ func setting_value(row: int) -> bool:
 			return audio != null and bool(audio.sfx_enabled)
 		2:
 			return DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+		3:
+			return get_tree().root.msaa_3d != Viewport.MSAA_DISABLED
 	return false
 
 func toggle_setting(row: int) -> void:
@@ -182,7 +184,10 @@ func toggle_setting(row: int) -> void:
 			if DisplayServer.get_name() != "headless":
 				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
-		3:
+		3:      # gilt bis zum Beenden; AUS hilft schwächeren Grafikkarten
+			var vp := get_tree().root
+			vp.msaa_3d = Viewport.MSAA_4X if vp.msaa_3d == Viewport.MSAA_DISABLED else Viewport.MSAA_DISABLED
+		4:
 			settings_open = false
 			help_open = true
 
@@ -254,7 +259,7 @@ func details_palette_rect() -> Rect2:
 	return Rect2(r.position.x + 14.0, r.position.y + 62.0, r.size.x - 28.0, 26.0)
 
 func settings_rect() -> Rect2:
-	return Rect2(size.x - 364.0, 108.0, 338.0, 272.0)
+	return Rect2(size.x - 364.0, 108.0, 338.0, 314.0)
 
 func settings_row_rect(row: int) -> Rect2:
 	var r := settings_rect()
@@ -336,7 +341,7 @@ func _gui_input(event: InputEvent) -> void:
 				if lobby_row_rect(row).has_point(pos):
 					hover_row = row
 		elif settings_open:
-			for row in range(4):
+			for row in range(5):
 				if settings_row_rect(row).has_point(pos):
 					hover_row = row
 		elif details_open and details_palette_rect().has_point(pos):
@@ -357,7 +362,7 @@ func _gui_input(event: InputEvent) -> void:
 			if not lobby_rect().has_point(pos2) and item_at(pos2) != 2:
 				lobby_open = false
 		if settings_open:
-			for row in range(4):
+			for row in range(5):
 				if settings_row_rect(row).has_point(pos2):
 					toggle_setting(row)
 					return
@@ -547,7 +552,7 @@ func _draw_badge() -> void:
 	var lv_w := text_w(lv_text, 14)
 	caption(tx, r.position.y + 40.0, lv_text, 14, GOLD)
 	caption(tx + lv_w + 2.0, r.position.y + 40.0, "  ·  %d SIEGE" % int(stats.wins), 14, TEXT)
-	caption(tx, r.position.y + 55.0, "%d Matches · %d K.O.s · %.0f%% Siegquote" % [int(stats.matches), int(stats.kos), profile.win_rate()], 9, MUTED)
+	caption(tx, r.position.y + 55.0, "%d Matches · %d K.O.s · %.0f%% Siege" % [int(stats.matches), int(stats.kos), profile.win_rate()], 9, MUTED)
 	# Host-Status / Fehlermeldung
 	var status := host_status
 	var status_col := CRIMSON
@@ -709,14 +714,14 @@ func _draw_settings() -> void:
 	draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), CYAN)
 	caption(r.position.x + 18.0, r.position.y + 28.0, "EINSTELLUNGEN", 15, TEXT)
 	caption(r.position.x, r.position.y + 28.0, "ESC", 9, MUTED, r.size.x - 16.0, HORIZONTAL_ALIGNMENT_RIGHT)
-	var labels := ["MUSIK", "SOUNDEFFEKTE", "VOLLBILD", "STEUERUNG / HILFE"]
-	for row in range(4):
+	var labels := ["MUSIK", "SOUNDEFFEKTE", "VOLLBILD", "KANTENGLÄTTUNG", "STEUERUNG / HILFE"]
+	for row in range(5):
 		var rr := settings_row_rect(row)
 		var hot: bool = hover_row == row
 		draw_rect(rr, Ui.a(PANEL_HI if hot else Color("#10141D"), 0.94))
 		draw_rect(rr, CYAN_HI if hot else BORDER, false, 1.0)
 		caption(rr.position.x + 12.0, rr.position.y + 23.0, String(labels[row]), 11, TEXT)
-		if row < 3:
+		if row < 4:
 			var on := setting_value(row)
 			var val := "AN" if on else "AUS"
 			# kleiner Schalter
@@ -744,7 +749,9 @@ func _draw_help() -> void:
 	var sections := [
 		["BATTLE ROYALE", [
 			"WASD kamera-relativ · RMB+Ziehen Kamera · Rad Zoom · Shift Dash",
-			"J / K / I Angriffe · 1 / 2 / 3 Specials · L Block/Parry · T Relay",
+			"J J J J Schlagfolge · K Heavy · I Launcher, danach J Luftkombo · 1 / 2 / 3 Specials",
+			"Shift nach Wegschleudern = Verfolgen · J/K auf Distanz = Sprintangriff · C halten = Aufladen",
+			"Q Ziel wechseln · F Zielerfassung an/aus · L Block/Parry · T Relay",
 			"E Aufheben · G Wurf · P Overdrive · Tab Menü · R Neustart · Esc Hauptmenü"
 		]],
 		["COMBAT LAB", [

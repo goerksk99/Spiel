@@ -28,25 +28,29 @@ static func attach(wrapper: Node3D, owner_model: Node3D, player: AnimationPlayer
 	tree.anim_player = tree.get_path_to(player)
 	tree.active = true
 	wrapper.set_meta("anim_tree", tree)
+	wrapper.set_meta("anim_states", states)
 	wrapper.set_meta("anim_state", "")
 	wrapper.set_meta("anim_started", false)
 	return tree
 
-static func _fsm_state(state: String) -> String:
+static func _fsm_state(state: String, known: Array = []) -> String:
 	match state:
 		"run":
 			return "walk"
 		"down":
 			return "downed"
+		"stance", "charge", "launched":
+			if not known.is_empty() and not known.has(state):
+				return {"stance": "idle", "charge": "block", "launched": "hit"}[state]
 	if state.begins_with("move:"):
 		var mv := state.substr(5)
 		if mv in ["Cross", "Slipstream", "Relay Strike", "False Start"]:
 			return "cross"
-		if mv in ["Comet Step", "Rising Heel", "Wrong Way", "Fault Line", "Weapon Light"]:
+		if mv in ["Comet Step", "Rising Heel", "Wrong Way", "Fault Line", "Weapon Light", "Roundhouse", "Vanish Strike"]:
 			return "kick"
 		if mv in ["Sign Throw", "Chain Snare", "Concrete Embrace"]:
 			return "throw"
-		if mv in ["Heavy", "Weapon Heavy", "Weapon Break", "Redline Finish", "Iron Cathedral", "Falling Constellation", "Anchor Drop", "Corner Rush", "Orbit Break"]:
+		if mv in ["Heavy", "Smash", "Weapon Heavy", "Weapon Break", "Redline Finish", "Iron Cathedral", "Falling Constellation", "Anchor Drop", "Corner Rush", "Orbit Break"]:
 			return "heavy"
 		return "jab"
 	return state
@@ -55,7 +59,7 @@ static func play(wrapper: Node3D, raw_state: String, restart := false) -> void:
 	var tree: AnimationTree = wrapper.get_meta("anim_tree", null) if wrapper.has_meta("anim_tree") else null
 	if tree == null:
 		return
-	var state := _fsm_state(raw_state)
+	var state := _fsm_state(raw_state, wrapper.get_meta("anim_states", []))
 	var prev := String(wrapper.get_meta("anim_state", ""))
 	var playback: AnimationNodeStateMachinePlayback = tree.get("parameters/playback")
 	if not bool(wrapper.get_meta("anim_started", false)):

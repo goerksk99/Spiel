@@ -25,12 +25,13 @@ const PORTRAITS := {
 	"Ren": preload("res://art/portraits/ren_bust.png")
 }
 var royale
-var face := SystemFont.new()
+var face: Font = preload("res://art/fonts/RussoOne-Regular.ttf")
+var face_slant: Font = preload("res://ui_font.tres")
+# Kopfausschnitt innerhalb der 512er-Bustporträts
+const HEAD := Rect2(161, 27, 190, 190)
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	face.font_names = PackedStringArray(["DejaVu Sans"])
-	face.font_weight = 700
 
 func caption(x: float, y: float, value: String, height: int, tint := TEXT, width := -1.0, align := HORIZONTAL_ALIGNMENT_LEFT) -> void:
 	draw_string(face, Vector2(x, y), value, align, width, height, tint)
@@ -85,6 +86,9 @@ func teal_of(f: Dictionary) -> Color:
 func _draw() -> void:
 	if not royale or not royale.is_node_ready() or royale.player.is_empty():
 		return
+	if royale.cinematic_timer > 0.0:      # Nahaufnahme: nur Kinobalken und Schriftzug
+		_draw_cutin()
+		return
 	var right := size.x - 22.0
 	var floor_y := size.y - 18.0
 	var p: Dictionary = royale.player
@@ -100,9 +104,16 @@ func _draw() -> void:
 	diamond(dc.x, dc.y, 49.0, Color("#10283c"), Color(1, 1, 1, 0.18), 1.0)
 	var bust: Texture2D = PORTRAITS.get(String(p.char), null)
 	if bust != null:
-		var tw := float(bust.get_width())
-		var th := float(bust.get_height())
-		draw_texture_rect_region(bust, Rect2(dc.x - 25.0, dc.y - 31.0, 50.0, 60.0), Rect2(0, th * 0.02, tw, minf(th, tw * 60.0 / 50.0)), Color(1, 1, 1, 1))
+		# Gesicht füllt die Raute
+		var rad := 49.0
+		var pts := PackedVector2Array([Vector2(0, -rad), Vector2(rad, 0), Vector2(0, rad), Vector2(-rad, 0)])
+		var uvs := PackedVector2Array()
+		var poly := PackedVector2Array()
+		for pt0 in pts:
+			poly.append(dc + pt0)
+			uvs.append((HEAD.position + HEAD.size * (pt0 / (rad * 2.0) + Vector2(0.5, 0.5))) / Vector2(bust.get_size()))
+		draw_colored_polygon(poly, Color(Color(info.color).darkened(0.55), 1.0))
+		draw_colored_polygon(poly, Color.WHITE, uvs, bust)
 	draw_polyline(PackedVector2Array([Vector2(dc.x, dc.y - 56.0), Vector2(dc.x + 56.0, dc.y), Vector2(dc.x, dc.y + 56.0), Vector2(dc.x - 56.0, dc.y), Vector2(dc.x, dc.y - 56.0)]), Color(0.122, 0.651, 0.722, 0.9), 2.4, true)
 	# Namensplatte
 	solid_panel(128.0, 18.0, 252.0, 100.0, Color(0.122, 0.651, 0.722, 0.85))
@@ -145,25 +156,19 @@ func _draw() -> void:
 				caption(246.0, y2 + 11.0, "%d" % int(ceilf(float(m.hp))), 9, tint2)
 	# ================= OBEN MITTE: Ribbon-Header + Storm-Panel
 	var cx := size.x * 0.5
-	var ribbon := PackedVector2Array([Vector2(cx - 196.0, 18.0), Vector2(cx - 176.0, 8.0), Vector2(cx + 176.0, 8.0), Vector2(cx + 196.0, 18.0), Vector2(cx + 166.0, 48.0), Vector2(cx - 166.0, 48.0)])
-	draw_colored_polygon(PackedVector2Array([Vector2(ribbon[0].x + 4, ribbon[0].y + 4), Vector2(ribbon[1].x + 4, ribbon[1].y + 4), Vector2(ribbon[2].x + 4, ribbon[2].y + 4), Vector2(ribbon[3].x + 4, ribbon[3].y + 4), Vector2(ribbon[4].x + 4, ribbon[4].y + 4), Vector2(ribbon[5].x + 4, ribbon[5].y + 4)]), Color(0, 0, 0, 0.30))
-	draw_colored_polygon(ribbon, Color(0.04, 0.11, 0.17, 0.94))
-	var ribbon_closed := PackedVector2Array([ribbon[0], ribbon[1], ribbon[2], ribbon[3], ribbon[4], ribbon[5], ribbon[0]])
-	draw_polyline(ribbon_closed, Color(0.122, 0.651, 0.722, 0.95), 2.0, true)
-	draw_line(Vector2(cx - 150.0, 10.0), Vector2(cx - 60.0, 10.0), Color(0.122, 0.651, 0.722, 0.9), 2.0)
-	draw_line(Vector2(cx + 60.0, 10.0), Vector2(cx + 150.0, 10.0), Color(0.122, 0.651, 0.722, 0.9), 2.0)
-	caption(cx - 150.0, 37.0, "KUROGANE GROVE", 22, TEXT, 300.0, HORIZONTAL_ALIGNMENT_CENTER)
-	# Storm-Panel
-	solid_panel(cx - 190.0, 52.0, 380.0, 24.0, Color(0.122, 0.651, 0.722, 0.75), INK_SOFT, 12.0)
-	caption(cx - 160.0, 68.0, royale.storm_status_text().to_upper(), 11, TEXT, 320.0, HORIZONTAL_ALIGNMENT_CENTER)
-	# Teams-Zeile
-	draw_line(Vector2(cx - 128.0, 85.0), Vector2(cx - 118.0, 85.0), Color(0.122, 0.651, 0.722, 0.5), 1.0)
-	draw_line(Vector2(cx + 118.0, 85.0), Vector2(cx + 128.0, 85.0), Color(0.122, 0.651, 0.722, 0.5), 1.0)
-	caption(cx - 110.0, 89.0, "TEAMS: %d  ·  KÄMPFER: %d/12" % [royale._alive_team_count(), royale.alive_fighter_count()], 10, MUTED, 220.0, HORIZONTAL_ALIGNMENT_CENTER)
+	solid_panel(cx - 150.0, 12.0, 300.0, 40.0, Color(0.122, 0.651, 0.722, 0.8), INK, 14.0)
+	caption(cx - 140.0, 29.0, royale.storm_status_text().to_upper(), 12, TEXT, 280.0, HORIZONTAL_ALIGNMENT_CENTER)
+	caption(cx - 140.0, 45.0, "TEAMS %d  ·  KÄMPFER %d/12" % [royale._alive_team_count(), royale.alive_fighter_count()], 10, MUTED.lightened(0.25), 280.0, HORIZONTAL_ALIGNMENT_CENTER)
 	if float(p.hp) > 0.0 and Vector2(float(p.pos.x), float(p.pos.z)).length() > royale.storm_radius:
-		solid_panel(cx + 196.0, 52.0, 96.0, 24.0, PINK, INK_SOFT, 8.0)
-		caption(cx + 204.0, 68.0, "IM STORM!", 11, PINK)
-	# ================= OBEN RECHTS: Kompakter Kill-/Parry-Feed als Chips
+		solid_panel(cx - 48.0, 58.0, 96.0, 22.0, PINK, INK_SOFT, 8.0)
+		caption(cx - 48.0, 73.0, "IM STORM!", 11, PINK, 96.0, HORIZONTAL_ALIGNMENT_CENTER)
+	# ================= OBEN RECHTS: Erfasster Gegner (gespiegelte Statusplatte)
+	var feed_y := 20.0
+	var foe = royale.lock_target()
+	if foe != null:
+		feed_y = 92.0
+		_draw_target_panel(foe)
+	# ================= Darunter: Kompakter Kill-/Parry-Feed als Chips
 	var feed_count: int = royale.feed.size()
 	for i in range(feed_count):
 		var entry: Array = royale.feed[i]
@@ -171,16 +176,14 @@ func _draw() -> void:
 		var tint := Color(entry[2])
 		var ttl := float(entry[1])
 		var alpha := clampf(ttl / 0.9, 0.0, 1.0)
-		var fy := 20.0 + i * 23.0
+		var fy := feed_y + i * 23.0
 		solid_panel(right - 252.0, fy, 252.0, 20.0, Color(tint.r, tint.g, tint.b, 0.8 * alpha), Color(INK.r, INK.g, INK.b, 0.62 * alpha), 7.0)
 		draw_rect(Rect2(right - 240.0, fy + 3.0, 14.0, 14.0), Color(tint.r, tint.g, tint.b, 0.45 * alpha))
 		draw_rect(Rect2(right - 240.0, fy + 3.0, 14.0, 14.0), Color(tint.r, tint.g, tint.b, 0.95 * alpha), false, 1.0)
 		caption(right - 220.0, fy + 14.0, text.substr(0, 32), 9, Color(tint.r, tint.g, tint.b, alpha))
 	# ================= MITTE RECHTS: Combo
 	if royale.player_combo >= 2 and float(royale.player_combo_timer) > 0.0:
-		var cbx := size.x * 0.66
-		caption(cbx, 210.0, "%02d" % royale.player_combo, 46, GOLD)
-		caption(cbx + 70.0, 206.0, "HITS", 14, TEXT)
+		_draw_combo(royale.player_combo, clampf((float(royale.player_combo_timer) - 2.75) / 0.25, 0.0, 1.0))
 	# ================= UNTEN MITTE: Skill-Karten
 	var specs: Array = info.specials
 	var cw := 92.0
@@ -236,7 +239,7 @@ func _draw() -> void:
 	# ================= UNTEN RECHTS: Runde Minimap
 	var map_c := Vector2(size.x - 86.0, size.y - 90.0)
 	var map_r := 58.0
-	caption(size.x - 252.0, map_c.y - map_r - 10.0, "WASD · RMB · [TAB] Menü", 8, MUTED, 230.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	caption(size.x - 252.0, map_c.y - map_r - 10.0, "C Aufladen · Q Ziel · [TAB] Menü", 9, MUTED.lightened(0.2), 230.0, HORIZONTAL_ALIGNMENT_RIGHT)
 	draw_circle(map_c, map_r + 6.0, Color(0.03, 0.07, 0.11, 0.80))
 	draw_arc(map_c, map_r + 6.0, 0.0, TAU, 48, Color(0.122, 0.651, 0.722, 0.65), 1.5, true)
 	draw_circle(map_c, map_r, Color("#102334"))
@@ -279,9 +282,9 @@ func _draw() -> void:
 	# ================= Namens-/HP-Marker über den Kämpfern (mit Kollisions-Offset & Distanz-Fade)
 	var markers: Array = []
 	for f in royale.fighters:
-		if bool(f.eliminated):
-			continue
-		var world_anchor := Vector3(float(f.pos.x), 2.55 if not bool(f.downed) else 1.0, float(f.pos.z))
+		if bool(f.eliminated) or bool(f.is_player) or f == foe or royale.cinematic_timer > 0.0:
+			continue      # eigene Werte und erfasstes Ziel stehen oben groß
+		var world_anchor := Vector3(float(f.pos.x), 2.2 + float(f.height) if not bool(f.downed) else 1.0, float(f.pos.z))
 		if royale.camera.is_position_behind(world_anchor):
 			continue
 		var screen: Vector2 = royale.camera.unproject_position(world_anchor)
@@ -323,35 +326,15 @@ func _draw() -> void:
 			meter(pos.x - 24.0, pos.y, 48.0, 3.0, float(f2.hp) / 1000.0, Color(tint4.r, tint4.g, tint4.b, alpha_m))
 		if bool(f2.bounty):
 			caption(pos.x + 30.0, pos.y + 1.0, "BOUNTY", 8, Color(GOLD.r, GOLD.g, GOLD.b, alpha_m))
+	_draw_duel_prompts(p, foe)
 	# ================= Hinweis-/Meldungstext
 	if not royale.notice.is_empty() and float(royale.notice_timer) > 0.0:
 		var nw := 320.0
-		plate(size.x * 0.5 - nw * 0.5, 104.0, nw, 28.0, INK_SOFT, PINK, 10.0)
-		caption(size.x * 0.5 - nw * 0.5 + 18.0, 123.0, royale.notice, 12, TEXT, nw - 36.0, HORIZONTAL_ALIGNMENT_CENTER)
+		plate(size.x * 0.5 - nw * 0.5, 88.0, nw, 28.0, INK_SOFT, PINK, 10.0)
+		caption(size.x * 0.5 - nw * 0.5 + 18.0, 107.0, royale.notice, 12, TEXT, nw - 36.0, HORIZONTAL_ALIGNMENT_CENTER)
 	# ================= Anime-Cut-in (Overdrive / Finisher)
 	if royale.cutin_timer > 0.0:
-		var total := 1.25
-		var t := 1.0 - clampf(royale.cutin_timer / total, 0.0, 1.0)
-		var alpha2 := clampf(royale.cutin_timer / 0.25, 0.0, 1.0)
-		var slide := (1.0 - smoothstep(0.0, 0.14, t)) * -90.0 + smoothstep(0.86, 1.0, t) * 160.0
-		var band_y := size.y * 0.48 + slide * 0.12
-		var c: Color = royale.cutin_color
-		var left := -40.0 + slide
-		var rightp := size.x + 40.0 + slide
-		draw_colored_polygon(PackedVector2Array([Vector2(left, band_y), Vector2(rightp, band_y - 26), Vector2(rightp, band_y + 74), Vector2(left, band_y + 100)]), Color(0.04, 0.06, 0.11, 0.82 * alpha2))
-		draw_colored_polygon(PackedVector2Array([Vector2(left, band_y - 8), Vector2(rightp, band_y - 34), Vector2(rightp, band_y - 24), Vector2(left, band_y + 2)]), Color(c.r, c.g, c.b, 0.9 * alpha2))
-		draw_colored_polygon(PackedVector2Array([Vector2(left, band_y + 88), Vector2(rightp, band_y + 62), Vector2(rightp, band_y + 68), Vector2(left, band_y + 94)]), Color(c.r, c.g, c.b, 0.8 * alpha2))
-		for i in range(7):
-			var sx2 := left + 40.0 + i * 120.0
-			draw_colored_polygon(PackedVector2Array([Vector2(sx2, band_y + 2), Vector2(sx2 + 16, band_y + 2), Vector2(sx2 + 52, band_y + 74), Vector2(sx2 + 36, band_y + 74)]), Color(c.r, c.g, c.b, 0.10 * alpha2))
-		var cbust: Texture2D = PORTRAITS.get(String(royale.player_char), null)
-		if cbust != null:
-			var p_rect := Rect2(rightp - 200.0, band_y - 26.0, 156.0, 156.0)
-			draw_rect(Rect2(p_rect.position + Vector2(-7, 5), p_rect.size), Color(c.r, c.g, c.b, 0.30 * alpha2))
-			draw_texture_rect(cbust, p_rect, false, Color(1, 1, 1, alpha2))
-		caption(92.0 + slide, band_y + 42.0, royale.cutin_title, 46, Color(1, 1, 1, alpha2))
-		caption(98.0 + slide, band_y + 74.0, royale.cutin_sub, 21, Color(c.r, c.g, c.b, alpha2))
-		caption(rightp - 380.0, band_y + 40.0, "OVERDRIVE", 24, Color(c.r, c.g, c.b, alpha2 * 0.9))
+		_draw_cutin()
 	# ================= Endanzeige
 	if royale.match_over:
 		draw_rect(Rect2(0, 0, size.x, size.y), Color(0.04, 0.05, 0.10, 0.66))
@@ -365,7 +348,7 @@ func _draw() -> void:
 		var ebust: Texture2D = PORTRAITS.get(String(royale.player_char), null)
 		if ebust != null:
 			draw_rect(Rect2(px + 30.0, py + 40.0, 132.0, 132.0), Color(tint5.r * 0.22, tint5.g * 0.22, tint5.b * 0.28, 1.0))
-			draw_texture_rect(ebust, Rect2(px + 32.0, py + 42.0, 128.0, 128.0), false)
+			draw_texture_rect_region(ebust, Rect2(px + 32.0, py + 42.0, 128.0, 128.0), Rect2(120, 0, 272, 272))
 		var tx := px + 186.0
 		caption(tx, py + 50.0, title, 28, tint5)
 		caption(tx, py + 80.0, "Modus: %s   Platz: %d   K.O.s: %d" % [royale.mode_title(), royale.player_place if royale.player_place > 0 else 1, int(p.kills)], 12)
@@ -433,3 +416,68 @@ func _draw_skill_icon(cx: float, cy: float, kind: int, tint: Color) -> void:
 			draw_arc(Vector2(cx, cy + 4.0), 14.0, PI, TAU, 20, c, 3.2, true)
 			draw_line(Vector2(cx, cy + 4.0), Vector2(cx + 9.0, cy - 7.0), hi, 2.4)
 			draw_circle(Vector2(cx, cy + 4.0), 2.6, hi)
+
+func slant(x: float, y: float, value: String, height: int, tint: Color, width := -1.0, align := HORIZONTAL_ALIGNMENT_LEFT) -> void:
+	draw_string_outline(face_slant, Vector2(x, y), value, align, width, height, maxi(4, height / 6), Color(0.03, 0.03, 0.07, tint.a))
+	draw_string(face_slant, Vector2(x, y), value, align, width, height, tint)
+
+func _draw_target_panel(foe: Dictionary) -> void:
+	var tint := team_color(int(foe.team))
+	var x := size.x - 300.0
+	solid_panel(x, 18.0, 280.0, 60.0, Color(tint, 0.85), INK, -9.0)
+	caption(x + 14.0, 40.0, String(foe.label), 18, TEXT)
+	caption(x + 14.0, 40.0, String(Roster.CHARACTERS[String(foe.char)].title), 9, tint, 252.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	var hp := float(foe.hp) / 1000.0
+	skew_meter(x + 14.0, 47.0, 252.0, 11.0, hp, PINK if hp < 0.3 else tint)
+	skew_meter(x + 14.0, 63.0, 252.0, 4.0, float(foe.guard_meter) / 100.0, GOLD)
+
+func _draw_combo(hits: int, pop: float) -> void:
+	var x := size.x - 250.0
+	var y := size.y * 0.47
+	var tint := GOLD if hits < 6 else Color("#ff8a3c") if hits < 10 else Color("#ff4f6d")
+	slant(x, y, "%d" % hits, 64 + int(pop * 26.0), tint, 120.0, HORIZONTAL_ALIGNMENT_RIGHT)
+	slant(x + 128.0, y, "HITS", 24, TEXT)
+	meter(x + 130.0, y + 8.0, 70.0, 4.0, float(royale.player_combo_timer) / 3.0, tint)
+
+# Zielmarke am erfassten Gegner und Aufforderung zum Verfolgen
+func _draw_duel_prompts(p: Dictionary, foe) -> void:
+	if royale.cinematic_timer > 0.0 or royale.match_over:
+		return
+	if foe != null:
+		var anchor := Vector3(float(foe.node.position.x), float(foe.node.position.y) + 1.15, float(foe.node.position.z))
+		if not royale.camera.is_position_behind(anchor):
+			var at: Vector2 = royale.camera.unproject_position(anchor)
+			var spin := Time.get_ticks_msec() * 0.0012
+			for i in range(4):
+				var a0 := spin + TAU * float(i) / 4.0
+				draw_arc(at, 30.0, a0, a0 + 0.7, 8, Color(1, 1, 1, 0.55), 2.0, true)
+	if float(p.chase_time) > 0.0 and float(p.flow) >= royale.CHASE_COST:
+		var prey = royale._fighter_by_id(int(p.chase_id))
+		if prey is Dictionary and bool(prey.flung) and not bool(prey.eliminated):
+			var pos3: Vector3 = prey.node.position + Vector3.DOWN * 0.35      # unter den Füßen: Schadenszahl bleibt frei
+			if not royale.camera.is_position_behind(pos3):
+				var at2: Vector2 = royale.camera.unproject_position(pos3)
+				at2 = at2.clamp(Vector2(110, 130), size - Vector2(110, 190))
+				plate(at2.x - 88.0, at2.y - 16.0, 176.0, 26.0, INK, GOLD, 8.0)
+				caption(at2.x - 88.0, at2.y + 2.0, "SHIFT — VERFOLGEN!", 13, GOLD, 176.0, HORIZONTAL_ALIGNMENT_CENTER)
+	if bool(p.charging):
+		slant(size.x * 0.5 - 120.0, size.y - 156.0, "ENERGIE SAMMELN", 16, TEXT, 240.0, HORIZONTAL_ALIGNMENT_CENTER)
+
+# Overdrive/Finisher: Kinobalken und großer Schriftzug, die Figur bleibt frei sichtbar
+func _draw_cutin() -> void:
+	var total := 1.25
+	var t := 1.0 - clampf(royale.cutin_timer / total, 0.0, 1.0)
+	var alpha := clampf(royale.cutin_timer / 0.2, 0.0, 1.0)
+	var enter := smoothstep(0.0, 0.12, t)
+	var c: Color = Color(royale.cutin_color).lerp(Color.WHITE, 0.1)
+	var bar := 62.0 * enter * alpha
+	draw_rect(Rect2(0, 0, size.x, bar), Color(0.01, 0.01, 0.03, 1.0))
+	draw_rect(Rect2(0, size.y - bar, size.x, bar), Color(0.01, 0.01, 0.03, 1.0))
+	draw_rect(Rect2(0, bar, size.x, 3.0), Color(c, alpha))
+	draw_rect(Rect2(0, size.y - bar - 3.0, size.x, 3.0), Color(c, alpha))
+	var y := size.y - 118.0
+	var x := 46.0 - (1.0 - enter) * 420.0 + t * 22.0
+	var w := minf(size.x * 0.62, 640.0)
+	draw_colored_polygon(PackedVector2Array([Vector2(x - 120.0, y - 46.0), Vector2(x + w, y - 46.0), Vector2(x + w - 46.0, y + 22.0), Vector2(x - 120.0, y + 22.0)]), Color(c.darkened(0.35), 0.82 * alpha))
+	slant(x, y - 54.0, royale.cutin_title, 26, Color(1, 1, 1, alpha))
+	slant(x, y + 8.0, royale.cutin_sub, 48 if royale.cutin_sub.length() < 17 else 38, Color(1, 1, 1, alpha))

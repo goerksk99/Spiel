@@ -12,6 +12,7 @@ const ProfileScript = preload("res://profile.gd")
 const Fx = preload("res://fx.gd")
 const Rigged = preload("res://rigged_character.gd")
 const VroidChar = preload("res://vroid_character.gd")
+const BattleFx = preload("res://battle_fx.gd")
 
 enum Mode { SOLO, DUOS, TRIOS }
 const TEAM_SIZE := [1, 2, 3]
@@ -41,6 +42,10 @@ const MOVES := {
 	"Fault Line": [10, 3, 18, 85, 4],
 	"Bodyguard": [2, 0, 10, 0, 0],
 	"Relay Strike": [6, 3, 16, 70, 4],
+	"Roundhouse": [10, 4, 16, 60, 3],
+	"Smash": [13, 4, 22, 90, 5],
+	"Vanish Strike": [6, 4, 16, 75, 5],
+	"Homing": [20, 0, 3, 0, 0],
 	"Sign Throw": [10, 4, 18, 90, 4],
 	"Weapon Light": [10, 4, 17, 60, 2],
 	"Weapon Heavy": [24, 4, 29, 130, 4],
@@ -61,6 +66,21 @@ const FINISHERS := {
 	"Broken Panel": [10, 4, 24, 200, 4],
 	"Silent Frame": [8, 4, 24, 240, 4]
 }
+# Angriffs-String: J J J J (Jab → Cross → Rundkick → Schmetterschlag).
+# Nach einem Launcher (I) geht es mit J in der Luft weiter; der Schmetterschlag
+# beendet die Luftkombo mit einem Aufprall am Boden.
+const LIGHT_CHAIN := {"Jab": "Cross", "Cross": "Roundhouse", "Roundhouse": "Smash", "Launcher": "Cross"}
+# Nahkampf-Moves, die auf den letzten Metern an das Ziel heranziehen
+const MAGNET_MOVES := ["Jab", "Cross", "Roundhouse", "Smash", "Heavy", "Launcher", "Weapon Light", "Weapon Heavy", "Volt Upper", "Rising Heel"]
+const GRAVITY := 24.0
+const HOMING_RANGE := 7.5     # Energie-Sprint: J/K auf Distanz
+const HOMING_SPEED := 27.0
+const CHASE_COST := 15.0      # Vanish-Verfolgung nach Wegschleudern (Shift)
+const CHASE_LIMIT := 3        # pro Kombo
+const CHARGE_FLOW := 24.0     # Flow pro Sekunde beim Aufladen (C)
+const CHARGE_OVERDRIVE := 7.0
+const LOCK_RANGE := 11.0
+const POPUP_FONT = preload("res://ui_font.tres")
 const START_RADIUS := 20.0
 const ARENA_LIMIT := 20.0
 const LOOT_SPOTS := [
@@ -103,7 +123,6 @@ var player_combo := 0
 var player_combo_timer := 0.0
 var bounty_ring: MeshInstance3D
 var storm_ring: MeshInstance3D
-var flash: Node3D
 var flash_at := Vector3.ZERO
 var impact := 0.0
 var sim_tick := 0
@@ -136,6 +155,16 @@ var arena_flames: Array = []
 var arena_lights: Array = []
 var nature_cache: Dictionary = {}
 var slowmo_timer := 0.0
+var slow_accum := 0.0
+var anim_time := 0.0              # Uhr für Animationen (läuft in Zeitlupe langsamer)
+var punch := 0.0                  # Bildschirmwucht, nur bei Treffern mit Spielerbeteiligung
+var impact_frame := 0.0           # kurzer Schwarz-Weiß-Impact bei Finishern
+var screen_fx: ShaderMaterial = null
+var cinematic_timer := 0.0        # Nahaufnahme bei Overdrive/Finisher (pausiert offline das Match)
+var cinematic_total := 1.0
+var lock_on := true
+var lock_id := -1
+var cam_free_timer := 0.0         # nach Maus-Drehung kurz nicht automatisch nachführen
 # Hero-Spotlight fürs Hauptmenü: nur Arena + Kamera + ein großer Kämpfer,
 # keine Spiel-Logik/HUD/Physik (Showcase-Modus, vor add_child setzen).
 var showcase := false
@@ -158,13 +187,6 @@ func _ready() -> void:
 	Fx.add_environment(self)
 	build_arena()
 	build_loot()
-	flash = Node3D.new()
-	add_child(flash)
-	for index in range(8):
-		var angle := TAU * index / 8.0
-		var spark := box(flash, Vector3(cos(angle), sin(angle), 0.1) * 0.42, Vector3(0.4, 0.045, 0.045), Color("#ffd577"))
-		spark.rotation.z = angle
-		spark.material_override = Fx.toon_material(Color("#ffe08a"), 1.6, 0.0)
 	var ring := TorusMesh.new()
 	ring.inner_radius = 0.76
 	ring.outer_radius = 0.86
@@ -185,7 +207,7 @@ func _ready() -> void:
 	camera.make_current()
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
-	Fx.add_vignette(overlay, 0.58)
+	screen_fx = BattleFx.add_screen_fx(overlay)
 	speedlines = Fx.add_speedlines(overlay)
 	hud.royale = self
 	overlay.add_child(hud)
@@ -265,6 +287,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_G: cmd = "throw"
 			KEY_P: cmd = "overdrive"
 			KEY_T: cmd = "relay"
+			KEY_Q:
+				_cycle_lock()
+			KEY_F:
+				_toggle_lock()
 			KEY_TAB:
 				menu_bar.visible = not menu_bar.visible
 			KEY_ESCAPE:
@@ -286,6 +312,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_G: queue("throw")
 		KEY_P: queue("overdrive")
 		KEY_T: queue("relay")
+		KEY_Q: _cycle_lock()
+		KEY_F: _toggle_lock()
 		KEY_TAB: menu_bar.visible = not menu_bar.visible
 		KEY_R: start_match()
 		KEY_ESCAPE:
@@ -308,6 +336,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var motion: InputEventMouseMotion = event
 		if (motion.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
 			camera_heading = camera_heading.rotated(Vector3.UP, -motion.relative.x * 0.005).normalized()
+			cam_free_timer = 1.6
 	elif event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -328,8 +357,9 @@ func _physics_process(delta: float) -> void:
 	var orbit := float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT))
 	if orbit != 0.0:
 		camera_heading = camera_heading.rotated(Vector3.UP, -orbit * delta * 2.4).normalized()
+		cam_free_timer = 1.6
 	var direction := _camera_relative(axes)
-	tick(direction, delta, Input.is_physical_key_pressed(KEY_L))
+	tick(direction, delta, Input.is_physical_key_pressed(KEY_L), Input.is_physical_key_pressed(KEY_C))
 
 # ---------------------------------------------------------------- Hero-Spotlight (Hauptmenü)
 # Baut nur die Arena + Kamera + Licht. Der Kämpfer wird über
@@ -406,17 +436,6 @@ func set_showcase_character(key: String) -> void:
 	add_child(showcase_node)
 	showcase_node.position = SHOWCASE_SPOT
 	showcase_node.rotation.y = SHOWCASE_YAW
-	# Helle Texturen (z. B. Kais Hoodie) im Spotlight leicht dimmen/entsättigen,
-	# damit im warmen Key-Licht nichts ausbrennt.
-	for node in showcase_node.find_children("*", "MeshInstance3D", true, false):
-		var mi: MeshInstance3D = node
-		for s in range(mi.get_surface_override_material_count()):
-			var mat = mi.get_surface_override_material(s)
-			if mat is ShaderMaterial:
-				mat.set_shader_parameter("brightness", 0.64)
-				mat.set_shader_parameter("saturation", 0.84)
-				mat.set_shader_parameter("rim_strength", 0.8)
-				mat.set_shader_parameter("rim_color", tint.lightened(0.25))
 	if showcase_rim != null:
 		showcase_rim.light_color = tint.lightened(0.2)
 	if VroidChar.has_model(key):
@@ -566,7 +585,7 @@ func _on_net_input(peer_id: int, payload: Dictionary) -> void:
 	var dir := Vector3(float(dir_arr[0]), 0.0, float(dir_arr[1]))
 	if dir.length() > 1.0:
 		dir = dir.normalized()
-	remote_inputs[slot] = {"dir": dir, "block": bool(payload.get("block", false))}
+	remote_inputs[slot] = {"dir": dir, "block": bool(payload.get("block", false)), "charge": bool(payload.get("charge", false))}
 	var cmds: Array = payload.get("cmds", [])
 	if not cmds.is_empty():
 		for f in fighters:
@@ -607,9 +626,10 @@ func _net_client_frame(delta: float) -> void:
 	var orbit := float(Input.is_physical_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_LEFT))
 	if orbit != 0.0:
 		camera_heading = camera_heading.rotated(Vector3.UP, -orbit * delta * 2.4).normalized()
+		cam_free_timer = 1.6
 	var direction := _camera_relative(axes)
 	if net != null and net.is_connected_to_host():
-		var payload := {"dir": [direction.x, direction.z], "block": Input.is_physical_key_pressed(KEY_L), "cmds": net_pending_cmds}
+		var payload := {"dir": [direction.x, direction.z], "block": Input.is_physical_key_pressed(KEY_L), "charge": Input.is_physical_key_pressed(KEY_C), "cmds": net_pending_cmds}
 		net_pending_cmds = []
 		net.send_input.rpc_id(1, payload)
 	impact = maxf(0.0, impact - delta * 5.5)
@@ -636,6 +656,7 @@ func _encode_snapshot() -> Array:
 			float(f.counter_stance), float(f.mark), String(f.bleed_cause),
 			int(f.combo_hits), float(f.combo_timer), int(f.combo_team),
 			String(f.spec_name), float(f.dash_dir.x), float(f.dash_dir.z), bool(f.blocked),
+			float(f.height), bool(f.flung), float(f.floor_time), bool(f.charging), float(f.chase_time), int(f.chase_id),
 		])
 	var wdata: Array = []
 	for key in Roster.WEAPON_ORDER:
@@ -680,6 +701,8 @@ func _apply_snapshot(snap: Array) -> void:
 		if d.size() < 51:
 			continue
 		var f: Dictionary = fighters[i]
+		var old_hp := float(f.hp)
+		var was_out := bool(f.eliminated)
 		f.id = int(d[0])
 		f.team = int(d[1])
 		f.char = String(d[2])
@@ -730,6 +753,14 @@ func _apply_snapshot(snap: Array) -> void:
 		f.spec_name = String(d[47])
 		f.dash_dir = Vector3(float(d[48]), 0.0, float(d[49]))
 		f.blocked = bool(d[50])
+		if d.size() >= 57:
+			f.height = float(d[51])
+			f.flung = bool(d[52])
+			f.floor_time = float(d[53])
+			f.charging = bool(d[54])
+			f.chase_time = float(d[55])
+			f.chase_id = int(d[56])
+		_client_feedback(f, old_hp, was_out)
 		f.hit_ids = {}
 		f.wish = Vector3.ZERO
 	var wdata: Array = snap[18]
@@ -1070,43 +1101,43 @@ func make_stone_path() -> void:
 				pad.material_override = stone_pbr
 
 func make_mountains() -> void:
-	# Weiche, organische Gebirgs-Silhouette (überlappende Felsmassive statt spitzer Pyramiden)
-	var cols := [Color("#2a2f58"), Color("#333a68"), Color("#3b3f74"), Color("#2d2a56")]
-	for i in range(14):
-		var a := TAU * float(i) / 14.0 + 0.13
-		var r := 68.0 + float((i * 7) % 5) * 4.5
-		var h := 15.0 + float((i * 11) % 7) * 3.2
-		var rad := 12.0 + float((i * 5) % 4) * 3.0
-		var col: Color = cols[i % cols.size()]
-		var base := Vector3(cos(a) * r, 0.0, sin(a) * r)
-		var peak := SphereMesh.new()
-		peak.radius = rad
-		peak.height = h * 1.7
-		peak.radial_segments = 12
-		peak.rings = 6
-		var m := solid(self, peak, base + Vector3(0, h * 0.42, 0), col)
-		m.scale = Vector3(1.0, 1.0, 0.82)
-		m.rotation = Vector3(0.07 * float(i % 3), float(i) * 0.7, 0.05 * float(i % 2))
-		m.material_override = Fx.toon_material(col, 0.08, 0.22, Color("#ff9e8a"), false)
-		# zweiter, niedrigerer Nebengipfel
-		var side := SphereMesh.new()
-		side.radius = rad * 0.72
-		side.height = h * 1.15
-		side.radial_segments = 10
-		side.rings = 5
-		var ang := float(i) * 1.3
-		var m2 := solid(self, side, base + Vector3(cos(ang) * rad * 0.85, h * 0.3, sin(ang) * rad * 0.62), col.lightened(0.06))
-		m2.scale = Vector3(1.0, 1.0, 0.85)
-		m2.material_override = Fx.toon_material(col.lightened(0.06), 0.08, 0.22, Color("#ff9e8a"), false)
-		# weiche Schneehaube
-		var cap := SphereMesh.new()
-		cap.radius = rad * 0.42
-		cap.height = h * 0.5
-		cap.radial_segments = 10
-		cap.rings = 5
-		var sc := solid(self, cap, base + Vector3(0, h * 1.0, 0), Color("#e8d9ee"))
-		sc.scale = Vector3(1.0, 0.9, 0.85)
-		sc.material_override = Fx.toon_material(Color("#e8d9ee"), 0.18, 0.35, Color("#ffb4a0"), false)
+	# Zerklüftete Bergkette in zwei Ebenen: pro Massiv ein Hauptgipfel mit Nebenzacken.
+	# Höhenprofil aus Rauschen, hintere Ebene heller (Luftperspektive), Schnee nur oben.
+	var noise := FastNoiseLite.new()
+	noise.seed = 77
+	noise.frequency = 0.09
+	for layer in range(2):
+		var radius := 74.0 + float(layer) * 22.0
+		var base_col := Color("#2b3158") if layer == 0 else Color("#4a4a78")
+		var segs := 120
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in range(segs):
+			var quads: Array = []
+			for k in [i, i + 1]:
+				var a := TAU * float(k % segs) / float(segs)
+				var dir := Vector3(cos(a), 0.0, sin(a))
+				var n1 := noise.get_noise_3d(dir.x * 30.0, float(layer) * 50.0, dir.z * 30.0)
+				var n2 := noise.get_noise_3d(dir.x * 110.0, 20.0 + float(layer) * 50.0, dir.z * 110.0)
+				var h := 11.0 + float(layer) * 7.0 + n1 * 16.0 + absf(n2) * 11.0
+				quads.append([dir * radius + Vector3.DOWN * 2.0, dir * (radius + 7.0 + n2 * 5.0) + Vector3.UP * h * 0.68, dir * (radius + 12.0) + Vector3.UP * h])
+			for band in range(2):
+				var col: Color = base_col.darkened(0.12) if band == 0 else base_col.lerp(Color("#cdbfe0"), 0.55 if quads[0][2].y > 17.0 + float(layer) * 6.0 else 0.08)
+				for v in [quads[0][band], quads[0][band + 1], quads[1][band], quads[1][band], quads[0][band + 1], quads[1][band + 1]]:
+					st.set_color(col)
+					st.add_vertex(v)
+		st.generate_normals()
+		var mat := StandardMaterial3D.new()
+		mat.vertex_color_use_as_albedo = true
+		mat.vertex_color_is_srgb = true
+		mat.roughness = 1.0
+		mat.metallic_specular = 0.0
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var range_mesh := MeshInstance3D.new()
+		range_mesh.mesh = st.commit()
+		range_mesh.material_override = mat
+		range_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(range_mesh)
 
 func make_lantern(at: Vector3) -> void:
 	box(self, at + Vector3(0, 0.22, 0), Vector3(0.8, 0.44, 0.8), Color("#5c5f6b"))
@@ -1276,7 +1307,9 @@ func build_arena() -> void:
 	arena_flames = []
 	arena_lights = []
 	# --- Dunkler Waldboden außerhalb der Textur
-	ring_disc(90.0, 0.4, -0.24, Color("#132318"))
+	var far_ground := ring_disc(90.0, 0.4, -0.24, Color("#1c3326"))
+	# ohne Rim-Licht: im flachen Blickwinkel entstünde sonst ein heller Streifen am Horizont
+	far_ground.material_override = Fx.toon_material(Color("#1c3326"), 0.0, 0.0, Color.BLACK, false)
 	# --- Waldboden (Textur: Gras, Lichtung, Steinring, Blumen, glühende Adern)
 	var ground_quad := PlaneMesh.new()
 	ground_quad.size = Vector2(60.0, 60.0)
@@ -1287,7 +1320,7 @@ func build_arena() -> void:
 	ground_mat.emission_enabled = true
 	ground_mat.emission = Color(0, 0, 0)
 	ground_mat.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
-	ground_mat.emission_energy_multiplier = 0.6
+	ground_mat.emission_energy_multiplier = 0.22
 	ground_mat.emission_texture = load("res://art/arena/forest_emission.png")
 	ground_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	var ground := MeshInstance3D.new()
@@ -1316,7 +1349,7 @@ func build_arena() -> void:
 	ring_mat.emission_enabled = true
 	ring_mat.emission = Color(0, 0, 0)
 	ring_mat.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
-	ring_mat.emission_energy_multiplier = 0.85
+	ring_mat.emission_energy_multiplier = 0.32
 	ring_mat.emission_texture = load("res://art/arena/ring_emission.png")
 	ring_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	var ring_plane := MeshInstance3D.new()
@@ -1487,7 +1520,7 @@ func build_arena() -> void:
 	# --- Fallende Kirschblüten (GPUParticles3D)
 	var petals := GPUParticles3D.new()
 	petals.name = "SakuraPetals"
-	petals.amount = 90
+	petals.amount = 150
 	petals.lifetime = 9.0
 	petals.preprocess = 6.0
 	petals.visibility_aabb = AABB(Vector3(-24, -3, -24), Vector3(48, 16, 48))
@@ -1505,8 +1538,8 @@ func build_arena() -> void:
 	pm.scale_max = 1.0
 	petals.process_material = pm
 	var petal_mesh := BoxMesh.new()
-	petal_mesh.size = Vector3(0.16, 0.02, 0.1)
-	petal_mesh.material = Fx.toon_material(Color("#ffd0e6"), 0.8, 0.0, Color("#ffc4de"), false)
+	petal_mesh.size = Vector3(0.085, 0.006, 0.05)
+	petal_mesh.material = Fx.toon_material(Color("#ff9fc4"), 0.25, 0.0, Color("#ffc4de"), false)
 	petals.draw_pass_1 = petal_mesh
 	add_child(petals)
 	petals.position = Vector3(0, 5.5, 0)
@@ -1624,6 +1657,12 @@ func start_match() -> void:
 	cutin_timer = 0.0
 	last_od_ticks = 0.0
 	slowmo_timer = 0.0
+	slow_accum = 0.0
+	punch = 0.0
+	impact_frame = 0.0
+	cinematic_timer = 0.0
+	lock_id = -1
+	cam_free_timer = 0.0
 	for entry in popups:
 		if is_instance_valid(entry.node):
 			entry.node.queue_free()
@@ -1693,17 +1732,36 @@ func make_fighter(id: int, team: int, char_key: String, label: String, pos: Vect
 		"blocking": false, "guard_meter": 100.0, "guard_age": 0.0, "guard_rest": 0.0, "parry_cd": 0.0,
 		"relay_window": 0.0, "relay_open_by": -1, "relay_used": false, "grab_bonus": 0,
 		"buffer": "", "buffer_ticks": 0,
+		# Flugphysik & Verfolgung: pos bleibt die Bodenposition, height ist die Flughöhe
+		"height": 0.0, "vy": 0.0, "hover": 0.0, "kb": Vector3.ZERO, "flung": false, "slammed": false, "floor_time": 0.0,
+		"chase_id": -1, "chase_time": 0.0, "chases": 0, "homing_id": -1, "homing_cmd": "", "homing_cd": 0.0, "dodge_cd": 0.0,
+		"charging": false, "od_acc": 0.0, "ko_time": 0.0, "flash": 0.0, "trail": 0.0, "look": Vector4.ZERO, "aura": BattleFx.add_aura(rig, color),
 	}
 	fighters.append(f)
 	return f
 
 # ---------------------------------------------------------------- Simulation
 
-func tick(direction: Vector3, delta: float, block := false) -> void:
+func tick(direction: Vector3, delta: float, block := false, charge := false) -> void:
+	# Nahaufnahme: Match steht still, nur der Auslöser bewegt sich
+	if cinematic_timer > 0.0:
+		cinematic_timer = maxf(0.0, cinematic_timer - delta)
+		cutin_timer = maxf(0.0, cutin_timer - delta)
+		_update_visuals(delta)
+		hud.queue_redraw()
+		return
+	var visual_delta := delta
 	if slowmo_timer > 0.0:
 		slowmo_timer = maxf(0.0, slowmo_timer - delta)
-		if DisplayServer.get_name() != "headless":
-			delta *= 0.38
+		if _local_presentation():
+			# Echte Zeitlupe: nur jeder dritte Tick wird simuliert, Bilder laufen weiter
+			visual_delta = delta * 0.35
+			slow_accum += 0.35
+			if slow_accum < 1.0:
+				_update_visuals(visual_delta)
+				hud.queue_redraw()
+				return
+			slow_accum -= 1.0
 	if match_over:
 		impact = maxf(0.0, impact - delta * 5.5)
 		_update_visuals(delta)
@@ -1733,14 +1791,14 @@ func tick(direction: Vector3, delta: float, block := false) -> void:
 		_tick_fighter_timers(f, delta)
 	if not player.eliminated and not player.downed and not net_dedicated and not net_controlled.has(int(player.id)):
 		player.wish = direction
-		_tick_player_input(player, delta, block)
+		_tick_player_input(player, delta, block, charge)
 	for f in fighters:
 		if f.eliminated or f.downed:
 			continue
 		if net_controlled.has(int(f.id)):
 			var inp: Dictionary = remote_inputs.get(int(f.id), {})
 			f.wish = inp.get("dir", Vector3.ZERO)
-			_tick_player_input(f, delta, bool(inp.get("block", false)))
+			_tick_player_input(f, delta, bool(inp.get("block", false)), bool(inp.get("charge", false)))
 			continue
 		if f.is_player:
 			if net_dedicated:
@@ -1751,6 +1809,7 @@ func tick(direction: Vector3, delta: float, block := false) -> void:
 		if f.eliminated or f.downed:
 			continue
 		_resolve_movement(f, delta)
+		_tick_flight(f, delta)
 	_separate_fighters()
 	for f in fighters:
 		if f.eliminated or f.downed:
@@ -1760,7 +1819,7 @@ func tick(direction: Vector3, delta: float, block := false) -> void:
 	_check_match_end()
 	if net_mode == "host" and net != null and not net_peer_slots.is_empty() and sim_tick % 3 == 0:
 		net.push_snapshot.rpc(_encode_snapshot())
-	_update_visuals(delta)
+	_update_visuals(visual_delta)
 	hud.queue_redraw()
 
 func _tick_fighter_timers(f: Dictionary, delta: float) -> void:
@@ -1774,6 +1833,10 @@ func _tick_fighter_timers(f: Dictionary, delta: float) -> void:
 		if float(f.stagger) > 0.0:
 			f.blocked = true
 			f.blocking = false
+			f.charging = false
+	for timer in ["chase_time", "homing_cd", "dodge_cd", "floor_time"]:
+		if float(f[timer]) > 0.0:
+			f[timer] = maxf(0.0, float(f[timer]) - delta)
 	if float(f.parry_cd) > 0.0:
 		f.parry_cd = maxf(0.0, float(f.parry_cd) - delta)
 	if float(f.mark) > 0.0:
@@ -1805,6 +1868,7 @@ func _tick_fighter_timers(f: Dictionary, delta: float) -> void:
 			f.last_attacker_id = -1
 			f.relay_used = false
 			f.relay_open_by = -1
+			f.chases = 0
 	if float(f.dash_time) > 0.0:
 		f.dash_time = maxf(0.0, float(f.dash_time) - delta)
 	if float(f.ghost_cd) > 0.0:
@@ -1865,6 +1929,7 @@ func _down_fighter(victim: Dictionary, attacker, cause: String) -> void:
 		_eliminate(victim, attacker, cause)
 		return
 	victim.downed = true
+	_reset_flight(victim)
 	victim.hp = 0.0
 	victim.bleed = 25.0
 	victim.revive_meter = 0.0
@@ -1888,8 +1953,10 @@ func _eliminate(f: Dictionary, attacker, cause: String) -> void:
 		return
 	var had_bounty: bool = bool(f.bounty)
 	_spawn_popup(f.pos, "K.O.!", Color("#ff668a"))
+	f.ko_time = 1.5      # Körper fliegt sichtbar weiter, bevor er sich auflöst
+	f.charging = false
 	if _flat_dist(f.pos, player.pos) < 16.0:
-		_burst(f.pos + Vector3.UP * 1.1, Color("#ff668a"), 28, 9.5, 0.7)
+		BattleFx.hit(self, f.pos + Vector3.UP * (1.1 + float(f.height)), Color("#ff668a"), Vector3.UP, 1.5)
 	f.eliminated = true
 	f.alive = false
 	f.downed = false
@@ -2003,13 +2070,16 @@ func _record_profile(place: int) -> void:
 
 # ---------------------------------------------------------------- Spieler & Aktionen
 
-func _tick_player_input(f: Dictionary, delta: float, block := false) -> void:
-	if int(f.buffer_ticks) > 0:
+func _tick_player_input(f: Dictionary, delta: float, block := false, charge := false) -> void:
+	# Im Hitstop und mitten im Angriffs-String verfällt die gepufferte Eingabe nicht
+	var chaining: bool = String(f.move) != "" and String(f.buffer) != "dash" and (LIGHT_CHAIN.has(String(f.move)) or String(f.move) in ["Weapon Light", "Homing"])
+	if int(f.buffer_ticks) > 0 and float(f.freeze) <= 0.0 and not chaining:
 		f.buffer_ticks = int(f.buffer_ticks) - 1
 		if int(f.buffer_ticks) <= 0:
 			f.buffer = ""
 	if bool(f.blocked):
 		f.blocking = false
+		f.charging = false
 		return
 	if f.move != "":
 		f.blocking = false
@@ -2017,8 +2087,9 @@ func _tick_player_input(f: Dictionary, delta: float, block := false) -> void:
 		if not bool(f.blocking):
 			f.guard_age = 0.0
 		f.blocking = true
+		f.charging = false
 		f.guard_rest = 0.0
-		var guard_foe = _nearest_enemy(f, 8.0)
+		var guard_foe = _aim_target(f, 8.0)
 		if guard_foe != null:
 			var guard_to: Vector3 = guard_foe.pos - f.pos
 			guard_to.y = 0.0
@@ -2031,42 +2102,154 @@ func _tick_player_input(f: Dictionary, delta: float, block := false) -> void:
 		f.blocking = false
 	if f.move == "":
 		if String(f.buffer) != "":
-			if _try_action(f, String(f.buffer), f.wish):
+			if (String(f.buffer) == "dash" and _try_chase(f)) or _try_action(f, String(f.buffer), f.wish):
 				f.buffer = ""
 				f.buffer_ticks = 0
 				return
+		if charge and float(f.height) <= 0.0:
+			_tick_charge(f, delta)
+			return
+		f.charging = false
 		if f.wish.length() > 0.05:
 			f.facing = f.wish.normalized()
 		else:
-			var foe = _nearest_enemy(f, 8.0)
+			var foe = _aim_target(f, 8.0)
 			if foe != null:
 				var toward: Vector3 = foe.pos - f.pos
 				toward.y = 0.0
 				if toward.length() > 0.05:
 					f.facing = toward.normalized()
-	elif String(f.buffer) != "":
-		if f.move in ["Jab", "Cross"] and String(f.buffer) == "light":
-			_start_move(f, "Cross")
-			f.buffer = ""
-			f.buffer_ticks = 0
-		elif f.move == "Cross" and String(f.buffer) == "launcher":
-			_start_move(f, "Launcher")
-			f.buffer = ""
-			f.buffer_ticks = 0
+	elif String(f.buffer) != "" and _try_cancel(f, String(f.buffer)):
+		f.buffer = ""
+		f.buffer_ticks = 0
+
+# Abbrechen eines laufenden Angriffs: String fortsetzen, in Heavy/Launcher/Special
+# übergehen oder nach einem Treffer wegdashen bzw. hinterher teleportieren.
+func _try_cancel(f: Dictionary, cmd: String) -> bool:
+	var move := String(f.move)
+	var data := _move_data(f, move)
+	var connected: bool = int(f.hits_done) > 0
+	var swung: bool = int(f.frame) >= int(data[0]) + int(data[1])
+	if cmd == "dash":
+		return _try_chase(f) or (connected and _try_action(f, "dash", f.wish))
+	if not (LIGHT_CHAIN.has(move) or move == "Weapon Light") or not (connected or swung):
+		return false
+	match cmd:
+		"light":
+			if not LIGHT_CHAIN.has(move):
+				return false
+			_start_attack(f, String(LIGHT_CHAIN[move]))
+			return true
+		"heavy":
+			_start_attack(f, "Weapon Heavy" if f.weapon != "" and int(f.weapon_uses) > 0 else "Heavy")
+			return true
+		"launcher":
+			_start_attack(f, "Launcher")
+			return true
+	if cmd.begins_with("special") and connected:
+		return _try_special(f, int(cmd.substr(7)))
+	return false
+
+# Startet einen Nahkampf-Angriff und richtet ihn auf das Ziel aus. Ist das Ziel
+# in der Luft, springt der Angreifer mit hoch (Luftkombo).
+func _start_attack(f: Dictionary, move_name: String) -> void:
+	f.invuln = 0.0
+	var foe = _aim_target(f, 4.0)
+	if foe != null:
+		var dir := _flat_dir(f.pos, foe.pos)
+		if f.wish.length() < 0.05 or dir.dot(f.wish) > -0.2:
+			f.facing = dir
+		if float(foe.height) > 0.6:
+			f.height = maxf(float(f.height), float(foe.height) - 0.15)
+			f.vy = 0.0
+			f.hover = 0.38
+	_start_move(f, move_name)
+
+# Energie-Sprint: leichter/schwerer Angriff auf Distanz rast auf das Ziel zu.
+func _try_homing(f: Dictionary, cmd: String, direction: Vector3) -> bool:
+	if not (bool(f.is_player) or net_controlled.has(int(f.id))) or float(f.homing_cd) > 0.0:
+		return false
+	var foe = _aim_target(f, HOMING_RANGE)
+	if foe == null:
+		return false
+	var armed: bool = String(f.weapon) != "" and int(f.weapon_uses) > 0
+	if _flat_dist(f.pos, foe.pos) < maxf(2.3, _reach_for(f, "Weapon Light") if armed else 0.0):
+		return false
+	var dir := _flat_dir(f.pos, foe.pos)
+	if direction.length() > 0.05 and dir.dot(direction.normalized()) < 0.35:
+		return false
+	f.homing_id = int(foe.id)
+	f.homing_cmd = cmd
+	f.homing_cd = 0.9
+	f.facing = dir
+	_start_move(f, "Homing")
+	if _near_player(f.pos, 16.0):
+		_sfx("dash")
+		BattleFx.dust(self, f.pos, 7, 0.8, 3.5, 0.5)
+	return true
+
+# Vanish: direkt nach dem Wegschleudern hinter dem fliegenden Gegner auftauchen.
+func _try_chase(f: Dictionary) -> bool:
+	if float(f.chase_time) <= 0.0 or float(f.flow) < CHASE_COST:
+		return false
+	var foe = _fighter_by_id(int(f.chase_id))
+	if not (foe is Dictionary) or bool(foe.eliminated) or bool(foe.downed) or not bool(foe.flung) or int(foe.chases) >= CHASE_LIMIT:
+		return false
+	f.flow = float(f.flow) - CHASE_COST
+	f.chase_time = 0.0
+	foe.chases = int(foe.chases) + 1
+	var dir: Vector3 = foe.kb.normalized() if foe.kb.length() > 1.0 else _flat_dir(f.pos, foe.pos)
+	var near := _near_player(foe.pos, 18.0)
+	if near:
+		BattleFx.afterimage(self, f.node, Color(f.color), 0.3)
+		BattleFx.vanish(self, f.pos + Vector3.UP * float(f.height), Color(f.color))
+	f.pos = _clamp_to_arena(foe.pos + dir * 1.35)
+	f.height = maxf(float(foe.height), 0.0)
+	f.vy = 0.0
+	f.hover = 0.35
+	f.facing = -dir
+	f.freeze = 0.0
+	f.node.position = Vector3(float(f.pos.x), float(f.height), float(f.pos.z))
+	foe.kb = Vector3.ZERO
+	foe.vy = maxf(float(foe.vy), 3.2)
+	foe.stagger = maxf(float(foe.stagger), 0.5)
+	foe.invuln = 0.0
+	_start_move(f, "Vanish Strike")
+	if near:
+		BattleFx.vanish(self, f.pos + Vector3.UP * float(f.height), Color(f.color))
+		_sfx("dash")
+	return true
+
+# Energie sammeln (C halten): schneller Flow- und Overdrive-Aufbau, aber schutzlos.
+func _tick_charge(f: Dictionary, delta: float) -> void:
+	if not bool(f.charging) and _near_player(f.pos, 14.0):
+		BattleFx.dust(self, f.pos, 8, 1.0, 3.4, 0.7)
+		if f.is_player:
+			_sfx("overdrive")
+	f.charging = true
+	f.wish = Vector3.ZERO
+	f.flow = minf(100.0, float(f.flow) + CHARGE_FLOW * delta)
+	if float(f.od_ticks) <= 0.0:
+		f.od_acc = float(f.od_acc) + CHARGE_OVERDRIVE * delta
+		while float(f.od_acc) >= 1.0:
+			f.od_acc = float(f.od_acc) - 1.0
+			f.od_charge = mini(100, int(f.od_charge) + 1)
+	var foe = _aim_target(f, LOCK_RANGE)
+	if foe != null:
+		f.facing = _flat_dir(f.pos, foe.pos)
 
 func _try_action(f: Dictionary, cmd: String, direction: Vector3) -> bool:
 	match cmd:
 		"light":
-			f.invuln = 0.0
-			_start_move(f, "Weapon Light" if f.weapon != "" and int(f.weapon_uses) > 0 else "Jab")
+			if not _try_homing(f, cmd, direction):
+				_start_attack(f, "Weapon Light" if f.weapon != "" and int(f.weapon_uses) > 0 else "Jab")
 			return true
 		"heavy":
-			f.invuln = 0.0
-			_start_move(f, "Weapon Heavy" if f.weapon != "" and int(f.weapon_uses) > 0 else "Heavy")
+			if not _try_homing(f, cmd, direction):
+				_start_attack(f, "Weapon Heavy" if f.weapon != "" and int(f.weapon_uses) > 0 else "Heavy")
 			return true
 		"launcher":
-			f.invuln = 0.0
-			_start_move(f, "Launcher")
+			_start_attack(f, "Launcher")
 			return true
 		"dash":
 			var cost := 20
@@ -2079,11 +2262,8 @@ func _try_action(f: Dictionary, cmd: String, direction: Vector3) -> bool:
 			f.dash_dir = direction.normalized() if direction.length() > 0.05 else f.facing
 			if f.is_player:
 				_sfx("dash")
-				_burst(f.pos + Vector3.UP * 0.7, Color("#69f6db"), 9, 3.2, 0.3)
-			if f.is_player or _flat_dist(f.pos, player.pos) < 16.0:
-				for g in range(3):
-					var ghost_pos: Vector3 = f.pos + f.dash_dir * (0.9 + float(g) * 0.95)
-					Fx.ghost_afterimage(self, ghost_pos, Color(f.color), Vector3(0.72, 1.8, 0.72), 0.2 + float(g) * 0.04)
+			if _near_player(f.pos, 16.0):
+				BattleFx.dust(self, f.pos, 6, 0.7, 2.8, 0.45)
 			_start_move(f, "Dash")
 			return true
 		"throw":
@@ -2172,25 +2352,28 @@ func _try_overdrive(f: Dictionary) -> bool:
 		if f.is_player:
 			_show_cutin(String(od.finisher), Color(Roster.CHARACTERS[String(f.char)].color))
 			_sfx("overdrive")
-			_burst(f.pos + Vector3.UP * 1.2, Color(Roster.CHARACTERS[String(f.char)].color), 26, 9.0, 0.6)
+			_start_cinematic(0.6)
 		_start_move(f, String(od.finisher), od)
 		return true
 	if int(f.od_charge) >= 100:
 		f.od_charge = 0
 		f.od_ticks = float(od.ticks) / 60.0
 		f.parry_ready = String(od.finisher) == "Silent Frame"
+		if _near_player(f.pos, 18.0):
+			Fx.shockwave(self, Vector3(float(f.pos.x), 0.07, float(f.pos.z)), Color(f.color), 0.8, 4.6, 0.6)
+			BattleFx.crater(self, f.pos, Color(f.color), 4.4, 16)
+		_push_back_around(f)
 		if f.is_player:
 			_show_cutin(String(od.name), Color(Roster.CHARACTERS[String(f.char)].color))
 			_sfx("overdrive")
-			_burst(f.pos + Vector3.UP * 1.2, Color("#ffca65"), 24, 8.5, 0.6)
-			Fx.shockwave(self, Vector3(float(f.pos.x), 0.07, float(f.pos.z)), Color(f.color), 0.8, 3.8, 0.55)
-			_notice(String(od.name).to_upper() + " AKTIV")
+			_start_cinematic(1.15)
 		return true
 	return false
 
 func _start_move(f: Dictionary, move_name: String, spec: Dictionary = {}) -> void:
 	f.move = move_name
 	f.blocking = false
+	f.charging = false
 	f.frame = 0
 	f.hit_ids = {}
 	f.hits_done = 0
@@ -2357,6 +2540,25 @@ func _resolve_movement(f: Dictionary, delta: float) -> void:
 	elif f.move == "Dash":
 		if int(f.frame) < 12:
 			pos += f.dash_dir * 20.0 * delta
+	elif f.move == "Homing":
+		var prey = _fighter_by_id(int(f.homing_id))
+		if not (prey is Dictionary) or bool(prey.eliminated) or bool(prey.downed):
+			_start_move(f, "")
+		else:
+			f.facing = _flat_dir(pos, prey.pos)
+			var gap := _flat_dist(pos, prey.pos) - 1.3
+			pos += f.facing * clampf(gap, 0.0, HOMING_SPEED * delta)
+			if float(prey.height) > 0.6:
+				f.height = lerpf(float(f.height), float(prey.height), 0.3)
+				f.vy = 0.0
+				f.hover = 0.2
+			if gap <= HOMING_SPEED * delta:
+				f.pos = pos
+				var armed: bool = String(f.weapon) != "" and int(f.weapon_uses) > 0
+				if String(f.homing_cmd) == "heavy":
+					_start_attack(f, "Weapon Heavy" if armed else "Smash")
+				else:
+					_start_attack(f, "Weapon Light" if armed else "Cross")
 	else:
 		var spec: Dictionary = f.spec
 		var kind: String = String(spec.get("kind", ""))
@@ -2369,11 +2571,175 @@ func _resolve_movement(f: Dictionary, delta: float) -> void:
 			pos += f.facing * (float(spec.get("lunge", 2.0)) / float(maxi(step_end, 1)))
 		elif kind == "rush" and int(f.frame) < step_end:
 			pos += f.facing * (0.6 / float(maxi(step_end, 1)))
+		if String(f.move) in MAGNET_MOVES and int(f.frame) <= int(data[0]):
+			var near_foe = _aim_target(f, 3.6)
+			if near_foe != null:
+				var gap2 := _flat_dist(pos, near_foe.pos) - 1.25
+				var pull := _flat_dir(pos, near_foe.pos)
+				if gap2 > 0.0 and pull.dot(f.facing) > 0.3:
+					pos += pull * minf(gap2, 9.0 * delta)
+				# Luftkombo: dem hochgeschleuderten Gegner nach oben folgen
+				if float(near_foe.height) > 0.4 and bool(near_foe.flung):
+					f.height = lerpf(float(f.height), maxf(float(near_foe.height) - 0.15, 0.0), 0.35)
+					f.vy = 0.0
+					f.hover = 0.3
 	pos.x = clampf(pos.x, -ARENA_LIMIT, ARENA_LIMIT)
 	pos.z = clampf(pos.z, -ARENA_LIMIT, ARENA_LIMIT)
 	f.pos = pos
 	if float(f.buffs.magnet) > 0.0:
 		_update_magnet(f, delta)
+
+# ---- Flugphysik: Wegschleudern, Luftkombo, Wandeinschlag, Aufschlag
+
+func _clamp_to_arena(at: Vector3) -> Vector3:
+	return Vector3(clampf(at.x, -ARENA_LIMIT, ARENA_LIMIT), 0.0, clampf(at.z, -ARENA_LIMIT, ARENA_LIMIT))
+
+func _reset_flight(f: Dictionary) -> void:
+	f.height = 0.0
+	f.vy = 0.0
+	f.hover = 0.0
+	f.kb = Vector3.ZERO
+	f.flung = false
+	f.slammed = false
+	f.floor_time = 0.0
+
+func _tick_flight(f: Dictionary, delta: float) -> void:
+	if float(f.freeze) > 0.0:
+		return
+	var kb: Vector3 = f.kb
+	if kb.length() > 0.3:
+		var before := Vector2(float(f.pos.x), float(f.pos.z)).length()
+		var next: Vector3 = f.pos + kb * delta
+		var after := Vector2(next.x, next.z).length()
+		if after > ARENA_LIMIT and after > before:
+			# Kreisrunde Arenagrenze (Grenzsteine)
+			var edge := maxf(before, ARENA_LIMIT)
+			next = Vector3(next.x, 0.0, next.z) * (edge / after)
+			if bool(f.flung) and kb.length() > 7.0:
+				_wall_splat(f, kb)
+				kb = Vector3.ZERO
+		f.pos = _clamp_to_arena(next)
+		f.kb = kb * exp(-delta * (1.5 if float(f.height) > 0.0 else 5.5))
+	else:
+		f.kb = Vector3.ZERO
+	if float(f.hover) > 0.0:
+		f.hover = float(f.hover) - delta
+	elif float(f.height) > 0.0 or float(f.vy) > 0.0:
+		f.vy = float(f.vy) - GRAVITY * delta
+		f.height = float(f.height) + float(f.vy) * delta
+		if bool(f.flung):
+			f.stagger = maxf(float(f.stagger), 0.1)
+		if float(f.height) <= 0.0:
+			_land(f)
+
+func _land(f: Dictionary) -> void:
+	var hard := bool(f.slammed)
+	f.height = 0.0
+	f.vy = 0.0
+	if not bool(f.flung):
+		return
+	f.flung = false
+	f.slammed = false
+	f.kb = f.kb * 0.45
+	# Kurz liegen bleiben, beim Aufstehen geschützt (kein Endlos-Loop am Boden)
+	f.floor_time = 0.5
+	f.stagger = maxf(float(f.stagger), 0.62)
+	f.invuln = maxf(float(f.invuln), 0.85)
+	if _near_player(f.pos, 16.0):
+		if hard:
+			BattleFx.crater(self, f.pos, Color(f.color), 3.4, 14)
+			_impact(f.pos, 0.9, bool(f.is_player))
+			_sfx("heavy")
+		else:
+			BattleFx.dust(self, f.pos, 8, 0.9, 2.6, 0.7)
+
+func _wall_splat(f: Dictionary, kb: Vector3) -> void:
+	var extra: int = mini(int(f.hp) - 1, 30)      # Wandschaden allein besiegt niemanden
+	if extra > 0:
+		f.hp = int(f.hp) - extra
+	f.stagger = maxf(float(f.stagger), 0.8)
+	f.vy = 3.0
+	var thrower = _fighter_by_id(int(f.last_attacker_id))
+	if thrower is Dictionary:
+		thrower.damage_dealt = int(thrower.damage_dealt) + maxi(extra, 0)
+		if not bool(f.relay_used) and float(f.relay_window) <= 0.0:
+			f.relay_window = 1.1
+			f.relay_open_by = thrower.id
+	if _near_player(f.pos, 20.0):
+		BattleFx.hit(self, f.pos + Vector3.UP * (1.0 + float(f.height)), Color("#ffd9a0"), -kb.normalized(), 1.3)
+		BattleFx.crater(self, f.pos, Color("#ffb060"), 3.0, 16)
+		_spawn_popup(f.pos, "WALL SPLAT!", Color("#ffb35c"))
+		_sfx("heavy")
+	_impact(f.pos, 1.0, bool(f.is_player) or (thrower is Dictionary and bool(thrower.is_player)))
+
+# Overdrive-Aktivierung stößt nahe Gegner weg
+func _push_back_around(f: Dictionary) -> void:
+	for other in fighters:
+		if other.team == f.team or other.eliminated or other.downed or float(other.invuln) > 0.0:
+			continue
+		if _flat_dist(f.pos, other.pos) < 3.2:
+			other.kb = _flat_dir(f.pos, other.pos) * 11.0
+			other.stagger = maxf(float(other.stagger), 0.45)
+			other.move = ""
+			other.blocking = false
+
+# Treffer-Reaktion: wie weit und wohin das Ziel fliegt.
+func _apply_reaction(attacker: Dictionary, target: Dictionary, heavy: bool, kind: String, is_finisher: bool) -> void:
+	var move := String(attacker.move)
+	var dir := _flat_dir(attacker.pos, target.pos)
+	if _flat_dist(attacker.pos, target.pos) < 0.2:
+		dir = attacker.facing
+	var airborne: bool = float(target.height) > 0.25
+	var push := 0.0
+	var lift := 0.0
+	var fling := true
+	var last_hit: bool = int(attacker.hits_done) >= int(attacker.spec.get("hits", 1))
+	if kind == "chain_pull":
+		return
+	elif kind in ["rush", "multi"] and not last_hit:
+		push = 1.0
+		lift = 2.5 if airborne else 0.0
+		fling = airborne
+		target.stagger = maxf(float(target.stagger), 0.2)
+	elif is_finisher:
+		push = 25.0
+		lift = 6.5
+	elif move == "Launcher" or bool(attacker.spec.get("launcher", false)):
+		push = 1.6
+		lift = 11.0
+	elif kind == "grab":
+		push = 6.0
+		lift = 7.5
+		target.slammed = true
+	elif kind == "aoe":
+		push = 13.0
+		lift = 6.0
+	elif move == "Smash" and airborne:
+		push = 5.0
+		lift = -22.0      # nach unten schmettern
+		target.slammed = true
+	elif move == "Weapon Heavy" and String(attacker.weapon) == "bat":
+		push = 25.0
+		lift = 5.5
+	elif heavy or move in ["Smash", "Vanish Strike", "Weapon Heavy"]:
+		push = 18.0
+		lift = 4.6
+	else:
+		push = 2.4
+		lift = 4.4 if airborne else 0.0
+		fling = airborne
+	target.kb = dir * push
+	target.hover = 0.0
+	if lift != 0.0:
+		target.vy = lift
+		target.height = maxf(float(target.height), 0.02)
+	if fling:
+		target.flung = true
+		target.facing = -dir
+		target.stagger = maxf(float(target.stagger), 0.5)
+		if push > 10.0 or lift > 9.0:
+			attacker.chase_id = int(target.id)
+			attacker.chase_time = 0.85
 
 func _separate_fighters() -> void:
 	for i in range(fighters.size()):
@@ -2387,7 +2753,7 @@ func _separate_fighters() -> void:
 			var dx: float = float(b.pos.x) - float(a.pos.x)
 			var dz: float = float(b.pos.z) - float(a.pos.z)
 			var d2: float = dx * dx + dz * dz
-			if d2 >= 0.72 * 0.72:
+			if d2 >= 0.72 * 0.72 or absf(float(a.height) - float(b.height)) > 1.2:
 				continue
 			var d: float = sqrt(d2)
 			var nx := 1.0 if d < 0.001 else dx / d
@@ -2408,24 +2774,23 @@ func _resolve_attack(f: Dictionary, delta: float) -> void:
 	var active_end: int = startup + int(data[1])
 	if f.move == "Weapon Break" and frame == startup + 1:
 		f.weapon_uses = 0
-		impact = 1.0
-		flash_at = Vector3(float(f.pos.x) + float(f.facing.x) * 1.2, 1.0, float(f.pos.z) + float(f.facing.z) * 1.2)
+		_impact(f.pos + f.facing * 1.2, 1.0, bool(f.is_player))
 	if kind == "crossup" and frame == startup + 1:
 		var prey = _nearest_enemy(f, 4.5)
 		if prey != null:
 			var px: float = float(prey.pos.x) - float(prey.facing.x) * 1.25
 			var pz: float = float(prey.pos.z) - float(prey.facing.z) * 1.25
 			f.pos = Vector3(clampf(px, -ARENA_LIMIT, ARENA_LIMIT), 0.0, clampf(pz, -ARENA_LIMIT, ARENA_LIMIT))
-			f.facing = -prey.facing
-			impact = 1.0
-			flash_at = Vector3(float(prey.pos.x), 1.3, float(prey.pos.z))
+			f.facing = prey.facing      # steht hinter dem Ziel und blickt auf dessen Rücken
+			_impact(prey.pos, 0.6, bool(f.is_player) or bool(prey.is_player))
 	if f.move == "Sign Throw" and frame == startup + 1:
 		f.weapon_uses = 0
 		f.weapon = ""
 		f.weapon_node.visible = false
-		impact = 1.0
-		flash_at = Vector3(float(f.pos.x) + float(f.facing.x) * 1.4, 1.2, float(f.pos.z) + float(f.facing.z) * 1.4)
+		_impact(f.pos + f.facing * 1.4, 0.5, bool(f.is_player))
 	var active: bool = frame > startup and frame <= active_end
+	if frame == startup + 1 and int(data[3]) > 0:
+		_swing_fx(f, kind, int(data[4]) >= 4)
 	var multi: bool = kind == "rush" or (kind == "multi" and int(spec.get("hits", 1)) > 1)
 	var can_hit: bool = active and int(data[3]) > 0
 	if can_hit and multi:
@@ -2445,10 +2810,12 @@ func _resolve_attack(f: Dictionary, delta: float) -> void:
 				if not f.hit_ids.has(other.id):
 					f.hit_ids[other.id] = true
 					other.bleed = maxf(0.0, float(other.bleed) - 2.5)
-					impact = 1.0
-					flash_at = Vector3(float(other.pos.x), 1.0, float(other.pos.z))
+					_impact(other.pos, 0.5, bool(f.is_player))
 					if float(other.bleed) <= 0.0:
 						_eliminate(other, f, "Finisher")
+				continue
+			if String(other.move) == "Dash" and int(other.frame) <= 10:
+				_perfect_dodge(other)
 				continue
 			if float(other.invuln) > 0.0:
 				continue
@@ -2490,15 +2857,16 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			attacker.stagger = maxf(float(attacker.stagger), 24.0 / 60.0)
 			attacker.move = ""
 			attacker.hit_ids = {}
-			attacker.freeze = maxf(float(attacker.freeze), 0.06)
+			attacker.freeze = maxf(float(attacker.freeze), 0.12)
 			target.freeze = maxf(float(target.freeze), 0.06)
 			attacker.combo_hits = 0
 			attacker.combo_timer = 0.0
-			impact = 1.0
-			flash_at = Vector3(float(target.pos.x), 1.35, float(target.pos.z))
-			if target.is_player or attacker.is_player or _flat_dist(target.pos, player.pos) < 8.0:
+			_impact(target.pos, 0.8, bool(target.is_player) or bool(attacker.is_player))
+			if _near_player(target.pos, 12.0):
 				_sfx("parry")
-				_burst(target.pos + Vector3.UP * 1.2, Color("#69f6db"), 24, 8.5, 0.5)
+				BattleFx.hit(self, target.pos + target.facing * 0.5 + Vector3.UP * 1.25, Color("#69f6db"), target.facing, 1.1)
+			if target.is_player:
+				slowmo_timer = maxf(slowmo_timer, 0.45)
 			_spawn_popup(target.pos, "PARRY!", Color("#69f6db"))
 			_add_feed("%s  PARRY!  (%s)" % [String(target.label), String(attacker.label)], Color("#69f6db"))
 			if target.is_player:
@@ -2511,11 +2879,11 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			target.guard_meter = maxf(0.0, float(target.guard_meter) - guard_damage)
 			if String(target.char) == "Mora" and heavy:
 				target.grab_bonus = 1
-			impact = 0.55
-			flash_at = Vector3(float(target.pos.x) + float(target.facing.x) * 0.5, 1.25, float(target.pos.z) + float(target.facing.z) * 0.5)
-			if target.is_player or attacker.is_player or _flat_dist(target.pos, player.pos) < 8.0:
+			_impact(target.pos, 0.35, false)
+			target.kb = _flat_dir(attacker.pos, target.pos) * (6.0 if heavy else 2.5)
+			if _near_player(target.pos, 12.0):
 				_sfx("block")
-				_burst(target.pos + Vector3.UP * 1.1, Color("#ffca65"), 9, 4.5, 0.3)
+				BattleFx.sparks(self, target.pos + target.facing * 0.45 + Vector3.UP * 1.2, Color("#ffca65"), target.facing, 12, 9.0, 70.0, 0.25)
 			attacker.freeze = float(data[4]) / 60.0
 			if float(target.guard_meter) <= 0.0:
 				target.blocking = false
@@ -2574,23 +2942,6 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 			attacker.weapon_node.visible = false
 			if attacker.is_player:
 				_notice("WAFFE ZERBROCHEN")
-	# Knockback (E-Schläger Heavy) + Wandschaden
-	if String(attacker.move) == "Weapon Heavy" and String(attacker.weapon) == "bat":
-		var push_dir := Vector3(float(target.pos.x) - float(attacker.pos.x), 0.0, float(target.pos.z) - float(attacker.pos.z))
-		push_dir = push_dir.normalized() if push_dir.length() > 0.05 else attacker.facing
-		var before_x: float = float(target.pos.x)
-		var before_z: float = float(target.pos.z)
-		var dest_x := clampf(before_x + push_dir.x * 5.0, -ARENA_LIMIT, ARENA_LIMIT)
-		var dest_z := clampf(before_z + push_dir.z * 5.0, -ARENA_LIMIT, ARENA_LIMIT)
-		target.pos = Vector3(dest_x, 0.0, dest_z)
-		if absf(dest_x - (before_x + push_dir.x * 5.0)) > 0.05 or absf(dest_z - (before_z + push_dir.z * 5.0)) > 0.05:
-			var extra: int = mini(int(target.hp), 30)
-			target.hp = int(target.hp) - extra
-			actual += extra
-			target.stagger = maxf(float(target.stagger), 0.7)
-			if int(target.hp) > 0 and not bool(target.relay_used) and float(target.relay_window) <= 0.0:
-				target.relay_window = 1.1
-				target.relay_open_by = attacker.id
 	if kind == "grab":
 		attacker.grab_bonus = 0
 	# Chain Pull zieht das Ziel heran
@@ -2613,9 +2964,12 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 	if opened_relay and int(attacker.team) == int(player.team) and int(attacker.id) != int(player.id) and not bool(player.eliminated):
 		_notice("T — RELAY! (20 Flow)")
 	var fin_now: bool = String(attacker.move) == String(Roster.CHARACTERS[String(attacker.char)].overdrive.finisher)
-	attacker.freeze = maxf(float(data[4]) / 60.0, 0.06 if (heavy or fin_now) else 0.0)
-	if heavy and kind not in ["rush", "multi"] and int(target.hp) > 0:
-		target.freeze = maxf(float(target.freeze), 0.045)
+	# Hitstop: beide frieren kurz ein, je härter desto länger
+	var stop := 0.17 if fin_now else (0.05 if kind in ["rush", "multi"] else (0.10 if heavy else 0.045))
+	attacker.freeze = maxf(float(data[4]) / 60.0, stop)
+	target.freeze = maxf(float(target.freeze), stop)
+	target.charging = false
+	target.move = ""
 	target.combo_hits = combo_hits + 1
 	target.combo_timer = 3.0
 	target.combo_team = attacker.team
@@ -2625,51 +2979,70 @@ func _apply_hit(attacker: Dictionary, target: Dictionary, base: int, heavy: bool
 	if attacker.is_player:
 		player_combo = int(target.combo_hits)
 		player_combo_timer = 3.0
-	impact = 1.0
-	flash_at = Vector3(float(target.pos.x), float(target.pos.y) + 1.3, float(target.pos.z))
-	if attacker.is_player or target.is_player or _flat_dist(target.pos, player.pos) < 8.0:
-		_sfx("heavy" if heavy else "punch")
-		_burst(target.pos + Vector3.UP * 1.2, Color("#ff668a") if heavy else Color("#ffd577"), 20 if heavy else 11, 8.5 if heavy else 5.5, 0.48 if heavy else 0.36)
-	# Anime-Slash-Bogen bei Schlägen, Spezialangriffen und Finishern
 	var move_name := String(attacker.move)
-	var is_finisher: bool = move_name == String(Roster.CHARACTERS[String(attacker.char)].overdrive.finisher)
-	if heavy or is_finisher or kind not in ["", "counter"] or move_name in ["Jab", "Cross", "Weapon Light"]:
-		var arc_color: Color = Color(attacker.color)
-		var arc_radius := 1.2
-		var arc_span := 130.0
-		var arc_tilt := 16.0
-		if is_finisher:
-			arc_radius = 2.1
-			arc_span = 220.0
-			arc_tilt = 30.0
-		elif heavy:
-			arc_radius = 1.65
-			arc_span = 185.0
-			arc_tilt = 28.0
-		elif kind == "aoe":
-			arc_radius = 1.9
-			arc_span = 310.0
-			arc_tilt = 0.0
-		Fx.slash_arc(self, Vector3(float(attacker.pos.x), 1.15, float(attacker.pos.z)) + attacker.facing * 0.55, attacker.facing, arc_color, arc_radius, arc_span, arc_tilt, 0.26 if (heavy or is_finisher) else 0.18)
-		if heavy or is_finisher or kind == "aoe":
-			Fx.shockwave(self, Vector3(float(target.pos.x), 0.07, float(target.pos.z)), arc_color, 0.5, 2.6 if is_finisher else 2.0, 0.42 if is_finisher else 0.32)
-		if is_finisher and (attacker.is_player or target.is_player):
-			slowmo_timer = maxf(slowmo_timer, 0.55)
+	var involved: bool = bool(attacker.is_player) or bool(target.is_player)
+	var chest := Vector3(float(target.pos.x), 1.2 + float(target.height), float(target.pos.z))
+	var hit_dir := _flat_dir(attacker.pos, target.pos)
+	var power := 1.9 if fin_now else (1.0 if heavy or move_name in ["Smash", "Vanish Strike"] else 0.5)
+	_apply_reaction(attacker, target, heavy, kind, fin_now)
+	target.flash = 1.0
+	_impact(target.pos, 0.35 + power * 0.45, involved)
+	if involved or _near_player(target.pos, 12.0):
+		_sfx("heavy" if power >= 1.0 else "punch")
+		var energy: Color = BattleFx.energy_color(Color(attacker.color))
+		BattleFx.hit(self, chest - hit_dir * 0.25, energy.lerp(Color("#ffb45a"), 0.35), hit_dir, power)
+		if power >= 1.0 or kind == "aoe":
+			Fx.shockwave(self, Vector3(chest.x, 0.07, chest.z), energy, 0.5, 3.6 if fin_now else 2.2, 0.45 if fin_now else 0.32)
+		if fin_now or kind in ["aoe", "grab"] or move_name == "Weapon Break":
+			BattleFx.crater(self, target.pos, energy, 5.0 if fin_now else 3.6, 22 if fin_now else 12)
+	if fin_now and involved:
+		slowmo_timer = maxf(slowmo_timer, 0.9)
+		impact_frame = 1.0
 	if kind == "chain_pull":
 		Fx.beam(self, Vector3(float(attacker.pos.x), 1.2, float(attacker.pos.z)), Vector3(float(target.pos.x), 1.1, float(target.pos.z)), Color(attacker.color), 0.055, 0.24)
 	if int(target.hp) > 0:
 		var dmg_text := "%d" % actual
-		if heavy or is_finisher:
-			dmg_text += "\nCRITICAL!"
-		_spawn_popup(target.pos, dmg_text, Color("#ffd24a") if (heavy or is_finisher) else Color("#fff3d0"))
+		if fin_now:
+			dmg_text += "!"
+		_spawn_popup(target.pos + Vector3.UP * float(target.height), dmg_text, Color("#ffd24a") if power >= 1.0 else Color("#fff3d0"), 1.5 if fin_now else (1.0 if power >= 1.0 else 0.7))
 	if int(target.hp) <= 0:
 		_down_fighter(target, attacker, "KO")
+
+func _swing_fx(f: Dictionary, kind: String, heavy: bool) -> void:
+	if not _near_player(f.pos, 14.0):
+		return
+	var move := String(f.move)
+	var fin: bool = move == String(Roster.CHARACTERS[String(f.char)].overdrive.finisher)
+	var radius := 2.3 if fin else (1.7 if heavy else 1.25)
+	var span := 220.0 if fin else (175.0 if heavy else 120.0)
+	var tilt: float = [18.0, -24.0, 32.0][int(f.id + sim_tick) % 3]
+	if kind == "aoe" or move in ["Roundhouse", "Vanish Strike"]:
+		span = 300.0
+		tilt = 8.0
+	elif move in ["Launcher", "Volt Upper", "Rising Heel"]:
+		tilt = 82.0
+	var at: Vector3 = Vector3(float(f.pos.x), 1.15 + float(f.height), float(f.pos.z)) + f.facing * 0.35
+	Fx.slash_arc(self, at, f.facing, BattleFx.energy_color(Color(f.color)), radius, span, tilt, 0.3 if heavy or fin else 0.2)
+
+func _perfect_dodge(f: Dictionary) -> void:
+	if float(f.dodge_cd) > 0.0:
+		return
+	f.dodge_cd = 0.6
+	f.flow = minf(100.0, float(f.flow) + 12.0)
+	if _near_player(f.pos, 14.0):
+		BattleFx.afterimage(self, f.node, Color(f.color), 0.5)
+		_spawn_popup(f.pos, "PERFECT DODGE!", Color("#8ef0ff"), 0.8)
+	if f.is_player:
+		_sfx("parry")
+		slowmo_timer = maxf(slowmo_timer, 0.6)
 
 # ---------------------------------------------------------------- Bots
 
 func _tick_bot(f: Dictionary, delta: float) -> void:
 	if String(f.move) != "" or bool(f.blocked):
 		f.blocking = false
+		return
+	if float(f.chase_time) > 0.0 and float(f.flow) >= 45.0 and rng.randf() < 0.03 and _try_chase(f):
 		return
 	if bool(f.blocking):
 		var held = _nearest_enemy(f, 8.0)
@@ -2733,6 +3106,11 @@ func _tick_bot(f: Dictionary, delta: float) -> void:
 	var dist: float = to_target.length()
 	var dir: Vector3 = to_target.normalized() if dist > 0.05 else f.facing
 	f.facing = dir
+	# Bot lädt auf Distanz Energie, wenn ihm der Flow ausgeht
+	if dist > (4.0 if bool(f.charging) else 6.5) and float(f.flow) < (85.0 if bool(f.charging) else 30.0):
+		_tick_charge(f, delta)
+		return
+	f.charging = false
 	# Bot-Deckung: blockt (und parryt mit etwas Glück), wenn ein Gegner ausholt
 	if dist < 2.9 and float(f.guard_meter) > 12.0 and String(target.move) != "":
 		var tdata: Array = _move_data(target, String(target.move))
@@ -2872,6 +3250,84 @@ func _sfx(key: String) -> void:
 	if audio != null:
 		audio.play_sfx(key)
 
+func _local_presentation() -> bool:
+	# Zeitlupe/Nahaufnahme nur offline und mit Bild – online darf niemand das Match anhalten
+	return net_mode == "" and DisplayServer.get_name() != "headless"
+
+func _start_cinematic(seconds: float) -> void:
+	if _local_presentation():
+		cinematic_timer = seconds
+		cinematic_total = seconds
+
+func _near_player(at: Vector3, dist: float) -> bool:
+	return not player.is_empty() and _flat_dist(at, player.pos) < dist
+
+# Kamerawackeln nach Entfernung; volle Bildschirmwucht nur, wenn der Spieler beteiligt ist.
+func _impact(at: Vector3, strength: float, involved: bool) -> void:
+	flash_at = Vector3(at.x, 1.3, at.z)
+	if involved:
+		impact = maxf(impact, strength)
+		punch = maxf(punch, strength)
+	elif not player.is_empty():
+		impact = maxf(impact, strength * 0.35 * clampf(1.0 - _flat_dist(at, player.pos) / 9.0, 0.0, 1.0))
+
+# Effekte auf dem Client aus dem bestätigten Zustand ableiten
+func _client_feedback(f: Dictionary, old_hp: float, was_out: bool) -> void:
+	if net_mode != "client":
+		return
+	if bool(f.eliminated) and not was_out:
+		f.ko_time = 1.5
+	if float(f.hp) < old_hp - 25.0 and _near_player(f.pos, 14.0):
+		f.flash = 1.0
+		var strong := old_hp - float(f.hp) >= 75.0
+		BattleFx.hit(self, f.pos + Vector3.UP * (1.2 + float(f.height)), Color("#ffb45a"), -f.facing, 1.0 if strong else 0.5)
+		_sfx("heavy" if strong else "punch")
+		if bool(f.is_player):
+			punch = maxf(punch, 0.8 if strong else 0.4)
+
+# ---- Zielerfassung
+
+func _valid_lock(f) -> bool:
+	return f is Dictionary and not bool(f.eliminated) and not bool(f.downed) and int(f.team) != int(player.team) and _flat_dist(f.pos, player.pos) < LOCK_RANGE + 3.0
+
+func lock_target() -> Variant:
+	if not lock_on or player.is_empty() or bool(player.eliminated):
+		return null
+	var current = _fighter_by_id(lock_id)
+	if _valid_lock(current):
+		return current
+	var next = _nearest_enemy(player, LOCK_RANGE)
+	lock_id = int(next.id) if next != null else -1
+	return next
+
+func _toggle_lock() -> void:
+	lock_on = not lock_on
+	lock_id = -1
+	_notice("ZIELERFASSUNG AN" if lock_on else "ZIELERFASSUNG AUS")
+
+func _cycle_lock() -> void:
+	lock_on = true
+	var options: Array = []
+	for f in fighters:
+		if _valid_lock(f):
+			options.append(f)
+	if options.is_empty():
+		return
+	options.sort_custom(func(a, b): return _flat_dist(a.pos, player.pos) < _flat_dist(b.pos, player.pos))
+	var index := -1
+	for i in range(options.size()):
+		if int(options[i].id) == lock_id:
+			index = i
+	lock_id = int(options[(index + 1) % options.size()].id)
+
+# Bevorzugtes Ziel: beim Spieler das erfasste, sonst der nächste Gegner
+func _aim_target(f: Dictionary, max_dist: float) -> Variant:
+	if bool(f.is_player):
+		var locked = lock_target()
+		if locked != null and _flat_dist(f.pos, locked.pos) < max_dist:
+			return locked
+	return _nearest_enemy(f, max_dist)
+
 func _show_cutin(sub_title: String, color: Color) -> void:
 	cutin_title = player_char.to_upper()
 	cutin_sub = sub_title.to_upper()
@@ -2883,21 +3339,28 @@ func _show_cutin(sub_title: String, color: Color) -> void:
 func _burst(pos: Vector3, color: Color, count := 12, speed := 6.0, lifetime := 0.42) -> void:
 	Fx.burst(self, pos, color, count, speed, lifetime)
 
-func _spawn_popup(pos: Vector3, text: String, tint: Color) -> void:
+func _spawn_popup(pos: Vector3, text: String, tint: Color, size := 1.0) -> void:
+	if not _near_player(pos, 18.0):
+		return
 	var label := Label3D.new()
 	label.text = text
-	label.font_size = 68
+	label.font = POPUP_FONT
+	label.font_size = 80
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.pixel_size = 0.008
+	label.pixel_size = 0.0042 * size
 	label.modulate = tint
 	label.outline_size = 20
 	label.outline_modulate = Color("#121624")
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.no_depth_test = true
 	add_child(label)
-	label.position = Vector3(float(pos.x) + rng.randf_range(-0.35, 0.35), 1.95, float(pos.z))
-	label.rotation.z = rng.randf_range(-0.2, 0.2)
-	popups.append({"node": label, "life": 0.6, "height": 0.0})
+	# seitlich neben die Figur, damit der Kampf frei bleibt (randf: Bot-Zufall unberührt)
+	var aside := Vector3.ZERO
+	if camera != null and camera.is_inside_tree():
+		aside = camera.global_transform.basis.x * (0.75 if randf() < 0.5 else -0.75)
+	var base_y := 1.75 + float(pos.y) + randf_range(0.0, 0.35)
+	label.position = Vector3(float(pos.x) + aside.x, base_y, float(pos.z) + aside.z)
+	popups.append({"node": label, "life": 0.7, "height": 0.0, "base": base_y})
 
 func _add_feed(text: String, tint: Color) -> void:
 	feed.append([text, 6.0, tint])
@@ -2906,8 +3369,10 @@ func _add_feed(text: String, tint: Color) -> void:
 
 func _rigged_anim_info(f: Dictionary, moving: bool) -> Array:
 	var move_name := String(f.move)
-	if bool(f.downed):
+	if bool(f.downed) or float(f.floor_time) > 0.14:
 		return ["down", "Lie_Idle", 1.0]
+	if bool(f.flung) or (bool(f.eliminated) and float(f.ko_time) > 0.0):
+		return ["launched", "Hit_A", 1.0]
 	if move_name != "":
 		var clip := "Unarmed_Melee_Attack_Punch_A"
 		match move_name:
@@ -2919,7 +3384,9 @@ func _rigged_anim_info(f: Dictionary, moving: bool) -> Array:
 			"Weapon Heavy": clip = "2H_Melee_Attack_Chop"
 			"Weapon Break": clip = "2H_Melee_Attack_Spin"
 			"Sign Throw": clip = "Throw"
-			"Dash": clip = "Dodge_Forward"
+			"Dash", "Homing": clip = "Dodge_Forward"
+			"Roundhouse", "Vanish Strike": clip = "Unarmed_Melee_Attack_Kick"
+			"Smash": clip = "2H_Melee_Attack_Chop"
 			"Relay Strike": clip = "Unarmed_Melee_Attack_Punch_B"
 			"Slipstream": clip = "Unarmed_Melee_Attack_Punch_A"
 			"Volt Upper": clip = "Unarmed_Melee_Attack_Kick"
@@ -2946,43 +3413,62 @@ func _rigged_anim_info(f: Dictionary, moving: bool) -> Array:
 		return ["block", "Blocking", 1.0]
 	if float(f.stagger) > 0.0:
 		return ["hit", "Hit_A", 1.5]
+	if bool(f.charging):
+		return ["charge", "Blocking", 1.0]
 	if moving:
 		return ["run", "Running_A", 1.15]
+	# Kampfhaltung, sobald ein Gegner in der Nähe ist
+	if _nearest_enemy(f, 7.5) != null:
+		return ["stance", "Unarmed_Idle", 1.0]
 	return ["idle", "Unarmed_Idle", 1.0]
 
 func _update_visuals(delta: float) -> void:
+	anim_time += delta
+	punch = maxf(0.0, punch - delta * 4.5)
+	impact_frame = maxf(0.0, impact_frame - delta * 24.0)
+	var cine := cinematic_timer > 0.0
 	if speedlines != null:
-		var speed_intensity := impact * 0.85 + (0.42 if cutin_timer > 0.0 else 0.0)
-		if not player.is_empty() and String(player.move) == "Dash":
-			speed_intensity += 0.28
+		var speed_intensity := punch * 0.8 + (0.55 if cine else 0.0)
+		if not player.is_empty() and String(player.move) in ["Dash", "Homing"]:
+			speed_intensity += 0.6
 		speedlines.material.set_shader_parameter("intensity", clampf(speed_intensity, 0.0, 1.0))
+		if cutin_timer <= 0.0:
+			speedlines.material.set_shader_parameter("line_color", Color.WHITE)
 	for f in fighters:
 		var rig: Node3D = f.node
-		rig.visible = not bool(f.eliminated)
-		if not rig.visible:
+		if bool(f.eliminated):
+			_animate_ko(f, rig, delta)
 			continue
-		var target_pos := Vector3(float(f.pos.x), 0.0, float(f.pos.z))
+		rig.visible = true
+		var target_pos := Vector3(float(f.pos.x), float(f.height), float(f.pos.z))
 		var moved := 0.0
 		if delta > 0.0:
 			moved = _flat_dist(rig.position, target_pos)
 			if moved > 0.002 and f.move == "":
 				f.walk = float(f.walk) + moved * 6.0
-			rig.position = rig.position.lerp(target_pos, minf(1.0, delta * 18.0))
+			rig.position = rig.position.lerp(target_pos, minf(1.0, delta * (30.0 if bool(f.flung) or f.move != "" else 18.0)))
 		else:
 			rig.position = target_pos
-		rig.rotation.y = atan2(float(f.facing.x), float(f.facing.z))
-		var walking: bool = f.move == "" and not f.downed and moved > 0.002
+		var yaw := atan2(float(f.facing.x), float(f.facing.z))
+		rig.rotation.y = lerp_angle(rig.rotation.y, yaw, minf(1.0, delta * 22.0)) if delta > 0.0 else yaw
+		var walking: bool = f.move == "" and not f.downed and not bool(f.flung) and moved > 0.012 and f.wish.length() > 0.05
+		if net_mode == "client":
+			walking = f.move == "" and not f.downed and not bool(f.flung) and moved > 0.012
 		var hit_pose: bool = String(f.move) != "" and not bool(f.downed)
+		_update_fighter_fx(f, rig, delta)
 		if bool(rig.get_meta("vroid", false)):
-			if bool(f.downed):
-				rig.rotation.x = -1.45
-				rig.position.y = 0.42
-			else:
-				rig.rotation.x = 0.0
-				rig.position.y = 0.0
-			rig.rotation.z = 0.0
+			_lean_rig(f, rig, delta)
 			var v_anim := _rigged_anim_info(f, walking)
-			VroidChar.animate(rig, String(v_anim[0]), elapsed + float(f.id) * 0.37, int(f.frame))
+			var timing := {"frozen": float(f.freeze) > 0.0 or (cine and not bool(f.is_player))}
+			if String(f.move) != "":
+				var md := _move_data(f, String(f.move))
+				timing["startup"] = float(int(md[0]) + 1) / 60.0
+				timing["total"] = float(int(md[0]) + int(md[1]) + int(md[2])) / 60.0
+				timing["progress"] = float(f.frame) / float(maxi(int(md[0]) + int(md[1]), 1))
+			var state := String(v_anim[0])
+			if cine and bool(f.is_player):
+				state = "charge"
+			VroidChar.animate(rig, state, anim_time + float(f.id) * 0.37, int(f.frame), timing)
 		elif bool(rig.get_meta("rigged", false)):
 			rig.rotation.x = 0.0
 			rig.rotation.z = 0.0
@@ -3018,13 +3504,12 @@ func _update_visuals(delta: float) -> void:
 				foot.material_override.set_shader_parameter("pulse", 1.9 if od_active else 0.6)
 			var ring_scale := (1.08 + 0.05 * sin(elapsed * 9.0 + float(f.id))) if od_active else 1.0
 			foot.scale = Vector3(ring_scale, ring_scale, 1.0)
+		var grounded: bool = float(f.height) < 0.3 and not bool(f.downed) and float(f.floor_time) <= 0.14
+		foot.visible = grounded
+		var blob: Node3D = rig.get_node_or_null("BlobShadow")
+		if blob != null:
+			blob.visible = grounded
 		f.weapon_node.visible = String(f.weapon) != ""
-	# Treffer-Blitz
-	flash.visible = impact > 0.01
-	if flash.visible:
-		flash.position = flash_at
-		flash.scale = Vector3.ONE * (0.7 + impact * 0.9)
-		flash.rotation.z = elapsed * 9.0
 	# Bounty-Markierung
 	var bounty_fighter = null
 	for f in fighters:
@@ -3076,41 +3561,195 @@ func _update_visuals(delta: float) -> void:
 				tag.queue_free()
 			continue
 		entry.height = float(entry.height) + delta * 1.5
-		tag.position.y = 1.95 + float(entry.height)
+		tag.position.y = float(entry.base) + float(entry.height)
 		var tint: Color = tag.modulate
 		tint.a = clampf(float(entry.life) / 0.28, 0.0, 1.0)
 		tag.modulate = tint
-		var pop_scale := 1.0 + maxf(0.0, float(entry.life) - 0.45) * 1.6
+		var pop_scale := 1.0 + maxf(0.0, float(entry.life) - 0.58) * 9.0
 		tag.scale = Vector3.ONE * pop_scale
 		alive_popups.append(entry)
 	popups = alive_popups
-	# Kamera folgt dem Spieler (oder dem Team)
-	var focus_pos := Vector3.ZERO
-	var has_focus := false
-	if not bool(player.eliminated):
-		focus_pos = Vector3(float(player.pos.x), 0.0, float(player.pos.z))
-		has_focus = true
-	else:
+	_update_camera(delta)
+	_update_screen_fx(delta)
+
+# Körperneigung: liegend, im Flug nach hinten gekippt, beim Sprint vorgebeugt
+func _lean_rig(f: Dictionary, rig: Node3D, delta: float) -> void:
+	var lean := 0.0
+	if bool(f.downed) or float(f.floor_time) > 0.14:
+		lean = -1.5
+		rig.position.y = maxf(rig.position.y, 0.14)
+	elif bool(f.flung):
+		lean = -1.15 if float(f.vy) < 2.0 or f.kb.length() > 6.0 else -0.55
+	rig.rotation.x = lerp_angle(rig.rotation.x, lean, minf(1.0, delta * 16.0)) if delta > 0.0 else lean
+	rig.rotation.z = 0.0
+
+# Besiegte fliegen noch ein Stück, schlagen auf und lösen sich in Energie auf (rein optisch).
+func _animate_ko(f: Dictionary, rig: Node3D, delta: float) -> void:
+	if float(f.ko_time) <= 0.0:
+		rig.visible = false
+		return
+	f.ko_time = float(f.ko_time) - delta
+	var aura: Node3D = f.aura
+	BattleFx.set_aura(aura, 0.0, delta)
+	if float(f.ko_time) <= 0.0:
+		rig.visible = false
+		if _near_player(rig.position, 20.0):
+			BattleFx.vanish(self, rig.position, Color(f.color))
+		return
+	var in_air := rig.position.y > 0.14 or float(f.vy) > 0.0
+	if in_air:
+		f.vy = float(f.vy) - GRAVITY * 0.8 * delta
+	rig.position += (f.kb + Vector3.UP * (float(f.vy) if in_air else 0.0)) * delta
+	f.kb = f.kb * exp(-delta * (1.4 if in_air else 5.0))
+	if in_air and rig.position.y <= 0.14:
+		f.vy = 0.0
+		if _near_player(rig.position, 16.0):
+			BattleFx.dust(self, rig.position, 9, 1.0, 2.8, 0.7)
+	rig.position.y = maxf(rig.position.y, 0.14)
+	rig.rotation.x = lerp_angle(rig.rotation.x, -1.5, minf(1.0, delta * 9.0))
+	if bool(rig.get_meta("vroid", false)):
+		VroidChar.animate(rig, "launched" if in_air else "down", anim_time + float(f.id) * 0.37, 0)
+
+# Aura, Kampfspuren, Trefferblitz, Nachbilder und Staubspuren je Kämpfer
+func _update_fighter_fx(f: Dictionary, rig: Node3D, delta: float) -> void:
+	f.flash = maxf(0.0, float(f.flash) - delta * 9.0)
+	var od_active: bool = float(f.od_ticks) > 0.0
+	var spending: bool = not f.spec.is_empty() and String(f.move) != ""
+	var level := 0.0
+	if bool(f.charging) or (cinematic_timer > 0.0 and bool(f.is_player)):
+		level = 1.0
+	elif od_active:
+		level = 0.72
+	elif spending or String(f.move) == "Homing":
+		level = 0.5
+	var close_up := cinematic_timer > 0.0
+	BattleFx.set_aura(f.aura, level, delta, 1.15 if od_active else 1.0, 0.2 if close_up else 1.0)
+	var energy := float(f.aura.get_meta("level")) * (0.04 if close_up else 0.45)
+	# Nahaufnahme: niemand steht zwischen Kamera und Hauptfigur
+	if close_up and not bool(f.is_player) and camera != null and _flat_dist(f.pos, camera.position) < 2.6:
+		rig.visible = false
+	var wear := clampf((780.0 - float(f.hp)) / 650.0, 0.0, 1.0)
+	# Shader-Werte nur bei Änderung schreiben (12 Kämpfer × 13 Materialien)
+	var look := Vector4(snappedf(energy, 0.02), snappedf(wear, 0.02), snappedf(float(f.flash), 0.05), 0.82 if close_up else 1.0)
+	if look != f.look:
+		f.look = look
+		for mat in rig.get_meta("hero_mats", []):
+			mat.set_shader_parameter("energy", look.x)
+			mat.set_shader_parameter("wear", look.y)
+			mat.set_shader_parameter("hit_flash", look.z)
+			mat.set_shader_parameter("brightness", look.w)
+	# Spuren bei hohem Tempo
+	f.trail = float(f.trail) - delta
+	if float(f.trail) > 0.0 or not _near_player(f.pos, 16.0) or delta <= 0.0:
+		return
+	if String(f.move) in ["Dash", "Homing"] and int(f.frame) < 14:
+		f.trail = 0.05
+		BattleFx.afterimage(self, rig, BattleFx.energy_color(Color(f.color)), 0.24)
+	elif bool(f.flung) and f.kb.length() > 9.0:
+		f.trail = 0.06
+		BattleFx.dust(self, rig.position + Vector3.UP * 0.3, 2, 0.55, 0.8, 0.5)
+	elif float(f.height) <= 0.0 and f.kb.length() > 5.0:
+		f.trail = 0.05
+		BattleFx.dust(self, rig.position, 3, 0.6, 1.4, 0.55)
+	elif bool(f.charging):
+		f.trail = 0.28
+		BattleFx.dust(self, rig.position, 4, 0.8, 3.0, 0.6)
+		BattleFx.rocks(self, rig.position, 3, 3.5)
+
+# ---------------------------------------------------------------- Kamera
+
+func _update_camera(delta: float) -> void:
+	if camera == null:
+		return
+	cam_free_timer = maxf(0.0, cam_free_timer - delta)
+	var subject = player
+	if bool(player.eliminated) and float(player.ko_time) <= 0.0:
+		subject = null
 		for f in fighters:
 			if f.team == player.team and not f.eliminated:
-				focus_pos = Vector3(float(f.pos.x), 0.0, float(f.pos.z))
-				has_focus = true
+				subject = f
 				break
-	if has_focus and camera != null:
-		# Action-Kamera wie im Dungeon-Brawler: nah, schräg hinter der Schulter,
-		# Blick leicht nach vorn in den Kampf.
+		if subject == null:
+			return
+	var body: Vector3 = subject.node.position
+	var focus_pos := Vector3(body.x, 0.0, body.z)
+	# Nahaufnahme von schräg vorn unten (Overdrive / Finisher)
+	if cinematic_timer > 0.0:
+		var u := 1.0 - cinematic_timer / maxf(cinematic_total, 0.01)
+		var front: Vector3 = subject.facing.rotated(Vector3.UP, 0.55 - u * 0.35)
+		camera.position = focus_pos + front * lerpf(3.0, 1.95, smoothstep(0.0, 1.0, u)) + Vector3.UP * (0.75 + body.y)
+		camera.fov = 46.0
+		cam_look = focus_pos + Vector3.UP * (1.22 + body.y)
+		camera.look_at(cam_look, Vector3.UP)
+		camera.rotate_object_local(Vector3.BACK, 0.10 - u * 0.06)
+		camera.set_meta("cut", true)
+		return
+	var cut: bool = camera.has_meta("cut")      # harter Schnitt zurück ins Spiel
+	if cut:
+		camera.remove_meta("cut")
+	var zoom := cam_distance / 6.6
+	var foe = lock_target() if subject == player else null
+	var desired: Vector3
+	var look_target: Vector3
+	var fov := 52.0
+	if foe != null:
+		# Duell-Kamera: tief hinter der Schulter, beide Kämpfer im Bild
+		var foe_body: Vector3 = foe.node.position
+		var gap := _flat_dist(focus_pos, foe_body)
+		if cam_free_timer <= 0.0 and gap > 0.9:
+			var behind := (-_flat_dir(focus_pos, foe_body)).rotated(Vector3.UP, 0.44)
+			var turn := clampf(delta * (2.6 if String(player.move) == "" else 1.5), 0.0, 1.0)
+			var angle := camera_heading.signed_angle_to(behind, Vector3.UP)
+			camera_heading = camera_heading.rotated(Vector3.UP, angle * (1.0 if cut else turn)).normalized()
+		var dist := (3.5 + clampf(gap, 0.0, 9.0) * 0.36) * zoom
+		var high := maxf(body.y, foe_body.y)
+		var mid := Vector3(lerpf(focus_pos.x, foe_body.x, 0.42), 0.0, lerpf(focus_pos.z, foe_body.z, 0.42))
+		desired = focus_pos.lerp(mid, 0.35) + camera_heading * dist + Vector3.UP * (1.45 * zoom + 0.10 * gap + high * 0.35)
+		look_target = mid + Vector3.UP * (1.0 + high * 0.55)
+		fov = 54.0
+	else:
 		var forward := Vector3(-camera_heading.x, 0.0, -camera_heading.z).normalized()
 		var side := forward.cross(Vector3.UP).normalized()
-		var desired := focus_pos + camera_heading * cam_distance + Vector3.UP * (cam_distance * 0.46) + side * 0.9
-		if impact > 0.01:
-			desired += Vector3(sin(elapsed * 83.0), cos(elapsed * 71.0), sin(elapsed * 59.0)) * impact * 0.22
-		var look_target := focus_pos + forward * (cam_distance * 0.28) + Vector3.UP * 1.15 + side * 0.3
-		if delta > 0.0:
-			camera.position = camera.position.lerp(desired, clampf(delta * 7.0, 0.0, 1.0))
-			cam_look = cam_look.lerp(look_target, clampf(delta * 8.0, 0.0, 1.0))
-		else:
-			camera.position = desired
-			cam_look = look_target
-		var target_fov := 50.0 - impact * 3.0 - (2.5 if cutin_timer > 0.0 else 0.0) - (1.5 if player_combo >= 3 else 0.0)
-		camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 9.0, 0.0, 1.0)) if delta > 0.0 else target_fov
-		camera.look_at(cam_look, Vector3.UP)
+		desired = focus_pos + camera_heading * cam_distance * 0.86 + Vector3.UP * (cam_distance * 0.34 + body.y * 0.5) + side * 0.8
+		look_target = focus_pos + forward * (cam_distance * 0.28) + Vector3.UP * (1.2 + body.y * 0.5) + side * 0.3
+	if delta > 0.0 and not cut:
+		camera.position = camera.position.lerp(desired, clampf(delta * 7.5, 0.0, 1.0))
+		cam_look = cam_look.lerp(look_target, clampf(delta * 9.0, 0.0, 1.0))
+	else:
+		camera.position = desired
+		cam_look = look_target
+	camera.look_at(cam_look, Vector3.UP)
+	if impact > 0.01:
+		var shake := impact * impact * 0.16
+		camera.h_offset = sin(anim_time * 83.0) * shake
+		camera.v_offset = cos(anim_time * 71.0) * shake
+	else:
+		camera.h_offset = 0.0
+		camera.v_offset = 0.0
+	var rushing: bool = String(player.move) in ["Dash", "Homing"]
+	var target_fov := fov - punch * 7.0 + (9.0 if rushing else 0.0)
+	camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 11.0, 0.0, 1.0)) if delta > 0.0 and not cut else target_fov
+
+func _update_screen_fx(_delta: float) -> void:
+	if screen_fx == null or player.is_empty():
+		return
+	var center := Vector2(0.5, 0.5)
+	if punch > 0.05 and camera.is_inside_tree() and not camera.is_position_behind(flash_at):
+		center = camera.unproject_position(flash_at) / get_viewport().get_visible_rect().size
+	var rushing: bool = String(player.move) in ["Dash", "Homing"]
+	screen_fx.set_shader_parameter("center", center.clamp(Vector2(0.1, 0.1), Vector2(0.9, 0.9)))
+	screen_fx.set_shader_parameter("blur", clampf(maxf((punch - 0.35) * 1.1, 0.55 if rushing else 0.0), 0.0, 1.0))
+	screen_fx.set_shader_parameter("fringe", clampf(punch - 0.3, 0.0, 1.0))
+	screen_fx.set_shader_parameter("impact_frame", clampf(impact_frame, 0.0, 1.0))
+	screen_fx.set_shader_parameter("tint", BattleFx.energy_color(Color(player.color)))
+	var mood := 0.0
+	if cinematic_timer > 0.0:
+		mood = 0.9
+	elif float(player.od_ticks) > 0.0 and not bool(player.eliminated):
+		mood = 0.5
+	elif bool(player.charging):
+		mood = 0.3
+	var now := float(screen_fx.get_meta("mood", 0.0))
+	now = move_toward(now, mood, 0.06)
+	screen_fx.set_meta("mood", now)
+	screen_fx.set_shader_parameter("tint_amount", now)

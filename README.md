@@ -57,7 +57,17 @@ In beiden Szenen führt `Esc` zurück ins Menü.
 - **Präsentation**: Comic-Schriftzüge (BAM!/POW!/K.O.!) bei harten Treffern, Trefferblitz, Kamera-Shake, Storm-Ring und Bounty-Markierung in 3D.
 - HUD mit eigenem Status, Teamliste, Storm-Timer, Kill-Feed, Spezial-/Waffen-/Overdrive-Karten, Buff-Timern, Minimap und Endanzeige mit Platzierung.
 
-Steuerung Royale (MMO-/Fortnite-artig): `Tab` öffnet/schließt die Debug-Leiste (Modus, Charakter, Neustart). `WASD` bewegt **relativ zur Kamera** (W läuft von der Kamera weg, S auf sie zu, A/D seitlich); `Rechte Maustaste + Mausziehen` dreht die Kamera, `Mausrad` zoomt, `←/→` dreht ebenfalls. `Shift` Dash, `J` Light, `K` Heavy, `I` Launcher, `1/2/3` Specials, `L` Block/Parry, `T` Relay, `E` Aufheben/Interagieren, `G` Schildwurf, `P` Overdrive/Finisher, `R` Neustart, `Esc` Menü.
+Steuerung Royale (MMO-/Fortnite-artig): `Tab` öffnet/schließt die Debug-Leiste (Modus, Charakter, Neustart). `WASD` bewegt **relativ zur Kamera** (W läuft von der Kamera weg, S auf sie zu, A/D seitlich); `Rechte Maustaste + Mausziehen` dreht die Kamera, `Mausrad` zoomt, `←/→` dreht ebenfalls. `Shift` Dash, `J` Light, `K` Heavy, `I` Launcher, `1/2/3` Specials, `L` Block/Parry, `T` Relay, `E` Aufheben/Interagieren, `G` Schildwurf, `P` Overdrive/Finisher, `R` Neustart, `Esc` Menü. Neu: `C` halten lädt Flow auf, `Q` wechselt das Ziel, `F` schaltet die Zielerfassung ein/aus.
+
+**Arena-Fighter-Kampfsystem** (Posen in `Godot/combat_clips.gd`, Effekte in `Godot/battle_fx.gd`):
+
+- `J J J J`: Jab, Cross, Roundhouse, Smash. Der letzte Schlag schleudert den Gegner weg; an der Ringgrenze prallt er ab.
+- `I`, danach `J`: Launcher mit Luftkombo und Schmetterschlag zum Boden.
+- `Shift` nach dem Wegschleudern: Verfolgen per Blitzschritt (15 Flow, höchstens dreimal pro Kombo).
+- `J`/`K` auf Distanz (bis 7,5 m): Sprintangriff auf das erfasste Ziel.
+- Ausweichen im letzten Moment belohnt mit kurzer Zeitlupe und Konterfenster.
+- Duell-Kamera, Auren, Krater, Kampfspuren und Nahaufnahme bei Overdrive/Finisher (Nahaufnahme nur offline).
+- HUD-Schrift: Russo One (SIL OFL, Lizenz in `Godot/art/fonts/OFL.txt`).
 
 KI-Bots nutzen Specials, blocken/parrien gelegentlich und führen Relays aus; die Blockwahrscheinlichkeit ist über `bot_block_chance` einstellbar.
 
@@ -78,6 +88,13 @@ godot --path Godot res://royale.tscn -- --join=192.168.1.20 --port=7777
 ```
 
 - Host ohne Dedicated-Modus per Kommandozeile: `-- --host --mode=duos --port=7777`. Der Modus wird vom Host vorgegeben und per Snapshot an die Clients übertragen. Kein Client-Prediction/Rollback — gedacht für LAN/lokale Verbindungen und als netzwerkfähige Grundlage für den späteren UE5-Dedicated-Server.
+
+### VRoid-Kämpfer (`Godot/vroid_character.gd`, `hero*.gdshader`)
+
+- `hero.gdshader`: eigener Charakter-Shader nach MToon-Vorbild mit Licht-/Schattenfarbe je Material, Normal-Maps, Haar-Glanzband, Stoffstruktur und begrenzter Helligkeit. `hero_face.gdshader` zeichnet Iris, Wimpern und Brauen (mit `depth_bias` 3 cm vor der Haut, damit die VRoid-Gesichtsebenen nicht von der Haut verdeckt werden), `hero_outline.gdshader` die dünne farbige Kontur.
+- Mimik je Kampfzustand und Blinzeln über die VRoid-Blendshapes (`FACES`), schwingende Haare/Kapuzen über `SpringBoneSimulator3D`.
+- 4× MSAA ist Standard und im Menü unter Einstellungen → Kantenglättung abschaltbar (bis zum Beenden).
+- Porträts neu rendern: `godot --path Godot --script ../Tools/render_portraits.gd`, danach `--import`.
 
 ### Anime-Look (`toon.gdshader`, `outline.gdshader`, `char_rig.gd`, `fx.gd`)
 
@@ -127,7 +144,7 @@ godot --headless --path Godot --script smoke.gd
 godot --headless --path Godot --script smoke_royale.gd
 ```
 
-`smoke.gd` prüft die bisherigen 25 Labor-Checks plus Roster-, Waffen-, Buff-, Blutrausch- und Gegner-Special-Tests (44 Checks). `smoke_royale.gd` prüft Aufbau (Solo/Duos/Trios), Bewegung, Angriffe, Specials, Loot, Pods, Downed/Revive inkl. Rettungsfortschritt, Block/Parry/Guard-Break/Mora-Gegengewicht, Tag-Relay, K.O./Blutrausch/Bounty/Drop, Storm, Match-Ende, Overdrive, Profil/Persistenz/Paletten, Snapshot-Roundtrip, Remote-Steuerung, geriggte KayKit-Animationen, MMO-Kamera-Bewegung und einen längeren Bot-Kampf (44 Checks). Host/Client und Dedicated-Server wurden zusätzlich als zwei getrennte Headless-Prozesse über ENet verifiziert (Slot-Zuweisung, erster Snapshot, Verlassen → Bot).
+`smoke.gd` prüft die bisherigen 25 Labor-Checks plus Roster-, Waffen-, Buff-, Blutrausch- und Gegner-Special-Tests (44 Checks). `smoke_royale.gd` prüft Aufbau (Solo/Duos/Trios), Bewegung, Angriffe, Specials, Loot, Pods, Downed/Revive inkl. Rettungsfortschritt, Block/Parry/Guard-Break/Mora-Gegengewicht, Tag-Relay, K.O./Blutrausch/Bounty/Drop, Storm, Match-Ende, Overdrive, Profil/Persistenz/Paletten, Snapshot-Roundtrip, Remote-Steuerung, geriggte KayKit-Animationen, MMO-Kamera-Bewegung einen längeren Bot-Kampf und das Arena-Fighter-Kampfsystem (57 Checks). Host/Client und Dedicated-Server wurden zusätzlich als zwei getrennte Headless-Prozesse über ENet verifiziert (Slot-Zuweisung, erster Snapshot, Verlassen → Bot).
 
 Im Combat-Labor wählst du oben deinen Kämpfer (Kai, Mora, Yuna, Jinx, Ren) und den Gegner; alle 18 Specials, Waffen über `E` an den fünf Loot-Spots, Map-Buffs an den Pods sowie Overdrive-Finisher sind verfügbar. In den Duell-Modi nutzt der Gegner-Bot jetzt jeden dritten Angriff ein Charakter-Special seines gewählten Kämpfers (z. B. Moras Chain Snare/Concrete Embrace, Yunas Comet Step, Jinx' Rubberneck); Command-Grabs sind nicht blockbar, der Warnring färbt sich in der Kämpferfarbe.
 

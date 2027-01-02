@@ -6,18 +6,37 @@ extends RefCounted
 # Clips mit). Siehe Godot/models/vroid/README.md.
 
 const Fx = preload("res://fx.gd")
-const OUTLINE = preload("res://outline.gdshader")
+const HERO = preload("res://hero.gdshader")
+const HERO_FACE = preload("res://hero_face.gdshader")
+const HERO_OUTLINE = preload("res://hero_outline.gdshader")
 const AnimFSM = preload("res://anim_fsm.gd")
+const CombatClips = preload("res://combat_clips.gd")
+# Zustand der StateMachine -> Clip. Die in Blender gebackenen Clips werden durch
+# die Kampfposen aus combat_clips.gd ergänzt (Stance, Smash, Uppercut, …).
 const FSM_CLIPS := {
-	"idle": "Idle", "walk": "Run", "dash": "Dash", "jab": "Jab", "cross": "Cross",
-	"heavy": "Heavy", "kick": "Kick", "throw": "Throw", "block": "Block", "hit": "Hit", "downed": "Down"
+	"idle": "Idle", "walk": "Run", "stance": "Stance", "dash": "Rush", "jab": "Jab", "cross": "Cross",
+	"heavy": "Smash", "uppercut": "Uppercut", "slam": "Slam", "palm": "Palm", "kick": "Kick", "throw": "Throw",
+	"charge": "Charge", "block": "Guard", "hit": "Flinch", "launched": "Launched", "downed": "Floor"
 }
+# Welche Pose ein Angriff benutzt (alles Übrige: Jab)
+const MOVE_STATES := {
+	"Cross": "cross", "Slipstream": "cross", "Relay Strike": "cross", "False Start": "dash", "Homing": "dash", "Dash": "dash",
+	"Roundhouse": "kick", "Comet Step": "kick", "Rising Heel": "kick", "Wrong Way": "kick", "Fault Line": "kick", "Weapon Light": "kick",
+	"Orbit Break": "kick", "Falling Constellation": "kick", "Vanish Strike": "kick",
+	"Sign Throw": "throw", "Concrete Embrace": "throw", "Chain Snare": "palm", "Palm Reversal": "palm", "Silent Frame": "palm", "Rubberneck": "palm",
+	"Launcher": "uppercut", "Volt Upper": "uppercut",
+	"Anchor Drop": "slam", "Iron Cathedral": "slam", "Weapon Break": "slam", "Bodyguard": "block",
+	"Heavy": "heavy", "Smash": "heavy", "Counter": "heavy", "Weapon Heavy": "heavy", "Redline Finish": "heavy", "Broken Panel": "heavy", "Corner Rush": "jab"
+}
+# Angriffe mit voller Körperdrehung (Umdrehungen bis zum Ende der aktiven Frames)
+const SPIN_MOVES := {"Roundhouse": 1.0, "Orbit Break": 2.0, "Falling Constellation": 3.0, "Vanish Strike": 1.0, "Wrong Way": 1.0}
 
 # Auto-Discovery: Jede Datei "<name>.glb" oder "<name>.vrm.glb" in
 # res://models/vroid/ wird automatisch dem Kämpfer mit diesem Namen zugeordnet
 # (z. B. mora.glb, yuna.glb, jinx.glb, ren.glb). Fehlt eine Datei, greift der
 # KayKit-Fallback in royale.gd.
 static var _discovered: Dictionary = {}
+static var _baked_cache: Dictionary = {}
 static var _discovered_done := false
 const ANIM_SOURCE := "res://models/vroid/Kai_anims.glb"
 const ANIM_CLIPS := ["Idle", "Run", "Block", "Hit", "Down", "Dash", "Jab", "Cross", "Heavy", "Kick", "Throw"]
@@ -73,11 +92,130 @@ static func _node_path_under(root: Node, node: Node) -> String:
 		cur = cur.get_parent()
 	return "/".join(parts)
 
+# Begleittextur zu einer aus dem GLB extrahierten Textur ("Kai__10.png" + 1 -> "Kai__11.png").
+# Der glTF-Import lässt Normal- und Glanz-Maps der Unlit-Materialien weg, die PNGs liegen aber daneben.
+static func _next_texture(tex: Texture2D) -> Texture2D:
+	if tex == null:
+		return null
+	var path := tex.resource_path
+	var stem := path.get_basename()
+	var cut := stem.rfind("__")
+	if cut < 0:
+		return null
+	return _try_texture("%s__%02d.png" % [stem.substr(0, cut), int(stem.substr(cut + 2)) + 1])
+
+static func _try_texture(path: String) -> Texture2D:
+	return load(path) if ResourceLoader.exists(path) else null
+
+# Eigener Charakter-Shader je Materialklasse (aus dem VRoid-Namen: …_HAIR, …_CLOTH, …_SKIN, …_EYE, …_FACE)
+static func _apply_materials(scene: Node3D, color: Color, hero_mats: Array) -> void:
+	for node in scene.find_children("*", "MeshInstance3D", true, false):
+		var mi: MeshInstance3D = node
+		if mi.mesh == null:
+			continue
+		for s in range(mi.mesh.get_surface_count()):
+			var src = mi.mesh.surface_get_material(s)
+			if not (src is StandardMaterial3D):
+				continue
+			var tex: Texture2D = src.albedo_texture
+			var mname := String(src.resource_name).to_upper()
+			var prefix := ""
+			if tex != null and tex.resource_path.contains("__"):
+				prefix = tex.resource_path.substr(0, tex.resource_path.rfind("__"))
+			var mat := ShaderMaterial.new()
+			mat.set_shader_parameter("albedo_tex", tex)
+			mat.set_shader_parameter("rim_color", color.lightened(0.25))
+			# Überlagerte Gesichtsebenen: weich geblendet, feste Reihenfolge
+			var layer := 0
+			if mname.contains("EYEIRIS"):
+				layer = 1
+			elif mname.contains("EYELINE"):
+				layer = 2
+			elif mname.contains("BROW"):
+				layer = 3
+			elif mname.contains("HIGHLIGHT"):
+				layer = 4
+			if layer > 0:
+				mat.shader = HERO_FACE
+				mat.render_priority = layer
+				mat.set_shader_parameter("glow", [1.0, 0.95, 0.8, 0.8, 1.15][layer])
+				mi.set_surface_override_material(s, mat)
+				hero_mats.append(mat)
+				continue
+			mat.shader = HERO
+			var line := 0.0036
+			var line_dark := 0.26
+			var push := 0.0
+			var mask: Texture2D = null
+			if mname.contains("HAIR"):
+				var nrm := _try_texture(prefix + ("_N00_000_00_HairBack_00_nml.png" if mname.contains("HAIRBACK") else "_N00_000_Hair_00_nml.png"))
+				if nrm != null:
+					mat.set_shader_parameter("normal_tex", nrm)
+					mat.set_shader_parameter("use_normal", true)
+				mat.set_shader_parameter("shade_color", Color(0.70, 0.68, 0.86))
+				mat.set_shader_parameter("shade_soft", 0.16)
+				mat.set_shader_parameter("rim_strength", 0.9)
+				if not mname.contains("HAIRBACK"):
+					mat.set_shader_parameter("shine_tex", _next_texture(tex))
+					mat.set_shader_parameter("shine", 0.75)
+				line = 0.0026
+				line_dark = 0.20
+				push = 0.016
+			elif mname.contains("EYEWHITE"):
+				mat.set_shader_parameter("shade_shift", 0.9)
+				mat.set_shader_parameter("shadow_receive", 0.3)
+				mat.set_shader_parameter("rim_strength", 0.0)
+				line = 0.0
+			elif mname.contains("FACEMOUTH"):
+				mat.set_shader_parameter("shade_shift", 0.6)
+				mat.set_shader_parameter("rim_strength", 0.0)
+				line = 0.0
+			elif mname.contains("SKIN"):
+				mat.set_shader_parameter("shade_color", Color(0.95, 0.78, 0.78))
+				mat.set_shader_parameter("terminator", Vector3(0.07, 0.015, 0.0))
+				mat.set_shader_parameter("ambient_color", Vector3(1.0, 0.93, 0.92))
+				mat.set_shader_parameter("rim_strength", 0.45)
+				if mname.contains("_FACE_"):
+					# Gesicht: ruhiges Licht, nur Kinn/Seiten fallen in den Schatten
+					mat.set_shader_parameter("shade_shift", 0.5)
+					mat.set_shader_parameter("shade_soft", 0.10)
+					mat.set_shader_parameter("shadow_receive", 0.45)
+					mask = _try_texture(prefix + "_N00_000_00_Face_00_out.png")
+					line = 0.0026
+				else:
+					var body_nrm := _next_texture(tex)
+					if body_nrm != null:
+						mat.set_shader_parameter("normal_tex", body_nrm)
+						mat.set_shader_parameter("use_normal", true)
+					mat.set_shader_parameter("shade_soft", 0.08)
+					mat.set_shader_parameter("gloss", 0.06)
+				line_dark = 0.16
+			else:      # Kleidung, Schuhe
+				mat.set_shader_parameter("shade_color", Color(0.66, 0.69, 0.90))
+				mat.set_shader_parameter("weave", 0.06)
+				mat.set_shader_parameter("lift", 0.03)
+				if mname.contains("SHOES"):
+					mat.set_shader_parameter("gloss", 0.35)
+					mat.set_shader_parameter("weave", 0.0)
+			if line > 0.0:
+				var outl := ShaderMaterial.new()
+				outl.shader = HERO_OUTLINE
+				outl.set_shader_parameter("albedo_tex", tex)
+				outl.set_shader_parameter("width", line)
+				outl.set_shader_parameter("darkness", line_dark)
+				outl.set_shader_parameter("push_back", push)
+				if mask != null:
+					outl.set_shader_parameter("mask_tex", mask)
+				mat.next_pass = outl
+			mi.set_surface_override_material(s, mat)
+			hero_mats.append(mat)
+
 static func build(char_key: String, color: Color) -> Node3D:
 	var wrapper := Node3D.new()
 	wrapper.set_meta("vroid", true)
 	wrapper.set_meta("rigged", false)
 	var model_path := model_path_for(char_key)
+	wrapper.set_meta("vroid_path", model_path)
 	if model_path == "":
 		return wrapper
 	var packed = load(model_path)
@@ -87,54 +225,9 @@ static func build(char_key: String, color: Color) -> Node3D:
 	scene.name = "Model"
 	wrapper.add_child(scene)
 	scene.scale = Vector3.ONE * 1.02
-	# Einheitlicher Kritika-Toon-Shader für alle VRoid-Flächen (Textur + Cel-Bänder + Rim + Outline)
-	for node in scene.find_children("*", "MeshInstance3D", true, false):
-		var mi: MeshInstance3D = node
-		if mi.mesh == null:
-			continue
-		for s in range(mi.mesh.get_surface_count()):
-			var mat = mi.mesh.surface_get_material(s)
-			if mat is StandardMaterial3D:
-				var tex: Texture2D = mat.albedo_texture
-				# Materialklasse aus dem VRoid-Namen (…_HAIR, …_CLOTH, …_SKIN, …_EYE, …_FACE)
-				var mname := String(mat.resource_name).to_upper()
-				var ink := Color(0.84, 0.85, 0.89)   # helle Kleidung leicht abdunkeln (kein Ausbrennen)
-				var rim := 0.66
-				var rough := 0.80
-				var gloss := 0.06
-				if mname.contains("HAIR"):
-					ink = Color(0.93, 0.93, 0.96)
-					rim = 0.85
-					rough = 0.35
-					gloss = 0.55
-				elif mname.contains("CLOTH"):
-					ink = Color(0.84, 0.85, 0.89)
-					rim = 0.62
-					rough = 0.80
-					gloss = 0.06
-				elif mname.contains("SKIN"):
-					ink = Color(0.94, 0.92, 0.91)
-					rim = 0.5
-					rough = 0.68
-					gloss = 0.12
-				elif mname.contains("EYE"):
-					ink = Color(1.0, 1.0, 1.0)
-					rim = 0.35
-					rough = 0.30
-					gloss = 0.45
-				elif mname.contains("FACE"):
-					ink = Color(0.94, 0.94, 0.95)
-					rim = 0.4
-					rough = 0.72
-					gloss = 0.08
-				var copy := Fx.toon_textured_material(ink, tex, 0.0, rim, color.lightened(0.25), false)
-				copy.set_shader_parameter("roughness", rough)
-				copy.set_shader_parameter("gloss", gloss)
-				var outl := ShaderMaterial.new()
-				outl.shader = OUTLINE
-				outl.set_shader_parameter("thickness", 0.007)
-				copy.next_pass = outl
-				mi.set_surface_override_material(s, copy)
+	var hero_mats: Array = []      # für Kampfspuren, Trefferblitz und Energie
+	wrapper.set_meta("hero_mats", hero_mats)
+	_apply_materials(scene, color, hero_mats)
 	# Skelett + Hand-Anker für Loot-Waffen
 	var sk: Skeleton3D = scene.find_child("Skeleton3D", true, false)
 	if sk != null:
@@ -167,6 +260,10 @@ static func build(char_key: String, color: Color) -> Node3D:
 			cache.parent_basis[bone_name2] = parent_basis
 		wrapper.set_meta("vroid_cache", cache)
 		_setup_animations(wrapper, scene, _node_path_under(scene, sk))
+		_setup_springs(wrapper, sk)
+	for node in scene.find_children("*", "MeshInstance3D", true, false):
+		if node.find_blend_shape_by_name("Fcl_ALL_Angry") >= 0:
+			wrapper.set_meta("face", node)
 	# Dünner, halbtransparenter Team-Ring mit Puls
 	Fx.foot_ring(wrapper, color, 1.45)
 	Fx.add_blob_shadow(wrapper, 0.62)
@@ -185,84 +282,177 @@ static func _setup_animations(wrapper: Node3D, model: Node3D, sk_path: String) -
 	if src_ap == null:
 		src.free()
 		return
+	# Die Clips stammen von Kai: Hüfthöhe auf die Beinlänge dieses Modells umrechnen,
+	# sonst schweben kleinere Figuren über dem Boden.
+	var own_sk: Skeleton3D = wrapper.get_meta("vroid_cache").sk
+	var src_sk: Skeleton3D = src.find_child("Skeleton3D", true, false)
+	var hip_scale := 1.0
+	if src_sk != null and src_sk.find_bone("J_Bip_C_Hips") >= 0 and own_sk.find_bone("J_Bip_C_Hips") >= 0:
+		hip_scale = own_sk.get_bone_rest(own_sk.find_bone("J_Bip_C_Hips")).origin.y / maxf(src_sk.get_bone_rest(src_sk.find_bone("J_Bip_C_Hips")).origin.y, 0.01)
 	var lib := AnimationLibrary.new()
 	for clip in ANIM_CLIPS:
 		if not src_ap.has_animation(clip):
 			continue
 		var anim: Animation = src_ap.get_animation(clip).duplicate(true)
+		# Nur Körperknochen übernehmen: Kais Haar-/Stoffknochen verbiegen sonst die Frisuren der anderen
+		for i in range(anim.get_track_count() - 1, -1, -1):
+			if not String(anim.track_get_path(i).get_concatenated_subnames()).begins_with("J_Bip_"):
+				anim.remove_track(i)
 		for i in range(anim.get_track_count()):
 			var path := anim.track_get_path(i)
 			var bone := String(path.get_concatenated_subnames())
 			if bone == "":
 				continue
 			anim.track_set_path(i, NodePath(sk_path + ":" + bone))
+			if bone == "J_Bip_C_Hips" and anim.track_get_type(i) == Animation.TYPE_POSITION_3D:
+				for k in range(anim.track_get_key_count(i)):
+					anim.track_set_key_value(i, k, anim.track_get_key_value(i, k) * hip_scale)
 		anim.loop_mode = Animation.LOOP_LINEAR if clip in ANIM_LOOPS else Animation.LOOP_NONE
 		lib.add_animation(clip, anim)
 	src.free()
+	# Kampfposen aus dem Code dazu (Skelett steht hier noch in Ruhepose)
+	var sk: Skeleton3D = wrapper.get_meta("vroid_cache").sk
+	var baked: Dictionary = _baked_cache.get(wrapper.get_meta("vroid_path"), {})
+	if baked.is_empty():
+		var reference: Animation = lib.get_animation("Jab") if lib.has_animation("Jab") else null
+		baked = CombatClips.bake(sk, sk_path, reference)
+		_baked_cache[wrapper.get_meta("vroid_path")] = baked
+	for clip_name in ["Jab", "Cross", "Kick"]:
+		if lib.has_animation(clip_name):
+			CombatClips.make_fists(lib.get_animation(clip_name), sk, sk_path)
+	for clip_name in ["Idle", "Run"]:
+		if lib.has_animation(clip_name):
+			CombatClips.make_fists(lib.get_animation(clip_name), sk, sk_path, false, true)
+	for clip_name in baked:
+		lib.add_animation(clip_name, baked[clip_name])
 	var ap := AnimationPlayer.new()
 	ap.name = "VroidAnim"
 	model.add_child(ap)
 	ap.root_node = NodePath("..")
 	ap.add_animation_library("", lib)
 	wrapper.set_meta("vroid_anim_player", ap)
-	AnimFSM.attach(wrapper, model, ap, FSM_CLIPS)
+	var tree := AnimFSM.attach(wrapper, model, ap, FSM_CLIPS)
+	# Manuell weiterschalten: so friert die Figur im Hitstop wirklich ein und
+	# der Einschlag-Frame jedes Clips trifft exakt den aktiven Frame des Angriffs.
+	tree.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 
-static func _clip_name_for(state: String) -> String:
+# Haare, Kapuze und Kordeln schwingen mit (Werte angelehnt an die VRM-Federketten)
+static func _setup_springs(wrapper: Node3D, sk: Skeleton3D) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var chains: Array = []
+	for i in range(sk.get_bone_count()):
+		var bone := sk.get_bone_name(i)
+		var is_hair := bone.begins_with("J_Sec_Hair1_")
+		if not is_hair and not (bone.begins_with("J_Sec_C_Hood_0") or bone.contains("HoodString2_0")):
+			continue
+		var last := i
+		while not sk.get_bone_children(last).is_empty():
+			last = sk.get_bone_children(last)[0]
+		if last != i:
+			chains.append([i, last, is_hair])
+	if chains.is_empty():
+		return
+	var spring := SpringBoneSimulator3D.new()
+	spring.name = "Springs"
+	sk.add_child(spring)
+	spring.setting_count = chains.size()
+	for c in range(chains.size()):
+		var hair: bool = chains[c][2]
+		spring.set_root_bone(c, chains[c][0])
+		spring.set_end_bone(c, chains[c][1])
+		spring.set_stiffness(c, 1.6 if hair else 2.4)
+		spring.set_drag(c, 0.45)
+		spring.set_gravity(c, 0.0)
+		spring.set_radius(c, 0.01)
+	wrapper.set_meta("springs", spring)
+
+# ---------------------------------------------------------------- Mimik
+
+# Gesichtsausdruck je Zustand: [Blendshape, Gewicht] …, dazu Blinzeln
+const FACES := {
+	"stance": {"Fcl_ALL_Angry": 0.45}, "walk": {"Fcl_ALL_Angry": 0.3}, "idle": {"Fcl_ALL_Fun": 0.35},
+	"block": {"Fcl_ALL_Angry": 0.8}, "dash": {"Fcl_ALL_Angry": 0.9}, "charge": {"Fcl_ALL_Angry": 1.0, "Fcl_MTH_A": 0.55},
+	"hit": {"Fcl_EYE_Close": 0.85, "Fcl_ALL_Sorrow": 0.5, "Fcl_MTH_E": 0.6},
+	"launched": {"Fcl_EYE_Close": 0.9, "Fcl_ALL_Sorrow": 0.5, "Fcl_MTH_O": 0.5},
+	"downed": {"Fcl_EYE_Close": 1.0, "Fcl_ALL_Sorrow": 0.4}
+}
+const ATTACK_FACE := {"Fcl_ALL_Angry": 1.0, "Fcl_MTH_A": 0.4}
+const FACE_KEYS := ["Fcl_ALL_Angry", "Fcl_ALL_Fun", "Fcl_ALL_Sorrow", "Fcl_EYE_Close", "Fcl_MTH_A", "Fcl_MTH_E", "Fcl_MTH_O"]
+
+static func _animate_face(wrapper: Node3D, fsm_state: String, is_move: bool, t: float, step: float) -> void:
+	var face = wrapper.get_meta("face", null)
+	if face == null:
+		return
+	var want: Dictionary = ATTACK_FACE if is_move else FACES.get(fsm_state, {})
+	# Blinzeln alle paar Sekunden, je Figur versetzt
+	var phase := fmod(t + float(wrapper.get_instance_id() % 97) * 0.13, 3.7)
+	var blink := clampf(1.0 - absf(phase - 0.08) / 0.08, 0.0, 1.0) if not is_move else 0.0
+	var now: Dictionary = wrapper.get_meta("face_now", {})
+	for key in FACE_KEYS:
+		var target := float(want.get(key, 0.0))
+		var value := lerpf(float(now.get(key, 0.0)), target, clampf(step * 16.0, 0.0, 1.0))
+		if absf(value - target) < 0.01:
+			value = target
+		now[key] = value
+		var shown := maxf(value, blink) if key == "Fcl_EYE_Close" else value
+		var idx: int = face.find_blend_shape_by_name(key)
+		if idx >= 0 and absf(face.get_blend_shape_value(idx) - shown) > 0.004:
+			face.set_blend_shape_value(idx, shown)
+	wrapper.set_meta("face_now", now)
+
+static func state_for(state: String) -> String:
 	match state:
-		"idle": return "Idle"
-		"run": return "Run"
-		"block": return "Block"
-		"hit": return "Hit"
-		"down": return "Down"
-		"dash": return "Dash"
+		"run": return "walk"
+		"down": return "downed"
 	if state.begins_with("move:"):
-		var mv := state.substr(5)
-		if mv in ["Cross", "Slipstream", "Relay Strike", "False Start"]:
-			return "Cross"
-		if mv in ["Comet Step", "Rising Heel", "Wrong Way", "Fault Line", "Weapon Light"]:
-			return "Kick"
-		if mv in ["Sign Throw", "Chain Snare", "Concrete Embrace"]:
-			return "Throw"
-		if mv in ["Heavy", "Weapon Heavy", "Weapon Break", "Redline Finish", "Iron Cathedral", "Falling Constellation", "Anchor Drop", "Corner Rush", "Orbit Break"]:
-			return "Heavy"
-		return "Jab"
-	return "Idle"
+		return String(MOVE_STATES.get(state.substr(5), "jab"))
+	return state if FSM_CLIPS.has(state) else "idle"
 
-static func _animate_with_clips(wrapper: Node3D, ap: AnimationPlayer, state: String, t: float, frame: int) -> void:
-	# AnimationTree-StateMachine mit Blend-Übergängen
-	var fsm_state := ""
-	match _clip_name_for(state):
-		"Idle": fsm_state = "idle"
-		"Run": fsm_state = "walk"
-		"Block": fsm_state = "block"
-		"Hit": fsm_state = "hit"
-		"Down": fsm_state = "downed"
-		"Dash": fsm_state = "dash"
-		"Jab": fsm_state = "jab"
-		"Cross": fsm_state = "cross"
-		"Heavy": fsm_state = "heavy"
-		"Kick": fsm_state = "kick"
-		"Throw": fsm_state = "throw"
-		_: fsm_state = "idle"
-	var prev_fsm := String(wrapper.get_meta("vroid_fsm_state", ""))
+# timing (optional): {"startup": s, "total": s, "progress": 0..1} des laufenden Angriffs
+static func _animate_with_clips(wrapper: Node3D, state: String, t: float, frame: int, timing: Dictionary) -> void:
+	var fsm_state := state_for(state)
+	var prev_raw := String(wrapper.get_meta("vroid_raw_state", ""))
 	var prev_frame := int(wrapper.get_meta("vroid_fsm_frame", -1))
-	var restart: bool = fsm_state != prev_fsm or (state.begins_with("move:") and frame <= prev_frame)
-	wrapper.set_meta("vroid_fsm_state", fsm_state)
+	var is_move := state.begins_with("move:")
+	var restart: bool = is_move and (state != prev_raw or frame < prev_frame)
+	wrapper.set_meta("vroid_raw_state", state)
 	wrapper.set_meta("vroid_fsm_frame", frame)
 	AnimFSM.play(wrapper, fsm_state, restart)
-	var lunge := 0.0
-	var bob := 0.0
-	if state.begins_with("move:"):
-		var mv_name := state.substr(5)
-		var sampled := _sample(_clip(mv_name), frame)
-		lunge = float(sampled.get("_lunge", 0.0))
-	elif state == "dash":
-		lunge = 0.12
-	elif state == "hit":
-		lunge = -0.06
-	elif state == "run":
-		bob = absf(sin(t * 11.5)) * 0.035
-	_set_lunge(wrapper, lunge, bob)
+	# Zeitschritt: Differenz der Spielzeit, im Hitstop 0
+	var last_t := float(wrapper.get_meta("vroid_last_t", t))
+	wrapper.set_meta("vroid_last_t", t)
+	var step := clampf(t - last_t, 0.0, 0.1)
+	if restart:
+		wrapper.set_meta("vroid_clip_t", 0.0)
+	_animate_face(wrapper, fsm_state, is_move, t, step)
+	var speed := 1.0
+	if fsm_state == "walk":
+		speed = 1.25
+	elif is_move and timing.has("startup"):
+		var clip := String(FSM_CLIPS[fsm_state])
+		var impact := CombatClips.impact_time(clip)
+		var ap: AnimationPlayer = wrapper.get_meta("vroid_anim_player")
+		var length: float = ap.get_animation(clip).length
+		var clip_t := float(wrapper.get_meta("vroid_clip_t", 0.0))
+		if impact > 0.0 and clip_t < impact:
+			speed = impact / maxf(float(timing.startup), 0.03)
+		elif impact > 0.0:
+			speed = clampf((length - impact) / maxf(float(timing.total) - float(timing.startup), 0.05), 0.4, 2.0)
+		wrapper.set_meta("vroid_clip_t", clip_t + step * speed)
+	if bool(timing.get("frozen", false)):
+		speed = 0.0
+	var tree: AnimationTree = wrapper.get_meta("anim_tree")
+	tree.advance(step * speed)
+	# Ganzkörper-Drehung für Wirbeltritte
+	var spin := 0.0
+	if is_move and SPIN_MOVES.has(state.substr(5)):
+		var u := clampf(float(timing.get("progress", 0.0)), 0.0, 1.0)
+		spin = TAU * float(SPIN_MOVES[state.substr(5)]) * (1.0 - pow(1.0 - u, 2.0))
+	var model: Node3D = wrapper.get_node_or_null("Model")
+	if model != null:
+		model.rotation.y = spin
+	_set_lunge(wrapper, 0.0, 0.0)
 
 # ---------------------------------------------------------------- Animation
 
@@ -340,12 +530,12 @@ static func _set_lunge(wrapper: Node3D, lunge: float, bob := 0.0) -> void:
 	if model != null:
 		model.position = Vector3(0.0, bob, lunge)
 
-static func animate(wrapper: Node3D, state: String, t: float, frame: int) -> void:
+static func animate(wrapper: Node3D, state: String, t: float, frame: int, timing: Dictionary = {}) -> void:
 	var cache = wrapper.get_meta("vroid_cache", null)
 	if cache == null:
 		return
 	if wrapper.has_meta("vroid_anim_player"):
-		_animate_with_clips(wrapper, wrapper.get_meta("vroid_anim_player"), state, t, frame)
+		_animate_with_clips(wrapper, state, t, frame, timing)
 		return
 	var pose := {}
 	var lunge := 0.0
